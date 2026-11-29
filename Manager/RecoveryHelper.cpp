@@ -35,66 +35,6 @@ struct Transaction
     }
 };
 
-bool missing(HKEY key, unsigned index)
-{
-    return RegQueryValueExW(key, fxValueName(index).c_str(), nullptr, nullptr, nullptr, nullptr) == ERROR_FILE_NOT_FOUND;
-}
-
-bool matches(HKEY key, unsigned index)
-{
-    const auto guid = apoSlotGuid(index);
-    wchar_t value[39]{};
-    DWORD size = sizeof(value);
-    return RegGetValueW(key, nullptr, fxValueName(index).c_str(), RRF_RT_REG_SZ,
-        nullptr, value, &size) == ERROR_SUCCESS && _wcsicmp(guid.c_str(), value) == 0 &&
-        size == (guid.size() + 1) * sizeof(wchar_t);
-}
-
-bool verifySlots(HKEY key, unsigned mask)
-{
-    if (!key) return false;
-    for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
-        if ((mask & (1U << i)) ? !matches(key, i) : !missing(key, i)) return false;
-    return true;
-}
-
-bool compatible(HKEY key, unsigned mask)
-{
-    DWORD flags{}, size = sizeof(flags);
-    const auto enabled = RegGetValueW(key, nullptr, L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",
-        RRF_RT_REG_DWORD, nullptr, &flags, &size);
-    if (enabled != ERROR_FILE_NOT_FOUND && (enabled != ERROR_SUCCESS || flags != 0)) return false;
-    for (unsigned i = 2; i <= 4; ++i)
-    {
-        if (!(mask & (1U << i))) continue;
-        const auto name = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b}," + std::to_wstring(FxSlots[i]);
-        wchar_t modes[1024]{};
-        size = sizeof(modes);
-        if (RegGetValueW(key, nullptr, name.c_str(), RRF_RT_REG_MULTI_SZ, nullptr, modes, &size) != ERROR_SUCCESS ||
-            !modes[0]) return false;
-    }
-    return true;
-}
-
-bool hasInstallHistory(const std::wstring& endpointPath)
-{
-    const auto path = L"SOFTWARE\\EqualizerAPO\\Child APOs" + endpointPath.substr(endpointPath.rfind(L'\\'));
-    wchar_t version[8]{};
-    DWORD size = sizeof(version);
-    return RegGetValueW(HKEY_LOCAL_MACHINE, path.c_str(), L"Version", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
-        nullptr, version, &size) == ERROR_SUCCESS && wcscmp(version, L"2") == 0;
-}
-
-bool eligible(IMMDevice* device, Direction direction)
-{
-    DWORD state{};
-    ComPtr<IMMEndpoint> endpoint;
-    EDataFlow flow{};
-    return SUCCEEDED(device->GetState(&state)) && state == DEVICE_STATE_ACTIVE &&
-        SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(endpoint.GetAddressOf()))) &&
-        SUCCEEDED(endpoint->GetDataFlow(&flow)) && flow == (direction == Direction::input ? eCapture : eRender);
-}
-
 bool prerequisites()
 {
     const auto status = readAudioStatus(nullptr, true);

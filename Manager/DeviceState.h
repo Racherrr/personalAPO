@@ -16,6 +16,7 @@ struct Endpoint
     std::wstring name;
     Presence apoBinding;
     unsigned observedSlots{};
+    bool emptyFxSlots{};
 };
 
 struct EndpointList

@@ -65,7 +65,11 @@
 - [x] Phase 3-3 Windows 빌드·실행, 적용 대상 지정·해제, Manager 재시작 후 설정 재로드, APO 미설치 판단 및 최근 이벤트 확인
 - [ ] Phase 3-3 실제 장치 재연결, APO 설치 환경 Dry-run 및 장시간 자원 측정
 - [x] Phase 3-4 수동 슬롯 복구 Helper, 사용자 승인, 트레이 결과 표시 및 모의 원상복구 테스트
-- [ ] Phase 3-4 Windows 빌드·UAC·실제 슬롯 복구 및 원상복구 검증 (별도 승인과 격리 환경 필요)
+- [x] Phase 3-4 Windows Manager 실행, 수동 복구 메뉴 및 미설치 환경 후보 없음 확인
+- [ ] Phase 3-4 Helper Windows 빌드·UAC·실제 슬롯 복구 및 원상복구 통합 검증 (별도 승인과 격리 환경 필요)
+- [x] Phase 3-5 기본 비활성 자동 복구 Dry-run, 이벤트 기반 재확인 및 상태 머신 모의 검증
+- [ ] Phase 3-5 Windows 빌드·재연결·설치 환경 Dry-run 및 장시간 자원 측정
+- [ ] 자동 복구 권한 설정 및 실제 시스템 변경 통합 검증
 - [ ] Windows 단일 인스턴스 및 COM 정상 종료 검증
 - [ ] 자동 실행
 - [ ] Windows에서 장치 변경 감지 및 APO 읽기 전용 표시 확인

@@ -1,4 +1,5 @@
 #include "AudioStatus.h"
+#include "AutoRecovery.h"
 #include "TargetSettings.h"
 #include "RecoveryIdentity.h"
 #include "SlotRepair.h"
@@ -31,7 +32,7 @@ constexpr UINT MergeIntervalMs = 250;
 constexpr size_t LogLimit = 32;
 
 enum Change : unsigned { Added = 1, Removed = 2, State = 4, Default = 8, Property = 16 };
-enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit, ManualRecovery };
+enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit, ManualRecovery, ToggleAutoRecovery };
 
 class Notifications final : public IMMNotificationClient
 {
@@ -118,6 +119,7 @@ struct TargetAssessment
     manager::Target target;
     manager::RecoveryCheck check;
     std::optional<manager::Decision> shown;
+    std::wstring autoStatus;
 };
 
 class Manager
@@ -142,6 +144,7 @@ public:
             return 1;
         }
         if (!settings_.load(targets_)) log(L"적용 대상 설정을 읽을 수 없어 편집을 중지했습니다.");
+        autoEnabled_ = settings_.autoEnabled();
         startNotifications();
         refreshStatus(L"초기 상태 확인");
 
@@ -274,6 +277,8 @@ private:
         AppendMenuW(menu, MF_STRING, Refresh, L"상태 새로 고침");
         AppendMenuW(menu, MF_STRING, ShowLog, L"최근 이벤트");
         const auto choices = appendTargetMenu(menu);
+        AppendMenuW(menu, MF_STRING | (autoEnabled_ ? MF_CHECKED : 0) |
+            (!settings_.loaded() ? MF_GRAYED : 0), ToggleAutoRecovery, L"자동 복구 검증 (Dry-run)");
         AppendMenuW(menu, MF_STRING | (recoveryProcess_ ? MF_GRAYED : 0), ManualRecovery, L"복구 후보 확인 및 수동 복구");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, Quit, L"종료");
@@ -299,6 +304,15 @@ private:
             std::wstring text;
             for (const auto& line : log_) text += line + L"\n";
             MessageBoxW(window_, text.c_str(), L"personalAPO Manager - 최근 이벤트", MB_OK);
+        }
+        else if (command == ToggleAutoRecovery)
+        {
+            if (settings_.save(targets_, !autoEnabled_))
+            {
+                autoEnabled_ = !autoEnabled_;
+                refreshStatus(autoEnabled_ ? L"자동 복구 Dry-run 활성화" : L"자동 복구 Dry-run 비활성화");
+            }
+            else repairMessage(L"자동 복구 설정 저장 실패");
         }
         else if (command == ManualRecovery) showRecoveryMenu(point);
         else if (command == Quit) PostMessageW(window_, WM_CLOSE, 0, 0);
@@ -361,7 +375,7 @@ private:
         const bool enabling = existing == next.end();
         if (enabling) next.push_back(target);
         else next.erase(existing);
-        if (next.size() > manager::TargetLimit || !settings_.save(next))
+        if (next.size() > manager::TargetLimit || !settings_.save(next, autoEnabled_))
         {
             log(L"적용 대상 저장 실패 또는 대상 수 제한 초과");
             MessageBoxW(window_, L"적용 대상을 저장하지 못했습니다. 최근 이벤트와 설정 파일을 확인하십시오.",
@@ -504,7 +518,7 @@ private:
             case RepairResult::unclearMode: message = L"이전 설치 모드를 확인할 수 없습니다."; break;
             case RepairResult::conflictingSlot: message = L"슬롯 충돌, 처리 모드 또는 쓰기 권한 문제로 복구를 시작하지 못했습니다."; break;
             case RepairResult::rolledBack: message = L"복구 실패. 변경 대상 슬롯을 원상복구했습니다."; break;
-            case RepairResult::rollbackFailed: message = L"복구 실패. 슬롯 원상복구를 확인할 수 없습니다."; break;
+            case RepairResult::rollbackFailed: autoRecovery_.stop(); message = L"복구 실패. 슬롯 원상복구를 확인할 수 없습니다."; break;
             default: break;
             }
         }
@@ -600,6 +614,44 @@ private:
         latest_ = std::move(snapshot);
     }
 
+    std::wstring autoStatus(const manager::Target& target, manager::Decision decision,
+        std::uint64_t now, bool emptySlots)
+    {
+        using namespace manager;
+        if (!autoEnabled_) return {};
+        if (decision.state != DryRunState::candidate) return {};
+        if (decision.faults != SlotMissing) return L"보류 · 설정 파일 문제";
+        if (!knownMode(target.observedSlots, target.direction == Direction::input))
+            return L"보류 · 이전 설치 모드 확인 불가";
+        if (!emptySlots) return L"보류 · FX 키 조회 불가 또는 기존 슬롯 값 존재";
+        if (recoveryProcess_) return L"대기 · 수동 복구 진행 중";
+
+        switch (autoRecovery_.begin(target, now))
+        {
+        case AutoState::ready:
+        {
+            const auto global = readAudioStatus(nullptr, true);
+            const wchar_t* blocked = global.registration != Registration::present || global.config != Presence::found
+                ? L"전역 등록 또는 설정 파일 재확인 실패"
+                : previewSlotRepair(enumerator_.Get(), target);
+            autoRecovery_.finish(blocked ? RepairResult::prerequisites : RepairResult::success, true);
+            if (blocked)
+            {
+                log(std::wstring(L"자동 복구 Dry-run 차단 · ") + target.id + L" · " + blocked);
+                return std::wstring(L"보류 · ") + blocked;
+            }
+            return L"검증 통과 · 슬롯 복구 조건 확인 (Dry-run)";
+        }
+        case AutoState::previewed: return L"검증 통과 · 슬롯 복구 조건 확인 (Dry-run)";
+        case AutoState::completed: return L"등록 복구 확인";
+        case AutoState::running: return L"대기 · 다른 복구 진행 중";
+        case AutoState::cooldown: return L"보류 · 재확인 간격 제한";
+        case AutoState::paused: return L"일시 중단 · 재확인 한도 도달";
+        case AutoState::stopped: return L"중단 · 이전 원상복구 실패";
+        }
+        return {};
+    }
+
     void updateRecovery(const manager::AudioStatus& snapshot)
     {
         using namespace manager;
@@ -607,7 +659,10 @@ private:
             return std::find(targets_.begin(), targets_.end(), entry.target) == targets_.end();
         }), assessments_.end());
 
-        status_ += L"\n\nAPO 적용 대상 · Dry-run";
+        autoRecovery_.retain(targets_);
+        status_ += autoEnabled_ ? L"\n\n자동 복구 검증: 켜짐 (Dry-run)" : L"\n\n자동 복구 검증: 꺼짐";
+        if (autoRecovery_.stopped()) status_ += L"\n자동 복구 검증 중단 · 원상복구 실패";
+        status_ += L"\nAPO 적용 대상 · Dry-run";
         if (!settings_.loaded()) status_ += L"\n  적용 대상 설정을 읽을 수 없어 판단 및 편집 중지";
         else if (targets_.empty()) status_ += L"\n  지정된 대상 없음 (모든 장치 판단 제외)";
         const auto now = GetTickCount64();
@@ -619,7 +674,7 @@ private:
             });
             if (assessment == assessments_.end())
             {
-                assessments_.push_back({target, {}, {}});
+                assessments_.push_back({target, {}, {}, {}});
                 assessment = std::prev(assessments_.end());
             }
             const auto& list = devicesFor(snapshot, target.direction);
@@ -636,6 +691,18 @@ private:
             status_ += L"\n  " + line;
             if (!assessment->shown || !(*assessment->shown == decision)) log(L"Dry-run " + line);
             assessment->shown = decision;
+            if (decision.state == DryRunState::registered && active && device->observedSlots &&
+                device->observedSlots == target.observedSlots)
+                autoRecovery_.healthy(target);
+            if (decision.state == DryRunState::disconnected) autoRecovery_.disconnected(target);
+            const auto automation = autoStatus(target, decision, now, active && device->emptyFxSlots);
+            if (!automation.empty())
+            {
+                status_ += L"\n    자동 복구: " + automation;
+                if (assessment->autoStatus != automation && (automation.find(L"검증 통과") == 0 || automation.find(L"일시 중단") == 0))
+                    log(L"자동 복구 " + name + L" · " + automation);
+            }
+            assessment->autoStatus = automation;
 
             const auto delay = assessment->check.remainingMs(now);
             if (delay && (!nextDelay || delay < nextDelay)) nextDelay = delay;
@@ -670,6 +737,8 @@ private:
     std::vector<std::wstring> lastDiagnostics_;
     std::deque<std::wstring> log_;
     manager::TargetSettings settings_;
+    bool autoEnabled_{};
+    manager::AutoRecovery autoRecovery_;
     std::vector<manager::Target> targets_;
     std::vector<TargetAssessment> assessments_;
     manager::AudioStatus latest_;

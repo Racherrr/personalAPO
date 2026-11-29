@@ -14,7 +14,8 @@
 
 namespace
 {
-constexpr wchar_t Header[] = L"personalAPO-targets-v2";
+constexpr wchar_t Header[] = L"personalAPO-targets-v3";
+constexpr wchar_t PreviousHeader[] = L"personalAPO-targets-v2";
 constexpr wchar_t LegacyHeader[] = L"personalAPO-targets-v1";
 
 bool validId(const std::wstring& id)
@@ -50,8 +51,14 @@ bool manager::TargetSettings::load(std::vector<Target>& targets)
 
     std::wistringstream lines(contents);
     std::wstring line;
-    if (!std::getline(lines, line) || (line != Header && line != LegacyHeader)) return false;
+    if (!std::getline(lines, line) || (line != Header && line != PreviousHeader && line != LegacyHeader)) return false;
     const bool legacy = line == LegacyHeader;
+    bool enabled = false;
+    if (line == Header)
+    {
+        if (!std::getline(lines, line) || (line != L"auto=0" && line != L"auto=1")) return false;
+        enabled = line == L"auto=1";
+    }
     std::vector<Target> read;
     while (std::getline(lines, line))
     {
@@ -73,14 +80,15 @@ bool manager::TargetSettings::load(std::vector<Target>& targets)
         read.push_back(std::move(target));
     }
     targets = std::move(read);
+    autoEnabled_ = enabled;
     loaded_ = true;
     return true;
 }
 
-bool manager::TargetSettings::save(const std::vector<Target>& targets) const
+bool manager::TargetSettings::save(const std::vector<Target>& targets, bool autoEnabled) const
 {
     if (!loaded_ || targets.size() > TargetLimit) return false;
-    std::wstring data = std::wstring(Header) + L'\n';
+    std::wstring data = std::wstring(Header) + (autoEnabled ? L"\nauto=1\n" : L"\nauto=0\n");
     for (const auto& target : targets)
     {
         if (!validId(target.id) || (target.observedSlots &&

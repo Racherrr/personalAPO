@@ -126,7 +126,87 @@ std::wstring manager::apoSlotGuid(unsigned index)
 
 namespace
 {
-Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow, unsigned& observed)
+bool missing(HKEY key, unsigned index)
+{
+    return RegQueryValueExW(key, manager::fxValueName(index).c_str(), nullptr, nullptr, nullptr, nullptr) == ERROR_FILE_NOT_FOUND;
+}
+
+bool matches(HKEY key, unsigned index)
+{
+    const auto guid = manager::apoSlotGuid(index);
+    wchar_t value[39]{};
+    DWORD size = sizeof(value);
+    return RegGetValueW(key, nullptr, manager::fxValueName(index).c_str(), RRF_RT_REG_SZ,
+        nullptr, value, &size) == ERROR_SUCCESS && _wcsicmp(guid.c_str(), value) == 0 &&
+        size == (guid.size() + 1) * sizeof(wchar_t);
+}
+
+}
+
+bool manager::verifySlots(HKEY key, unsigned mask)
+{
+    if (!key) return false;
+    for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
+        if ((mask & (1U << i)) ? !matches(key, i) : !missing(key, i)) return false;
+    return true;
+}
+
+bool manager::compatible(HKEY key, unsigned mask)
+{
+    DWORD flags{}, size = sizeof(flags);
+    const auto enabled = RegGetValueW(key, nullptr, L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",
+        RRF_RT_REG_DWORD, nullptr, &flags, &size);
+    if (enabled != ERROR_FILE_NOT_FOUND && (enabled != ERROR_SUCCESS || flags != 0)) return false;
+    for (unsigned i = 2; i <= 4; ++i)
+    {
+        if (!(mask & (1U << i))) continue;
+        const auto name = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b}," + std::to_wstring(FxSlots[i]);
+        wchar_t modes[1024]{};
+        size = sizeof(modes);
+        if (RegGetValueW(key, nullptr, name.c_str(), RRF_RT_REG_MULTI_SZ, nullptr, modes, &size) != ERROR_SUCCESS ||
+            !modes[0]) return false;
+    }
+    return true;
+}
+
+bool manager::hasInstallHistory(const std::wstring& endpointPath)
+{
+    const auto path = L"SOFTWARE\\EqualizerAPO\\Child APOs" + endpointPath.substr(endpointPath.rfind(L'\\'));
+    wchar_t version[8]{};
+    DWORD size = sizeof(version);
+    return RegGetValueW(HKEY_LOCAL_MACHINE, path.c_str(), L"Version", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+        nullptr, version, &size) == ERROR_SUCCESS && wcscmp(version, L"2") == 0;
+}
+
+bool manager::eligible(IMMDevice* device, Direction direction)
+{
+    DWORD state{};
+    ComPtr<IMMEndpoint> endpoint;
+    EDataFlow flow{};
+    return SUCCEEDED(device->GetState(&state)) && state == DEVICE_STATE_ACTIVE &&
+        SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(endpoint.GetAddressOf()))) &&
+        SUCCEEDED(endpoint->GetDataFlow(&flow)) && flow == (direction == Direction::input ? eCapture : eRender);
+}
+
+const wchar_t* manager::previewSlotRepair(IMMDeviceEnumerator* enumerator, const Target& target)
+{
+    ComPtr<IMMDevice> device;
+    if (!enumerator || FAILED(enumerator->GetDevice(target.id.c_str(), device.GetAddressOf())) ||
+        !eligible(device.Get(), target.direction)) return L"활성 장치 또는 방향 확인 실패";
+    const auto path = endpointRegistryPath(device.Get(), target.direction);
+    if (path.empty() || !hasInstallHistory(path)) return L"장치의 기존 설치 기록 확인 실패";
+    HKEY raw{};
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, (path + L"\\FxProperties").c_str(), 0,
+            KEY_QUERY_VALUE | KEY_WOW64_64KEY, &raw) != ERROR_SUCCESS) return L"FX 키 조회 실패 또는 키 없음";
+    const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> key(raw, RegCloseKey);
+    if (!verifySlots(key.get(), 0)) return L"기존 FX 슬롯 값 또는 조회 실패";
+    if (!compatible(key.get(), target.observedSlots)) return L"향상 기능 또는 처리 모드 확인 실패";
+    return nullptr;
+}
+
+namespace
+{
+Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow, unsigned& observed, bool& emptySlots)
 {
     using namespace manager;
     const auto direction = flow == eCapture ? Direction::input : Direction::output;
@@ -141,6 +221,7 @@ Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow, unsigned& obser
     const auto post = apoSlotGuid(1);
     bool unknown = false, found = false, ambiguous = false;
     unsigned mask = 0;
+    bool allAbsent = true;
     for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
     {
         DWORD type{}, size{};
@@ -148,6 +229,7 @@ Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow, unsigned& obser
         size = sizeof(buffer);
         const auto result = RegGetValueW(key.get(), nullptr, fxValueName(i).c_str(),
             RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, &type, buffer, &size);
+        if (result != ERROR_FILE_NOT_FOUND) allAbsent = false;
         if (presence(result) == Presence::unknown) unknown = true;
         if (result != ERROR_SUCCESS) continue;
         const auto end = buffer + size / sizeof(wchar_t);
@@ -159,6 +241,7 @@ Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow, unsigned& obser
             else mask |= 1U << i;
         }
     }
+    emptySlots = allAbsent;
     if (!unknown && !ambiguous && knownMode(mask, direction == Direction::input)) observed = mask;
     return found ? Presence::found : (unknown ? Presence::unknown : Presence::missing);
 }
@@ -244,8 +327,9 @@ manager::EndpointList readEndpoints(IMMDeviceEnumerator& enumerator, EDataFlow f
         if (name.empty()) note(context + L" PKEY_Device_FriendlyName: " + error);
         if (!defaultId.empty() && id == defaultId) list.defaultId = id;
         unsigned observed{};
-        const auto binding = checkEndpointBinding(device.Get(), flow, observed);
-        list.active.push_back({std::move(id), std::move(name), binding, observed});
+        bool emptySlots{};
+        const auto binding = checkEndpointBinding(device.Get(), flow, observed, emptySlots);
+        list.active.push_back({std::move(id), std::move(name), binding, observed, emptySlots});
     }
     return list;
 }
