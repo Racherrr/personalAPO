@@ -157,26 +157,63 @@ function Confirm-ImportLibrary($Dependency, $Source, $Directory) {
 }
 
 function Install-MuParserX($Dependency) {
-    $checkout = Join-Path $stage $Dependency.Directory
+    $directory = Get-MuParserDirectory $config.Toolset
+    $checkout = Join-Path $stage $directory
     Get-PinnedSource $manifest.Sources.muparserx $checkout
     $parser = Join-Path $checkout 'parser'
     if (!(Select-String -LiteralPath (Join-Path $parser 'mpDefines.h') -Pattern 'MUP_PARSER_VERSION.*3\.0\.1\b' -Quiet)) {
         throw 'muParserX 소스 버전이 3.0.1이 아닙니다.'
     }
+    $header = Join-Path $parser 'suSortPred.h'
+    # ASCII-only replacement keeps unrelated source text and original line endings.
+    $encoding = [Text.Encoding]::GetEncoding(28591)
+    $source = $encoding.GetString([IO.File]::ReadAllBytes($header))
+    $pattern = '(?m)^[ \t]*:public std::binary_function<TString, TString, bool>(\r?\n)([ \t]*\{)'
+    if ([regex]::Matches($source, $pattern).Count -ne 1) { throw 'muParserX 비교자 원본과 패치가 일치하지 않습니다.' }
+    $patched = [regex]::Replace($source, $pattern, [Text.RegularExpressions.MatchEvaluator]{
+        param($match)
+        $newline = $match.Groups[1].Value
+        $match.Groups[2].Value + $newline +
+            '      using first_argument_type = TString;' + $newline +
+            '      using second_argument_type = TString;' + $newline +
+            '      using result_type = bool;'
+    })
+    [IO.File]::WriteAllBytes($header, $encoding.GetBytes($patched))
+    Write-BuildLog $log 'muParserX suSortPred.h C++17 패치 적용 (비교 동작 및 타입 별칭 유지)'
     $obj = New-Item -ItemType Directory -Path (Join-Path $stage 'mu-objects')
     $lib = New-Item -ItemType Directory -Path (Join-Path $checkout 'lib64')
     $cl = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\cl.exe'
     $librarian = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\lib.exe'
     $files = @(Get-ChildItem -LiteralPath $parser -Filter '*.cpp' -File | Where-Object Name -ne 'mpTest.cpp')
+    $flags = @('/nologo','/EHsc','/O2','/MD','/std:c++17','/DNDEBUG','/DUNICODE',
+        '/D_UNICODE','/D_CRT_SECURE_NO_WARNINGS')
     Push-Location $obj.FullName
     try {
-        Invoke-BuildTool $cl (@('/nologo','/c','/EHsc','/O2','/MD','/std:c++14','/DNDEBUG','/DUNICODE',
-            '/D_UNICODE','/D_CRT_SECURE_NO_WARNINGS') + $files.FullName) $log
+        Invoke-BuildTool $cl ($flags + @('/c') + $files.FullName) $log
         $objects = @(Get-ChildItem -Filter '*.obj' -File | ForEach-Object Name)
         if ($objects.Count -ne $files.Count) { throw 'muParserX 오브젝트 파일 수가 소스 수와 다릅니다.' }
         Invoke-BuildTool $librarian (@('/NOLOGO','/MACHINE:X64',"/OUT:$($lib.FullName)\muparserx.lib") + $objects) $log
     } finally { Pop-Location }
-    Publish-Dependency $checkout $Dependency.Directory $Dependency.Files
+    $probe = Join-Path $stage 'muparserx-probe.cpp'
+    @(
+        '#include <suSortPred.h>'
+        '#include <mpParser.h>'
+        '#include <string>'
+        '#include <type_traits>'
+        'static_assert(std::is_same<mup::string_type, std::wstring>::value, "Unicode ABI");'
+        'int main() {'
+        '    su::pred::SortByLength<std::wstring> compare;'
+        '    mup::ParserX parser;'
+        '    parser.SetExpr(L"1 + 2");'
+        '    return compare(L"a", L"bc") && parser.Eval().GetFloat() == 3.0 ? 0 : 1;'
+        '}'
+    ) | Set-Content -LiteralPath $probe -Encoding Ascii
+    $exe = Join-Path $stage 'muparserx-probe.exe'
+    Invoke-BuildTool $cl ($flags + @("/I$parser", "/Fo$(Join-Path $stage 'muparserx-probe.obj')",
+        "/Fe$exe", $probe, (Join-Path $lib.FullName 'muparserx.lib'))) $log
+    Invoke-BuildTool $exe @() $log
+    Write-BuildLog $log 'muParserX C++17 헤더 포함·정적 링크·시험 실행 통과'
+    Publish-Dependency $checkout $directory $Dependency.Files
 }
 
 function Assert-MicrosoftExecutable($Path) {

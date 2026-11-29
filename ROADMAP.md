@@ -29,7 +29,9 @@
 - [x] VS Build Tools·Qt·외부 라이브러리 설치 자동화 스크립트 확장
 - [x] Windows에서 VS Build Tools·기존 SDK·libsndfile·FFTW·muParserX 준비 확인
 - [x] QtBase·Qt/MSBuild·jom 공식 배포 경로 및 SHA-256 확인
-- [ ] 수정된 Qt·Qt/MSBuild·jom 설치와 재개 흐름의 Windows 실행 검증
+- [x] 수정된 Qt·Qt/MSBuild·jom 및 필수 의존성의 Windows 탐지 확인
+- [x] muParserX C++17 준비와 UTF-8 빌드 로그 처리 구현
+- [ ] 수정 후 Windows C++17 시험 링크와 PowerShell 5.1·7 콘솔 및 로그 검증
 - [ ] 빌드 자동화 Windows 실행 검증
 - [ ] 원본 프로그램 빌드
 - [ ] 원본 음향 처리 및 장치 관리 검증

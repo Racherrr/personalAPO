@@ -12,7 +12,7 @@ $log = New-BuildLog "build-$Target"
 $config = Get-BuildEnvironment $Target $QtRoot $QtMsBuild $SdkVersion
 Write-EnvironmentReport $config $log
 if ($config.Checks | Where-Object { !$_.Path }) {
-    throw "빌드 의존성이 누락되었습니다. 로그: $log"
+    throw "빌드 의존성이 누락되었습니다. Install-BuildDependencies.ps1 -Approved를 실행하십시오. 로그: $log"
 }
 
 $before = [Environment]::GetEnvironmentVariables('Process')
@@ -52,7 +52,7 @@ try {
         Push-Location $editorDir.FullName
         try {
             Invoke-BuildTool (Join-Path $config.Qt 'bin\qmake.exe') @(
-                (Join-Path $PersonalApoRoot 'Editor\Editor.pro'),'-r','CONFIG+=release') $log
+                (Join-Path $PersonalApoRoot 'Editor\Editor.pro'),'-r','CONFIG+=release','CONFIG+=c++17') $log
             Invoke-BuildTool $config.Jom @() $log
             if (!(Test-Files 'release' @('Editor.exe'))) { throw 'Editor.exe 산출물이 없습니다.' }
         } finally { Pop-Location }

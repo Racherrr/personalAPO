@@ -36,7 +36,7 @@ MSBuild 산출물은 x64\Release, Editor는 build-Editor-Desktop_Qt_6_7_2_MSVC20
 | Qt/MSBuild 3.3.1, jom 1.1.3 | 공식 ZIP의 URL과 게시된 SHA-256을 고정해 검증한 뒤 저장소 안에 푼다. [Qt/MSBuild 파일 및 SHA-256](https://download.qt.io/official_releases/vsaddin/3.3.1/qt-vsaddin-msbuild-3.3.1.zip.mirrorlist) · [jom 파일 및 SHA-256](https://download.qt.io/official_releases/jom/jom_1_1_3.zip.mirrorlist) |
 | libsndfile 1.2.2 | 공식 소스의 고정 커밋에서 sndfile.h와 sndfile.hh를 받는다. [libsndfile](https://github.com/libsndfile/libsndfile/tree/72f6af15e8f85157bd622ed45b979025828b7001) |
 | FFTW 3.3.10 헤더 | 공식 소스의 고정 커밋에서 단정밀도 API를 선언한 fftw3.h를 받는다. 번들 FFTW DLL의 내부 버전 문자열은 3.3.9-sse2-avx다. 아래 시험 링크로 사용하는 심볼을 확인한다. [FFTW](https://github.com/FFTW/fftw3/tree/7184fc796279cfa70e4ba62519ac2938054584e6) |
-| muParserX 3.0.1 | upstream 커밋의 버전 정의를 확인하고, 샘플과 테스트를 제외한 파서 소스를 v143 x64 Release, Unicode, /MD로 빌드해 정적 muparserx.lib를 준비한다. 원본 소스의 문장 구분자 동작을 유지하기 위해 3.0.1을 사용한다. [muParserX](https://github.com/beltoforion/muparserx/tree/06b928eedaaf0306b8dc010573436d4e62fa4875) |
+| muParserX 3.0.1 | upstream 커밋의 버전 정의를 확인하고, 샘플과 테스트를 제외한 파서 소스를 v143 x64 Release, C++17, Unicode, /MD로 빌드해 정적 muparserx.lib를 준비한다. 원본 소스의 문장 구분자 동작을 유지하기 위해 3.0.1을 사용한다. [muParserX](https://github.com/beltoforion/muparserx/tree/06b928eedaaf0306b8dc010573436d4e62fa4875) |
 | TCLAP 1.2.4 | Benchmark 또는 Installer 선택 시만 준비한다. 공식 배포본을 이미 설치했으면 재사용하고, 자동 설치는 고정된 GitHub 미러 커밋을 검증한다. [공식 배포](https://sourceforge.net/projects/tclap/files/) · [미러 커밋](https://github.com/mirror/tclap/tree/c7cbdcbc4d56560f73efc387d1f8cef07912f893) |
 | NSIS 3.10 | -IncludeInstaller에서만, 누락 시 공식 설치 파일을 내려받고 WinGet 공식 매니페스트에서 확인한 고정 SHA-256으로 검증한다. 관리자 승인 후 NSIS 3.10을 설치한다. [NSIS 공식 배포](https://nsis.sourceforge.io/Download) |
 
@@ -55,6 +55,20 @@ Equalizer APO의 GPL 및 기존 저작권 표시를 보존한다. libsndfile은 
 
 EqualizerAPO-XT에서 의존성 취득과 빌드를 분리하고, Qt 저장소 메타데이터와 검증된 자산으로 설치하는 방식을 참고했다. aqtinstall의 패키지 이름과 아카이브 경로 구성 방식도 확인했다. 고정 버전 세 파일은 공식 SHA-256을 직접 고정할 수 있어 aqtinstall과 Python을 설치 의존성에 추가하지 않았다. [aqtinstall 아카이브 선택 구현](https://github.com/miurahr/aqtinstall/blob/4c759852b1108cc801d8e24979136b895b5155d4/aqt/archives.py) [XT 로컬 의존성 문서](https://github.com/115dkk/EqualizerAPO-XT/blob/a778520f324158857d173bb60ca8278815a2e3a9/docs/LocalDependencySetup.md)
 
+## muParserX C++17 전환 및 재개
+
+원본 개발 문서는 설정식의 세미콜론 동작을 보존하기 위해 muParserX 3.0.1을 요구한다. Common은 C++17로 빌드하므로, 이전 설치가 C++14로 정적 라이브러리를 만들었어도 Common 컴파일러가 3.0.1 헤더를 C++17에서 다시 읽을 때 제거된 std::binary_function에서 실패한다. XT에서도 파서만 별도로 빌드하고 Release /MD로 링크하는 절차를 확인했다. XT의 별도 소스 자산과 문자열 매크로는 이 3.0.1 준비 경로에 적용하지 않았다. [원본 개발 문서](../Wiki/Developer.txt) · [XT 의존성 빌드](https://github.com/115dkk/EqualizerAPO-XT/blob/a778520f324158857d173bb60ca8278815a2e3a9/.github/scripts/Provisioning.psm1)
+
+MSVC의 _HAS_AUTO_PTR_ETC=1은 제거된 표준 라이브러리 기능을 다시 노출하지만, 라이브러리와 소비자 모두에서 같은 매크로를 유지해야 한다. 대신 고정 커밋의 suSortPred.h에서 비교자의 빈 기본 클래스만 제거하고 타입 별칭과 비교 연산을 유지한다. 새 헤더와 정적 라이브러리를 같은 작업에서 준비하고, C++17·Unicode·Release /MD로 헤더 포함, ParserX 링크 및 간단한 식 평가를 검증한 뒤 게시한다. 소비자도 C++17로 빌드한다.
+
+설치 명령을 다시 실행하면 현재 v143 도구 집합에 맞는 새 레시피 경로가 없을 때만 muParserX를 빌드한다. 구버전 폴더와 다른 의존성은 보존한다. Qt 6.7.2 msvc2019_64 배포본은 v143의 이전 MSVC 바이너리 호환 범위에 해당한다. 실제 Qt 앱 링크는 Windows에서 확인해야 한다. [Microsoft 바이너리 호환성](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017?view=msvc-170)
+
+## 콘솔 및 로그 인코딩
+
+Windows PowerShell 5.1과 PowerShell 7은 네이티브 파이프에서 외부 출력 문자열을 변환하는 방식과 기본 파일 인코딩이 다르다. 이제 공통 실행 함수가 stdout과 stderr를 바이트로 동시에 수집해 각 명령 종료 시 콘솔과 UTF-8 로그에 기록하고 종료 코드를 보존한다. 두 스트림은 각자 순서를 유지한다.
+
+cmd의 환경 변수 출력은 /u로 UTF-16LE를 사용한다. 그 외 출력은 유효한 UTF-8을 우선 읽고, 실패하면 MSBuild와 Windows PowerShell은 시스템 OEM 코드 페이지, cl·qmake·jom은 시스템 ANSI 코드 페이지를 사용한다. MSBuild·MSVC에는 자식 프로세스 범위의 영어 진단 언어를 요청해 혼합 인코딩 가능성을 줄인다. 도구가 모두 같은 인코딩을 사용한다고 가정하지 않으며 시스템 언어와 코드 페이지는 변경하지 않는다.
+
 ## 검증 상태
 
-Windows 실환경에서 VS 2022 Build Tools 설치, MSVC v143 14.44.35207 동작, SDK 10.0.26100.0 재사용, libsndfile·FFTW 시험 링크, muParserX 3.0.1 x64 Release 빌드까지 완료되었다. 수정된 Qt 다운로드·추출, Qt/MSBuild·jom 설치, 재실행 후 최종 점검, 원본 프로그램 빌드 및 NSIS 패키징은 Windows에서 추가 검증이 필요하다.
+Windows에서 VS 2022 Build Tools, MSVC v143 14.44.35207, SDK 10.0.26100.0, libsndfile·FFTW, Qt 6.7.2, Qt/MSBuild 3.3.1 및 jom 1.1.3 탐지가 확인되었다. 기존 muParserX 정적 라이브러리의 C++14 빌드까지 완료되었고, 이후 Common C++17에서 헤더 오류가 보고되었다. 이번 변경으로 추가한 Windows C++17 시험 링크, 원본 x64 빌드, PowerShell 5.1·7의 한국어 콘솔과 로그, NSIS 패키징은 실환경 확인이 필요하다.

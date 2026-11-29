@@ -6,9 +6,14 @@ $NativeDependencies = @(
        Files=@('include\sndfile.h','lib\sndfile.lib','include\sndfile.hh'); Headers='include'; Libraries='lib' }
     @{ Id='fftw'; Name='FFTW 3 단정밀도 x64 (자동 준비 헤더 3.3.10)'; Directory='fftw'; Legacy='fftw'
        Files=@('include\fftw3.h','lib\fftw3f.lib'); Headers='include'; Libraries='lib' }
-    @{ Id='muparserx'; Name='muParserX 3.0.1 x64 Release'; Directory='muparserx-3.0.1'; Legacy='muparserx_v3_0_1'
+    @{ Id='muparserx'; Name='muParserX 3.0.1 x64 Release (C++17)'
        Files=@('parser\mpParser.h','lib64\muparserx.lib'); Headers='parser'; Libraries='lib64' }
 )
+
+function Get-MuParserDirectory($Toolset) {
+    # Advance the recipe suffix when changing the patch or ABI-relevant options.
+    if ($Toolset) { "muparserx-3.0.1-cpp17-r1-$Toolset" }
+}
 
 function Assert-Windows {
     if ($env:OS -ne 'Windows_NT' -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
@@ -41,18 +46,79 @@ function New-BuildLog($Name) {
 }
 
 function Write-BuildLog($Log, $Message) {
-    $Message | Out-File -LiteralPath $Log -Encoding utf8 -Append
+    [IO.File]::AppendAllText($Log, "$Message$([Environment]::NewLine)", [Text.UTF8Encoding]::new($false))
     Write-Host $Message
 }
 
+function ConvertTo-NativeArgument([string]$Value) {
+    if ($Value -and $Value -notmatch '[\s"]') { return $Value }
+    '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
+function ConvertFrom-ToolOutput([byte[]]$Bytes, [Text.Encoding]$Fallback, [switch]$Utf16) {
+    if ($Utf16 -or ($Bytes.Length -ge 2 -and $Bytes[0] -eq 255 -and $Bytes[1] -eq 254)) {
+        return [Text.Encoding]::Unicode.GetString($Bytes).TrimStart([char]0xFEFF)
+    }
+    try {
+        return [Text.UTF8Encoding]::new($false, $true).GetString($Bytes).TrimStart([char]0xFEFF)
+    } catch {
+        return $Fallback.GetString($Bytes)
+    }
+}
+
+function Invoke-NativeCapture($Exe, [string]$CommandLine, [switch]$CmdUnicode) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $Exe
+    $info.Arguments = $CommandLine
+    $info.WorkingDirectory = (Get-Location).ProviderPath
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    # Keep diagnostic language settings in this process tree only.
+    $info.EnvironmentVariables['VSLANG'] = '1033'
+    $info.EnvironmentVariables['DOTNET_CLI_UI_LANGUAGE'] = 'en-US'
+    $fallback = [Text.Encoding]::UTF8
+    if ($env:OS -eq 'Windows_NT') {
+        $pages = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage'
+        $codePage = if ($CmdUnicode -or [IO.Path]::GetFileName($Exe) -in 'MSBuild.exe','powershell.exe') { $pages.OEMCP } else { $pages.ACP }
+        $fallback = [Text.Encoding]::GetEncoding([int]$codePage)
+    }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $info
+    $stdout = [IO.MemoryStream]::new()
+    $stderr = [IO.MemoryStream]::new()
+    try {
+        $null = $process.Start()
+        $outTask = $process.StandardOutput.BaseStream.CopyToAsync($stdout)
+        $errTask = $process.StandardError.BaseStream.CopyToAsync($stderr)
+        $process.WaitForExit()
+        $outTask.GetAwaiter().GetResult()
+        $errTask.GetAwaiter().GetResult()
+        $errorBytes = $stderr.ToArray()
+        # cmd /u applies to built-in commands. Other processes may emit OEM stderr.
+        $unicodeError = $CmdUnicode -and ($errorBytes -contains [byte]0)
+        [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            StdOut = ConvertFrom-ToolOutput ($stdout.ToArray()) $fallback -Utf16:$CmdUnicode
+            StdErr = ConvertFrom-ToolOutput $errorBytes $fallback -Utf16:$unicodeError
+        }
+    } finally {
+        $process.Dispose()
+        $stdout.Dispose()
+        $stderr.Dispose()
+    }
+}
+
 function Invoke-BuildTool($Exe, [string[]]$Arguments, $Log) {
-    Write-BuildLog $Log "$Exe $($Arguments -join ' ')"
-    $ErrorActionPreference = 'Continue'
-    $PSNativeCommandUseErrorActionPreference = $false
-    $global:LASTEXITCODE = $null
-    & $Exe @Arguments 2>&1 | ForEach-Object { Write-BuildLog $Log ([string]$_) }
-    if ($null -eq $LASTEXITCODE -or $LASTEXITCODE -ne 0) {
-        throw "명령 실패 (종료 코드 $LASTEXITCODE). 로그: $Log"
+    $commandLine = ($Arguments | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' '
+    Write-BuildLog $Log "$Exe $commandLine"
+    $result = Invoke-NativeCapture $Exe $commandLine
+    foreach ($output in $result.StdOut,$result.StdErr) {
+        if ($output) { Write-BuildLog $Log ($output.TrimEnd([char[]]@(13,10))) }
+    }
+    Write-BuildLog $Log "종료 코드: $($result.ExitCode)"
+    if ($result.ExitCode -ne 0) {
+        throw "명령 실패 (종료 코드 $($result.ExitCode)). 로그: $Log"
     }
 }
 
@@ -101,10 +167,16 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     )
     $nativePaths = @{}
     foreach ($dependency in $NativeDependencies) {
-        $local = Join-Path $DependencyRoot $dependency.Directory
-        $legacy = Join-Path 'C:\Program Files' $dependency.Legacy
-        $path = if (Test-Files $local $dependency.Files) { $local }
-                elseif (Test-Files $legacy $dependency.Files) { $legacy }
+        if ($dependency.Id -eq 'muparserx') {
+            $directory = Get-MuParserDirectory $toolset.Name
+            $local = if ($directory) { Join-Path $DependencyRoot $directory }
+            $path = if (Test-Files $local $dependency.Files) { $local }
+        } else {
+            $local = Join-Path $DependencyRoot $dependency.Directory
+            $legacy = Join-Path 'C:\Program Files' $dependency.Legacy
+            $path = if (Test-Files $local $dependency.Files) { $local }
+                    elseif (Test-Files $legacy $dependency.Files) { $legacy }
+        }
         $nativePaths[$dependency.Id] = $path
         $rows += [pscustomobject]@{ Id=$dependency.Id; Name=$dependency.Name; Path=$path; Mode='승인 후 자동'; Expected=$local }
     }
@@ -188,15 +260,14 @@ function Write-EnvironmentReport($Configuration, $Log) {
 function Import-VisualStudioEnvironment($Configuration, $Log) {
     $env:PERSONALAPO_VSDEVCMD = $Configuration.DevCmd
     $command = 'call "%PERSONALAPO_VSDEVCMD%" -no_logo -arch=x64 -host_arch=x64 -vcvars_ver={0} -winsdk={1} 1>&2 && set' -f $Configuration.Toolset, $Configuration.Sdk
-    $ErrorActionPreference = 'Continue'
-    $PSNativeCommandUseErrorActionPreference = $false
-    $entries = & $env:ComSpec /d /c $command 2>&1
-    $status = $LASTEXITCODE
-    foreach ($entry in $entries) {
-        if ($entry -is [string] -and $entry -match '^([^=]+)=(.*)$') {
+    $result = Invoke-NativeCapture $env:ComSpec ("/d /u /c $command") -CmdUnicode
+    $status = $result.ExitCode
+    if ($result.StdErr) { Write-BuildLog $Log $result.StdErr }
+    foreach ($entry in ($result.StdOut -split '\r?\n')) {
+        if ($entry -match '^([^=]+)=(.*)$') {
             if ($status -eq 0) { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
-        } else {
-            Write-BuildLog $Log ([string]$entry)
+        } elseif ($entry) {
+            Write-BuildLog $Log $entry
         }
     }
     if ($status -ne 0 -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or
