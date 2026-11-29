@@ -17,6 +17,22 @@
 - 불필요한 외부 라이브러리와 의존성을 추가하지 않는다.
 - 기존 APO 설정 파일 및 VST 플러그인 호환성을 유지한다.
 
+## 확정된 기술 스택
+
+- Equalizer APO 1.4.2 공식 소스코드를 개발 기반으로 사용한다.
+- 기존 C++17 DSP 엔진을 유지한다.
+- 사용자 인터페이스는 C++과 Qt 6.7.2 Widgets로 구현한다.
+- 백그라운드 관리자는 C++과 Win32 API로 구현한다.
+- Visual Studio 2022, MSVC v143, Windows SDK 10.0을 사용한다.
+- 기존 NSIS 설치 시스템을 활용하며 일반 배포 대상은 Windows x64로 제한한다.
+
+## 외부 프로젝트 참고 방침
+
+- 필요한 기능에 한해 외부 구현을 선택적으로 참고한다. 전체 구조를 도입하거나 개발 기반을 파생 프로젝트로 바꾸지 않는다.
+- Windows 빌드 자동화 및 의존성 관리는 [EqualizerAPO-XT](https://github.com/115dkk/EqualizerAPO-XT)를 우선 참고한다.
+- 기능별 참고 후보는 [Equinox](https://github.com/visiuun/equinox), [AutoAPO Studio](https://github.com/NiceNeisan/autoapo-studio), [Fletcher](https://github.com/andrewsalinas09/Fletcher), [Neon Equalizer](https://github.com/IJustItay/Neon-Equalizer), [EQ Switch](https://github.com/matejarh/EQ-Switch), [AQUA](https://github.com/h39s/AQUA)다.
+- 외부 코드를 재사용하기 전에 원본 프로젝트와의 호환성 및 라이선스를 확인한다. 접근할 수 없는 저장소의 구현은 추측하지 않는다.
+
 ## 백그라운드 관리자
 
 - 백그라운드 관리자와 UI를 독립적인 프로세스로 분리한다.
