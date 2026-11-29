@@ -5,12 +5,16 @@ param(
     [switch]$IncludeBenchmark,
     [switch]$IncludeInstaller,
     [string]$NsisPluginPins,
+    [string]$NsisInstallerPath,
     [ValidatePattern('^10\.0\.\d+\.\d+$')][string]$SdkVersion = '10.0.26100.0'
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\BuildEnvironment.ps1"
 . "$PSScriptRoot\DependencyInstall.ps1"
 Assert-Windows
+if (($NsisInstallerPath -or $NsisPluginPins) -and !$IncludeInstaller) {
+    throw '-NsisInstallerPath와 -NsisPluginPins는 -IncludeInstaller와 함께 사용하십시오.'
+}
 $manifest = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'DependencySources.psd1')
 $target = if ($IncludeInstaller) { 'Installer' } else { 'Original' }
 $config = Get-BuildEnvironment $target '' '' $SdkVersion
@@ -94,7 +98,12 @@ try {
     Install-QtBuildTools
 
     if ('nsis' -in $missing) {
-        $setup = Get-VerifiedFile $manifest.NSIS.Url $manifest.NSIS.Sha256
+        try {
+            $setup = Get-VerifiedFile $manifest.NSIS.Urls $manifest.NSIS.Sha256 $NsisInstallerPath
+        } catch {
+            Write-InstallerDependencyHelp $config $log
+            throw
+        }
         Write-BuildLog $log "NSIS $($manifest.NSIS.Version) 설치: $setup /S"
         $process = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru -Verb RunAs
         if ($process.ExitCode -in 3010,1641) {
@@ -108,9 +117,16 @@ try {
     if ($IncludeInstaller) {
         $installerConfig = Get-BuildEnvironment 'Installer' '' '' $SdkVersion
         $pins = if ($NsisPluginPins) { Get-Content -LiteralPath $NsisPluginPins -Raw | ConvertFrom-Json }
+        $pinDirectory = if ($NsisPluginPins) { Split-Path -Parent (Resolve-Path -LiteralPath $NsisPluginPins).Path }
         foreach ($check in ($installerConfig.Checks | Where-Object { $_.Id -in $NsisPluginNames -and !$_.Path })) {
             $pin = if ($pins) { $pins.($check.Id) }
-            if ($pin) { Install-NsisPlugin $check.Id $pin }
+            if ($pin) {
+                $localArchive = $pin.archivePath
+                if ($localArchive -and ![IO.Path]::IsPathRooted($localArchive)) {
+                    $localArchive = Join-Path $pinDirectory $localArchive
+                }
+                Install-NsisPlugin $check.Id $pin $localArchive
+            }
             else { Write-BuildLog $log "$($check.Id): 검증된 ZIP 고정값이 없습니다. 문서의 수동 절차를 따르십시오." }
         }
     }

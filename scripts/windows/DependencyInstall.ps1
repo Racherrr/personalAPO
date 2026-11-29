@@ -11,29 +11,61 @@
             'HTTP 응답 없음'
         }
         $detail = $failure.Exception.Message
-        if ($failure.ErrorDetails.Message) { $detail += " | 응답: $($failure.ErrorDetails.Message)" }
-        Write-BuildLog $log "[다운로드 실패] $status | $Url | $detail"
-        throw
+        $body = [string]$failure.ErrorDetails.Message
+        if ($body -match '(?i)cloudflare|cf-chl|challenge-platform' -or
+            $detail -match '(?i)cloudflare|cf-chl|challenge-platform') {
+            $detail = 'Cloudflare 브라우저 확인 응답'
+        } elseif ($detail -match '<(?:!doctype|html|head|body)\b') {
+            $detail = 'HTML 오류 페이지 반환'
+        } else {
+            $detail = (($detail -split '\r?\n', 2)[0]).Trim()
+            if ($detail.Length -gt 200) { $detail = $detail.Substring(0,200) }
+        }
+        $message = "[다운로드 실패] $status | $Url | $detail"
+        Write-BuildLog $log $message
+        throw $message
     }
 }
 
-function Get-VerifiedFile($url, $checksum) {
-    if ($checksum -notmatch '^[0-9a-fA-F]{64}$') { throw "유효한 고정 SHA-256이 없습니다: $url" }
-    $extension = [IO.Path]::GetExtension(([uri]$url).AbsolutePath)
-    $file = Join-Path $cache "$checksum$extension"
-    if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file).Hash -ne $checksum) {
-        $partial = "$file.$PID.partial"
+function Get-VerifiedFile([string[]]$Urls, [string]$Checksum, [string]$LocalPath) {
+    if ($Checksum -notmatch '^[0-9a-fA-F]{64}$') { throw '유효한 고정 SHA-256이 없습니다.' }
+    $extension = [IO.Path]::GetExtension(([uri]$Urls[0]).AbsolutePath)
+    $file = Join-Path $cache "$($Checksum.ToUpperInvariant())$extension"
+    $partial = "$file.$PID.partial"
+
+    if ($LocalPath) {
+        $local = Get-Item -LiteralPath $LocalPath
+        if ($local.PSIsContainer) { throw "로컬 파일을 지정하십시오: $LocalPath" }
+        $actual = (Get-FileHash -LiteralPath $local.FullName).Hash
+        if ($actual -ne $Checksum) { throw "로컬 파일 SHA-256 불일치: $LocalPath | 예상 $Checksum | 실제 $actual" }
+    }
+    if ((Test-Path -LiteralPath $file -PathType Leaf) -and (Get-FileHash -LiteralPath $file).Hash -eq $Checksum) {
+        Write-BuildLog $log "SHA-256 확인 | 캐시 재사용: $file"
+        return $file
+    }
+
+    # When a local file was explicitly supplied, verify it without making network requests.
+    $sources = if ($LocalPath) { @($local.FullName) } else { @($Urls | Select-Object -Unique) }
+    $lastError = $null
+    foreach ($source in $sources) {
         try {
-            Receive-DependencyFile $url $partial
+            if ($LocalPath) { Copy-Item -LiteralPath $source -Destination $partial }
+            else { Receive-DependencyFile $source $partial }
             $actual = (Get-FileHash -LiteralPath $partial).Hash
-            if ($actual -ne $checksum) { throw "SHA-256 불일치: $url | 예상 $checksum | 실제 $actual" }
+            if ($actual -ne $Checksum) {
+                throw "SHA-256 불일치: $source | 예상 $Checksum | 실제 $actual (HTML 등 다른 응답 가능)"
+            }
             Move-Item -LiteralPath $partial -Destination $file -Force
+            Write-BuildLog $log "SHA-256 $Checksum $source"
+            return $file
+        } catch {
+            $lastError = $_.Exception.Message
+            if (!$lastError.StartsWith('[다운로드 실패]')) { Write-BuildLog $log $lastError }
         } finally {
             if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
         }
     }
-    Write-BuildLog $log "SHA-256 $checksum $url"
-    return $file
+    throw "검증된 파일을 준비하지 못했습니다. $lastError"
 }
 
 function Get-PinnedSource($Source, $Destination) {
@@ -330,7 +362,7 @@ function Install-VisualStudioBuildTools {
     return $process.ExitCode
 }
 
-function Install-NsisPlugin($Name, $Pin) {
+function Install-NsisPlugin($Name, $Pin, $LocalArchive) {
     if (!$Pin.version -or $Pin.sha256 -notmatch '^[0-9a-fA-F]{64}$') {
         throw "$Name ZIP의 버전과 신뢰할 수 있는 SHA-256을 지정하십시오."
     }
@@ -341,7 +373,7 @@ function Install-NsisPlugin($Name, $Pin) {
     }
 
     Write-BuildLog $log "NSIS $Name $($Pin.version): $($manifest.NSISPlugins[$Name])"
-    $archive = Get-VerifiedFile $manifest.NSISPlugins[$Name] $Pin.sha256
+    $archive = Get-VerifiedFile $manifest.NSISPlugins[$Name] $Pin.sha256 $LocalArchive
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $payload = Join-Path $stage "nsis-$Name"
     $null = New-Item -ItemType Directory -Path $payload

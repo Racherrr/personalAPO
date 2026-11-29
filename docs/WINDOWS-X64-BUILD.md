@@ -97,6 +97,15 @@ Editor는 qmake 프로젝트이며 현재 Editor.qrc가 참조하는 .qm을 저�
 
 Install-BuildDependencies.ps1 -Approved -IncludeInstaller는 기존 TCLAP과 NSIS를 재사용한다. 누락 시 고정된 TCLAP 1.2.4 커밋과 SHA-256이 고정된 NSIS 3.10 설치 파일을 준비한다. 이 단계에서는 Equalizer APO 설치 프로그램을 실행하지 않는다.
 
+NSIS 3.10은 기존 SourceForge 주소를 먼저 시도하고, 실패하면 공식 Pilotfiber와 NetIX 미러를 순서대로 한 번씩 시도한다. 모든 주소에 같은 고정 SHA-256을 사용한다. HTTP 429나 Cloudflare 확인 페이지가 반환되면 URL, HTTP 상태와 짧은 원인만 출력한다. 같은 주소에 반복 요청하지 않는다. 캐시가 유효하면 다운로드를 생략한다. [NSIS 3.10 파일 및 공식 체크섬](https://sourceforge.net/projects/nsis/files/NSIS%203/3.10/nsis-3.10-setup.exe/download) · [SourceForge 미러 목록](https://sourceforge.net/p/forge/documentation/Mirrors/)
+
+미러도 실패하면 공식 페이지를 브라우저에서 열어 3.10 설치 파일을 받은 뒤 아래 방법으로 지정한다. 명시한 파일의 SHA-256이 일치할 때만 캐시에 넣고 재사용한다. 파일이 틀리면 네트워크로 전환하지 않고 중단한다.
+
+~~~powershell
+.\scripts\windows\Install-BuildDependencies.ps1 -Approved -IncludeInstaller -NsisInstallerPath "$env:USERPROFILE\Downloads\nsis-3.10-setup.exe"
+~~~
+
+
 NSISpcre, AccessControl, nsArray의 공식 Wiki ZIP 주소는 확인했다. 현재 작업 환경에서 ZIP 다운로드가 HTTP 403으로 차단돼 실제 배포 바이트와 SHA-256을 독립 검증할 수 없었다. 기본 설치는 이 세 ZIP을 승인된 해시 없이 내려받아 사용하지 않는다. 신뢰할 수 있는 배포본의 버전, SHA-256, ANSI DLL의 ZIP 내부 경로를 확인할 수 있는 경우, 아래 구조의 로컬 JSON을 통해 동일한 설치 명령으로 준비할 수 있다. 다음 값은 형식 예시다.
 
 ~~~json
@@ -105,12 +114,13 @@ NSISpcre, AccessControl, nsArray의 공식 Wiki ZIP 주소는 확인했다. 현�
     "version": "검증한 배포 버전",
     "sha256": "독립적으로 확인한 64자리 SHA-256",
     "dllEntry": "ZIP 내부의 x86 ANSI NSISpcre.dll 경로",
-    "includeEntry": "ZIP 내부의 NSISpcre.nsh 경로"
+    "includeEntry": "ZIP 내부의 NSISpcre.nsh 경로",
+    "archivePath": "선택 사항인 로컬 NSISpcre.zip 경로"
   }
 }
 ~~~
 
-AccessControl은 dllEntry만 지정한다. nsArray는 includeEntry에 nsArray.nsh의 실제 ZIP 경로를 지정한다. 각 항목은 공식 Wiki 주소에서 내려받으며 캐시는 SHA-256으로 재사용한다. 경로에 Unicode 또는 다른 아키텍처 표기가 있으면 거부하고 PE32 x86 DLL 헤더를 확인한다. ANSI ABI는 파일 헤더만으로 구분할 수 없으므로 배포자가 지정한 ANSI 변형을 선택해야 한다. 검증된 파일은 저장소의 무시 디렉터리에 추가하고, 환경 점검과 NSIS 컴파일러가 이 위치를 사용한다. 기존 파일과 충돌하면 중단한다.
+AccessControl은 dllEntry만 지정한다. nsArray는 includeEntry에 nsArray.nsh의 실제 ZIP 경로를 지정한다. archivePath를 지정하면 해당 로컬 ZIP만 사용하며 상대 경로는 JSON 파일 위치를 기준으로 한다. 생략하면 공식 Wiki 주소에서 내려받는다. 두 경우 모두 신뢰할 수 있는 SHA-256이 필요하고, 캐시는 검증 후 재사용한다. 경로에 Unicode 또는 다른 아키텍처 표기가 있으면 거부하고 PE32 x86 DLL 헤더를 확인한다. ANSI ABI는 파일 헤더만으로 구분할 수 없으므로 배포자가 지정한 ANSI 변형을 선택해야 한다. 검증된 파일은 저장소의 무시 디렉터리에 추가하고, 환경 점검과 NSIS 컴파일러가 이 위치를 사용한다. 기존 파일과 충돌하면 중단한다.
 
 ~~~powershell
 .\scripts\windows\Install-BuildDependencies.ps1 -Approved -IncludeInstaller -NsisPluginPins '.\local-nsis-pins.json'
@@ -119,3 +129,5 @@ AccessControl은 dllEntry만 지정한다. nsArray는 includeEntry에 nsArray.ns
 ~~~
 
 독립적으로 확인한 해시가 없다면 배포자의 공식 ZIP에서 ANSI 변형을 확인해 NSIS의 Plugins\x86-ansi에 넣고, NSISpcre.nsh와 nsArray.nsh는 Include에 수동 배치한다. 이 경우 설치 옵션에서 -NsisPluginPins를 생략한다. [NSISpcre](https://nsis.sourceforge.io/NSISpcre_plug-in) · [AccessControl](https://nsis.sourceforge.io/AccessControl_plug-in) · [nsArray](https://nsis.sourceforge.io/Arrays_in_NSIS)
+
+Windows에서 TCLAP 1.2.4 설치·탐지 및 기존 의존성 재사용·시험 링크를 확인했다. NSIS 최초 다운로드는 HTTP 429로 중단됐다. 수정된 미러·로컬 입력으로 설치하는 과정과 NSIS 패키징은 아직 Windows에서 검증하지 않았다.

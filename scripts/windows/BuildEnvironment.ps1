@@ -308,6 +308,22 @@ function Write-EnvironmentReport($Configuration, $Log) {
     }
 }
 
+function Write-InstallerDependencyHelp($Configuration, $Log) {
+    $missing = @($Configuration.Checks | Where-Object { !$_.Path } | ForEach-Object { $_.Id })
+    if ('tclap' -in $missing -or 'nsis' -in $missing) {
+        Write-BuildLog $Log '.\scripts\windows\Install-BuildDependencies.ps1 -Approved -IncludeInstaller'
+    }
+    if ('nsis' -in $missing) {
+        Write-BuildLog $Log '다운로드가 차단되면 NSIS 3.10 공식 설치 파일을 브라우저로 받은 뒤 다음 명령을 실행하십시오.'
+        Write-BuildLog $Log '.\scripts\windows\Install-BuildDependencies.ps1 -Approved -IncludeInstaller -NsisInstallerPath ".\nsis-3.10-setup.exe"'
+    }
+    if ($missing | Where-Object { $_ -in $NsisPluginNames }) {
+        Write-BuildLog $Log '플러그인 ZIP의 검증된 SHA-256 및 ANSI 경로를 JSON에 넣으십시오. 로컬 ZIP은 archivePath로 지정합니다.'
+        Write-BuildLog $Log '.\scripts\windows\Install-BuildDependencies.ps1 -Approved -IncludeInstaller -NsisPluginPins ".\local-nsis-pins.json"'
+        Write-BuildLog $Log '고정값을 확보할 수 없으면 docs/WINDOWS-X64-BUILD.md의 NSIS 플러그인 수동 절차를 따르십시오.'
+    }
+}
+
 function Import-VisualStudioEnvironment($Configuration, $Log) {
     $env:PERSONALAPO_VSDEVCMD = $Configuration.DevCmd
     $command = 'call "%PERSONALAPO_VSDEVCMD%" -no_logo -arch=x64 -host_arch=x64 -vcvars_ver={0} -winsdk={1} 1>&2 && set' -f $Configuration.Toolset, $Configuration.Sdk

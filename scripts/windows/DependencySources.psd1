@@ -23,8 +23,12 @@
         Url='https://download.qt.io/official_releases/jom/jom_1_1_3.zip'
         Sha256='128fdd846fe24f8594eed37d1d8929a0ea78df563537c0c1b1861a635013fff8'
     }
-    NSIS = @{ Version='3.10'; Url='https://prdownloads.sourceforge.net/nsis/nsis-3.10-setup.exe?download'
-        Sha256='4313D352E0DAFD1F22B6517126A655CAE3B444FA758D2845EDDFBE72F24F7BDD' }
+    # Official SourceForge mirrors for the NSIS 3.10 release file.
+    NSIS = @{ Version='3.10'; Urls=@(
+        'https://prdownloads.sourceforge.net/nsis/nsis-3.10-setup.exe?download',
+        'https://pilotfiber.dl.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10-setup.exe',
+        'https://netix.dl.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10-setup.exe'
+    ); Sha256='4313D352E0DAFD1F22B6517126A655CAE3B444FA758D2845EDDFBE72F24F7BDD' }
     # Official Wiki attachments. No independently verified SHA-256 is available here.
     NSISPlugins = @{
         NSISpcre = 'https://nsis.sourceforge.io/mediawiki/images/4/48/NSISpcre.zip'
