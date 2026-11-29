@@ -24,9 +24,10 @@
 #include <QTextStream>
 #include <vector>
 
-#include "Editor/FilterTable.h"
 #include "Editor/helpers/GUIHelper.h"
+#ifndef PERSONAL_APO_INLINE_EDITOR
 #include "Editor/widgets/ResizeCorner.h"
+#endif
 #include "helpers/GainIterator.h"
 #include "GraphicEQFilterGUIView.h"
 #include "ui_GraphicEQFilterGUI.h"
@@ -38,7 +39,14 @@ using namespace std;
 
 QRegularExpression GraphicEQFilterGUI::numberRegEx("[-+]?[0-9]*\\.?[0-9]+([eE][-+]?[0-9]+)?");
 
+#ifndef PERSONAL_APO_INLINE_EDITOR
 GraphicEQFilterGUI::GraphicEQFilterGUI(GraphicEQFilter* filter, QString configPath, FilterTable* filterTable)
+	: GraphicEQFilterGUI(filter->getNodes(), configPath, filterTable)
+{
+}
+#endif
+
+GraphicEQFilterGUI::GraphicEQFilterGUI(const std::vector<FilterNode>& nodes, QString configPath, FilterTable* filterTable)
 	: ui(new Ui::GraphicEQFilterGUI), configPath(configPath)
 {
 	ui->setupUi(this);
@@ -56,6 +64,7 @@ GraphicEQFilterGUI::GraphicEQFilterGUI(GraphicEQFilter* filter, QString configPa
 	scene = new GraphicEQFilterGUIScene(ui->graphicsView);
 	ui->graphicsView->setScene(scene);
 
+#ifndef PERSONAL_APO_INLINE_EDITOR
 	ResizeCorner* cornerWidget = new ResizeCorner(
 		filterTable, QSize(0, ui->graphicsView->minimumHeight()),
 		QSize(10000 - ui->tableWidget->minimumWidth(), INT_MAX),
@@ -66,6 +75,9 @@ GraphicEQFilterGUI::GraphicEQFilterGUI(GraphicEQFilter* filter, QString configPa
 		},
 		ui->graphicsView);
 	ui->graphicsView->setCornerWidget(cornerWidget);
+#else
+	Q_UNUSED(filterTable);
+#endif
 
 	ui->toolBar->addAction(ui->actionImport);
 	ui->toolBar->addAction(ui->actionExport);
@@ -80,9 +92,9 @@ GraphicEQFilterGUI::GraphicEQFilterGUI(GraphicEQFilter* filter, QString configPa
 	connect(scene, SIGNAL(nodeSelectionChanged(int, bool)), this, SLOT(selectRow(int, bool)));
 	connect(scene, SIGNAL(updateModel()), this, SIGNAL(updateModel()));
 
-	scene->setNodes(filter->getNodes());
+	scene->setNodes(nodes);
 
-	int bandCount = scene->verifyBands(filter->getNodes());
+	int bandCount = scene->verifyBands(nodes);
 	switch (bandCount)
 	{
 	case 15:

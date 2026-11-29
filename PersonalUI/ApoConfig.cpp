@@ -31,10 +31,66 @@ QByteArray number(double value)
     return QByteArray::number(value, 'f', 6);
 }
 
+bool editorLine(QByteArray& bytes, const QString& command, const QJsonValue& value)
+{
+    if (!value.isString()) return false;
+    const auto text = value.toString();
+    static const QString numeric = QStringLiteral(R"([-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)");
+    const auto matches = [&](const QString& syntax) {
+        return QRegularExpression(QStringLiteral(R"(\A)") + syntax + QStringLiteral(R"(\z)")).match(text).hasMatch();
+    };
+    if (text.size() > FileLimit || text.contains('\r') || text.contains('\n') || text.contains(QChar::Null)) return false;
+    if (command == "GraphicEQ")
+    {
+        if (text.isEmpty()) return true;
+        double previous = 0;
+        for (const auto& pair : text.split("; "))
+        {
+            const auto fields = pair.split(' ');
+            if (fields.size() != 2) return false;
+            bool hzOk{}, gainOk{};
+            const auto hz = fields.at(0).toDouble(&hzOk);
+            const auto gain = fields.at(1).toDouble(&gainOk);
+            if (!hzOk || !gainOk || !validNumber(hz, 0.000001, 1000000) || hz <= previous ||
+                !validNumber(gain, -1000, 1000)) return false;
+            previous = hz;
+        }
+    }
+    else if (command == "Preamp")
+    {
+        if (!matches(numeric + " dB") || !validNumber(text.section(' ', 0, 0).toDouble(), -100, 100)) return false;
+    }
+    else if (command == "Delay")
+    {
+        if (!matches(numeric + " (?:ms|samples)") ||
+            !validNumber(text.section(' ', 0, 0).toDouble(), 0, 1000000)) return false;
+    }
+    else if (command == "Filter")
+    {
+        if (!matches(QString("ON (?:LPQ?|HPQ?|BP|NO|AP|PK|LSC?|HSC?)(?: %1 dB)? Fc %1 Hz"
+            "(?: Gain %1 dB)?(?: Q %1| BW Oct %1)?").arg(numeric))) return false;
+        static const auto quantities = QRegularExpression(numeric);
+        auto numbers = quantities.globalMatch(text);
+        while (numbers.hasNext())
+        {
+            bool ok{};
+            const auto number = numbers.next().captured().toDouble(&ok);
+            if (!ok || !validNumber(number, -1000000, 1000000)) return false;
+        }
+        const auto frequency = text.section(" Fc ", 1).section(' ', 0, 0).toDouble();
+        if (frequency <= 0 || (text.contains(" Q ") && text.section(" Q ", 1).toDouble() <= 0) ||
+            (text.contains(" BW Oct ") && text.section(" BW Oct ", 1).toDouble() <= 0)) return false;
+    }
+    else return false;
+    bytes += command.toLatin1() + ": " + text.toLatin1() + '\n';
+    return true;
+}
+
 bool appendFilter(QByteArray& bytes, const QJsonObject& filter)
 {
     if (filter.contains("enabled") && !filter.value("enabled").isBool()) return false;
     if (!filter.value("enabled").toBool(true)) return true;
+    if (filter.contains("editorParameters")) return editorLine(bytes, "Filter", filter.value("editorParameters"));
     const int type = filter.value("type").toInt(-1);
     const double hz = filter.value("hz").toDouble(-1);
     const double gain = filter.value("gain").toDouble(0);
@@ -146,7 +202,13 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
                 return {u"노드의 활성 상태를 확인할 수 없습니다."_s, {}};
             if (!node.value("enabled").toBool(true)) continue;
             const auto kind = node.value("kind").toInt(-1);
-            if (kind == 0 && (!node.contains("gain") || node.value("gain").isDouble()) && validNumber(node.value("gain").toDouble(0), -100, 30))
+            if ((kind == 0 || kind == 2 || kind == 6) && node.contains("editorParameters"))
+            {
+                const auto command = kind == 0 ? "Preamp" : kind == 2 ? "GraphicEQ" : "Delay";
+                if (!editorLine(block, command, node.value("editorParameters")))
+                    return {u"원본 편집기의 명령 값이 유효하지 않습니다."_s, {}};
+            }
+            else if (kind == 0 && (!node.contains("gain") || node.value("gain").isDouble()) && validNumber(node.value("gain").toDouble(0), -100, 30))
                 block += "Preamp: " + number(node.value("gain").toDouble()) + " dB\n";
             else if ((kind == 1 || kind == 3) && !node.contains("text") && (!node.contains("filters") || node.value("filters").isArray()))
             {

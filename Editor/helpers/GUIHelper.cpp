@@ -22,6 +22,7 @@
 #include <QApplication>
 #include <QFont>
 #include <QFontMetrics>
+#include <QPalette>
 #include <QScreen>
 #include <QStyleHints>
 
@@ -72,5 +73,9 @@ double GUIHelper::invScaleZoom(double zoom)
 
 bool GUIHelper::isDarkMode()
 {
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	return QApplication::palette().color(QPalette::Window).lightness() < 128;
+#else
 	return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+#endif
 }

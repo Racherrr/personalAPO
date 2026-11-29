@@ -19,6 +19,9 @@
 
 #define _USE_MATH_DEFINES
 #include "BiQuadFilterGUI.h"
+#ifndef PERSONAL_APO_INLINE_EDITOR
+#include "filters/BiQuadFilter.h"
+#endif
 
 #include <QStandardItemModel>
 #include <cmath>
@@ -33,7 +36,15 @@ static const double dialQSteps = 1000;
 static const double dialQMin = 0.3333;
 static const double dialQMax = 33.3333;
 
+#ifndef PERSONAL_APO_INLINE_EDITOR
 BiQuadFilterGUI::BiQuadFilterGUI(BiQuadFilter* filter)
+	: BiQuadFilterGUI(filter->getType(), filter->getDbGain(), filter->getFreq(), filter->getBandwidthOrQOrS(),
+		  filter->getIsBandwidthOrS(), filter->getIsCornerFreq())
+{
+}
+#endif
+
+BiQuadFilterGUI::BiQuadFilterGUI(BiQuad::Type type, double gain, double freq, double width, bool isBandwidthOrSlope, bool corner)
 	: ui(new Ui::BiQuadFilterGUI)
 {
 	ui->setupUi(this);
@@ -51,34 +62,33 @@ BiQuadFilterGUI::BiQuadFilterGUI(BiQuadFilter* filter)
 	ui->typeComboBox->addItem(tr("Notch filter"), BiQuad::NOTCH);
 	ui->typeComboBox->addItem(tr("All-pass filter"), BiQuad::ALL_PASS);
 
-	BiQuad::Type type = filter->getType();
 	int typeIndex = ui->typeComboBox->findData(type);
 	if (typeIndex != -1)
 		ui->typeComboBox->setCurrentIndex(typeIndex);
 
 	if (type == BiQuad::LOW_SHELF || type == BiQuad::HIGH_SHELF)
-		ui->freqComboBox->setCurrentIndex(filter->getIsCornerFreq() ? 1 : 0);
+		ui->freqComboBox->setCurrentIndex(corner ? 1 : 0);
 
-	ui->freqSpinBox->setValue(filter->getFreq());
+	ui->freqSpinBox->setValue(freq);
 
 	if (type == BiQuad::PEAKING)
-		ui->qComboBox->setCurrentIndex(filter->getIsBandwidthOrS() ? 1 : 0);
+		ui->qComboBox->setCurrentIndex(isBandwidthOrSlope ? 1 : 0);
 	else if (type == BiQuad::LOW_PASS || type == BiQuad::HIGH_PASS || type == BiQuad::BAND_PASS)
-		ui->qComboBox->setCurrentIndex(filter->getBandwidthOrQOrS() == M_SQRT1_2 ? 0 : 1);
+		ui->qComboBox->setCurrentIndex(width == M_SQRT1_2 ? 0 : 1);
 	else if ((type == BiQuad::LOW_SHELF || type == BiQuad::HIGH_SHELF))
-		ui->qComboBox->setCurrentIndex(filter->getIsBandwidthOrS()
-				? (filter->getBandwidthOrQOrS() == 0.9 || filter->getIsCornerFreq() ? 0 : 1)
-				: (filter->getIsCornerFreq() ? 1 : 2));
+		ui->qComboBox->setCurrentIndex(isBandwidthOrSlope
+				? (width == 0.9 || corner ? 0 : 1)
+				: (corner ? 1 : 2));
 	else if (type == BiQuad::NOTCH)
-		ui->qComboBox->setCurrentIndex(filter->getBandwidthOrQOrS() == 30.0 ? 0 : 1);
+		ui->qComboBox->setCurrentIndex(width == 30.0 ? 0 : 1);
 
-	if ((type == BiQuad::LOW_SHELF || type == BiQuad::HIGH_SHELF) && filter->getIsBandwidthOrS()
-		&& filter->getBandwidthOrQOrS() != 0.9)
-		ui->qSpinBox->setValue(filter->getBandwidthOrQOrS() * 12.0);
+	if ((type == BiQuad::LOW_SHELF || type == BiQuad::HIGH_SHELF) && isBandwidthOrSlope
+		&& width != 0.9)
+		ui->qSpinBox->setValue(width * 12.0);
 	else
-		ui->qSpinBox->setValue(filter->getBandwidthOrQOrS());
+		ui->qSpinBox->setValue(width);
 
-	ui->gainSpinBox->setValue(filter->getDbGain());
+	ui->gainSpinBox->setValue(gain);
 }
 
 BiQuadFilterGUI::~BiQuadFilterGUI()

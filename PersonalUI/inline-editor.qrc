@@ -1,0 +1,12 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file alias="document-open.ico">../Editor/icons/document-open.ico</file>
+    <file alias="document-save-as.ico">../Editor/icons/document-save-as.ico</file>
+    <file alias="invert_response.svg">../Editor/icons/invert_response.svg</file>
+    <file alias="normalize_response.svg">../Editor/icons/normalize_response.svg</file>
+    <file alias="reset_response.svg">../Editor/icons/reset_response.svg</file>
+    <file alias="dark-mode/invert_response.svg">../Editor/icons/dark-mode/invert_response.svg</file>
+    <file alias="dark-mode/normalize_response.svg">../Editor/icons/dark-mode/normalize_response.svg</file>
+    <file alias="dark-mode/reset_response.svg">../Editor/icons/dark-mode/reset_response.svg</file>
+  </qresource>
+</RCC>

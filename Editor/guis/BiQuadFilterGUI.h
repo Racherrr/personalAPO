@@ -19,7 +19,12 @@
 
 #pragma once
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+#include <filters/BiQuad.h>
+class BiQuadFilter;
+#else
 #include <filters/BiQuadFilter.h>
+#endif
 
 #include "Editor/IFilterGUI.h"
 
@@ -33,6 +38,7 @@ class BiQuadFilterGUI : public IFilterGUI
 
 public:
 	BiQuadFilterGUI(BiQuadFilter* filter);
+	BiQuadFilterGUI(BiQuad::Type type, double gain, double freq, double width, bool isBandwidthOrSlope, bool corner);
 	~BiQuadFilterGUI();
 	void store(QString& command, QString& parameters) override;
 

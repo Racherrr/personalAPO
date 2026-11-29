@@ -22,7 +22,12 @@
 #include <QRegularExpression>
 
 #include "Editor/IFilterGUI.h"
+#ifdef PERSONAL_APO_INLINE_EDITOR
+#include "helpers/GainIterator.h"
+class GraphicEQFilter;
+#else
 #include "filters/GraphicEQFilter.h"
+#endif
 #include "GraphicEQFilterGUIScene.h"
 
 class FilterTable;
@@ -37,6 +42,7 @@ class GraphicEQFilterGUI : public IFilterGUI
 
 public:
 	explicit GraphicEQFilterGUI(GraphicEQFilter* filter, QString configPath, FilterTable* filterTable);
+	GraphicEQFilterGUI(const std::vector<FilterNode>& nodes, QString configPath, FilterTable* filterTable = nullptr);
 	~GraphicEQFilterGUI();
 
 	void store(QString& command, QString& parameters) override;

@@ -43,6 +43,21 @@ int main()
     require(!ui::prepareConfig(original, {}, "all", enabled, true).error.isEmpty());
     require(!ui::prepareConfig(original, {}, a, {QJsonObject{{"kind", 11}, {"text", "Device: all"}}}, true).error.isEmpty());
 
+    const auto native = ui::prepareConfig(original, {}, a, {
+        QJsonObject{{"kind", 0}, {"editorParameters", "45.5 dB"}},
+        QJsonObject{{"kind", 2}, {"editorParameters", "20 -2; 100 1.25"}},
+        QJsonObject{{"kind", 6}, {"editorParameters", "7 samples"}},
+        QJsonObject{{"kind", 3}, {"filters", QJsonArray{
+            QJsonObject{{"editorParameters", "ON PK Fc 1000 Hz Gain 3 dB BW Oct 1.2"}}}}}
+    }, true);
+    require(native.error.isEmpty() && native.bytes.contains("Preamp: 45.5 dB"));
+    require(native.bytes.contains("GraphicEQ: 20 -2; 100 1.25") && native.bytes.contains("Delay: 7 samples"));
+    require(native.bytes.contains("Filter: ON PK Fc 1000 Hz Gain 3 dB BW Oct 1.2"));
+    require(!ui::prepareConfig(original, {}, a, {QJsonObject{{"kind", 0},
+        {"editorParameters", "4 dB\nDevice: all"}}}, true).error.isEmpty());
+    require(!ui::prepareConfig(original, {}, a, {QJsonObject{{"kind", 2},
+        {"editorParameters", "100 1; 100 2"}}}, true).error.isEmpty());
+
     QTemporaryDir temporary;
     require(temporary.isValid());
     const auto path = temporary.filePath("config.txt");
