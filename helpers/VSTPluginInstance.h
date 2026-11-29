@@ -59,6 +59,9 @@ public:
 
 #ifdef PERSONAL_APO_INLINE_EDITOR
 	bool hasEditor() const;
+	int parameterCount() const;
+	bool getParameter(int index, char (&name)[256], float& value) const;
+	bool setParameter(int index, float value);
 #endif
 	void startEditing(HWND hWnd, short* width, short* height);
 	void doIdle();

@@ -1,7 +1,7 @@
 QT += widgets network
 CONFIG += c++17
 TEMPLATE = app
-TARGET = PersonalApoUI
+TARGET = personalAPO
 QMAKE_CXXFLAGS += /utf-8 /FIcfloat
 INCLUDEPATH += $$PWD/..
 LIBS += -luser32 -ldwmapi -ladvapi32 -lshell32
@@ -11,6 +11,10 @@ RESOURCES += theme.qrc defaults.qrc
 RC_ICONS = $$PWD/../assets/icons/personalapo.ico
 include(InlineEditor.pri)
 win32 {
+    DEFINES += PERSONAL_APO_INTEGRATED _WIN32_WINNT=0x0A00 NOMINMAX
+    SOURCES += ../Manager/Manager.cpp ../Manager/AudioStatus.cpp ../Manager/DeviceState.cpp \
+        ../Manager/Recovery.cpp ../Manager/TargetSettings.cpp
+    LIBS += -luuid
     SOURCES += ../Editor/guis/VSTPluginFilterGUI.cpp ../Editor/guis/VSTPluginFilterGUIDialog.cpp \
         ../helpers/VSTPluginLibrary.cpp ../helpers/VSTPluginInstance.cpp ../helpers/AbstractLibrary.cpp \
         ../helpers/RegistryHelper.cpp ../helpers/StringHelper.cpp ../helpers/LogHelper.cpp

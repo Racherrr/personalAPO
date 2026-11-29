@@ -37,11 +37,13 @@ try {
             Invoke-BuildTool (Join-Path $qtBin 'qmake.exe') @(
                 (Join-Path $PersonalApoRoot 'PersonalUI\PersonalUI.pro'), 'CONFIG+=release') $log
             Invoke-BuildTool $config.Jom @() $log
-            if (!(Test-Files 'release' @('PersonalApoUI.exe'))) { throw 'UI x64 산출물이 없습니다.' }
+            if (!(Test-Files 'release' @('personalAPO.exe'))) { throw 'UI x64 산출물이 없습니다.' }
             $destination = New-Item -ItemType Directory -Force (Join-Path $PersonalApoRoot 'x64\Release')
-            Copy-Item -LiteralPath 'release\PersonalApoUI.exe' -Destination $destination.FullName -Force
+            $appDirectory = New-Item -ItemType Directory -Force (Join-Path $destination.FullName 'personalAPO-app')
+            $appFile = Join-Path $appDirectory.FullName 'personalAPO.exe'
+            Copy-Item -LiteralPath 'release\personalAPO.exe' -Destination $appFile -Force
             Invoke-BuildTool (Join-Path $qtBin 'windeployqt.exe') @('--release','--no-translations','--no-compiler-runtime',
-                (Join-Path $destination.FullName 'PersonalApoUI.exe')) $log
+                $appFile) $log
         } finally { Pop-Location }
         Write-BuildLog $log '빌드 명령 완료: UI / Release / x64'
         return

@@ -91,4 +91,21 @@ int main()
     require(ui::readConfig(backups + '/' + QString::fromLatin1(ui::configHash(original)) + ".txt").bytes == original);
     require(ui::replaceConfig(path, backups, first.bytes, original).isEmpty());
     require(ui::readConfig(path).bytes == original);
+    const auto originalHash = ui::configHash(original);
+    auto previous = original;
+    for (int i = 0; i < 9; ++i)
+    {
+        const auto next = QByteArray("# backup ") + QByteArray::number(i);
+        require(ui::replaceConfig(path, backups, previous, next, true, originalHash).isEmpty());
+        previous = next;
+    }
+    require(QDir(backups).entryList({"*.txt"}, QDir::Files).size() == 6);
+    const auto burstHash = ui::configHash(previous);
+    require(ui::replaceConfig(path, backups, previous, "# burst 1", true, originalHash).isEmpty());
+    require(ui::replaceConfig(path, backups, "# burst 1", "# burst 2", false, originalHash).isEmpty());
+    require(QFile::exists(backups + '/' + QString::fromLatin1(burstHash) + ".txt"));
+    require(!QFile::exists(backups + '/' + QString::fromLatin1(ui::configHash("# burst 1")) + ".txt"));
+    require(!ui::cleanConfigBackups(backups, {}).isEmpty());
+    require(ui::cleanConfigBackups(backups, originalHash).isEmpty());
+    require(ui::readConfig(backups + '/' + QString::fromLatin1(originalHash) + ".txt").bytes == original);
 }

@@ -8,6 +8,11 @@
 #include "TrustedVst.h"
 #include "HelpButton.h"
 #include "Manager/UiMessage.h"
+#ifdef PERSONAL_APO_INTEGRATED
+#include "Manager/Integrated.h"
+#include <mutex>
+#include <objbase.h>
+#endif
 
 #include <QApplication>
 #include <QFutureWatcher>
@@ -46,6 +51,7 @@
 #include <QPlainTextEdit>
 #include <QPainter>
 #include <QPushButton>
+#include <QPointer>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QTableWidget>
@@ -71,6 +77,7 @@
 #include <QWinEventNotifier>
 #endif
 #include <functional>
+#include <optional>
 #include <utility>
 #include <algorithm>
 
@@ -106,6 +113,11 @@ struct Endpoint
     QString key, name, slot;
     bool isDefault{}, target{};
     QString guid{};
+    bool operator==(const Endpoint& other) const
+    {
+        return key == other.key && name == other.name && slot == other.slot && guid == other.guid &&
+            isDefault == other.isDefault && target == other.target;
+    }
 };
 
 struct ManagerSnapshot
@@ -114,11 +126,41 @@ struct ManagerSnapshot
     QString status;
     bool ready{};
     bool registrationReady{};
+    bool deviceReadIncomplete{};
 };
+
+#ifdef PERSONAL_APO_INTEGRATED
+std::mutex managerSnapshotLock;
+ManagerSnapshot managerSnapshot;
+
+QString startupCommand()
+{
+    return '"' + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + "\" --background";
+}
+
+constexpr auto startupRegistry = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr auto startupKey = "personalAPO";
+constexpr auto legacyStartupKey = "personalAPO Manager";
+
+void migrateStartup()
+{
+    QSettings settings(startupRegistry, QSettings::NativeFormat);
+    if (!settings.contains(legacyStartupKey) && !settings.contains(startupKey)) return;
+    settings.setValue(startupKey, startupCommand());
+    settings.sync();
+    if (settings.status() == QSettings::NoError && settings.contains(startupKey))
+    {
+        settings.remove(legacyStartupKey);
+        settings.sync();
+    }
+}
+#endif
 
 manager::UiReply requestManager(manager::UiRequest request)
 {
-#ifdef Q_OS_WIN
+#ifdef PERSONAL_APO_INTEGRATED
+    return manager::requestIntegrated(request);
+#elif defined(Q_OS_WIN)
     const auto target = FindWindowW(L"personalAPO.Manager.Window", nullptr);
     static const auto message = RegisterWindowMessageW(manager::UiMessageName);
     DWORD_PTR reply{};
@@ -133,6 +175,11 @@ manager::UiReply requestManager(manager::UiRequest request)
 
 ManagerSnapshot readManager(const QString& path)
 {
+#ifdef PERSONAL_APO_INTEGRATED
+    Q_UNUSED(path);
+    const std::lock_guard lock(managerSnapshotLock);
+    return managerSnapshot;
+#else
     ManagerSnapshot state;
     if (!FindWindowW(L"personalAPO.Manager.Window", nullptr)) return state;
     QByteArray bytes;
@@ -171,6 +218,7 @@ ManagerSnapshot readManager(const QString& path)
     }
     state.ready = true;
     return state;
+#endif
 }
 
 class DragHandle : public QLabel
@@ -318,6 +366,13 @@ public:
         pages_->addWidget(programs_);
         createSettingsPage();
         qApp->installEventFilter(this);
+        backupIdle_.setSingleShot(true);
+        backupIdle_.setInterval(1000);
+        connect(&backupIdle_, &QTimer::timeout, this, [this] {
+            if (gestureUndo_ && QApplication::mouseButtons().testFlag(Qt::LeftButton)) return;
+            ++backupGeneration_;
+            backedGeneration_.reset();
+        });
         applyTimer_.setSingleShot(true);
         applyTimer_.setInterval(0);
         connect(&applyTimer_, &QTimer::timeout, this, [this] { applyPending(); });
@@ -326,6 +381,7 @@ public:
         dark_ = data_.value("theme").toString() == "Dark";
         theme_->setCurrentIndex(dark_ ? 1 : 0);
         ui::applyTheme(*this, dark_);
+#ifndef PERSONAL_APO_INTEGRATED
         watcher_.addPath(QFileInfo(snapshotPath_).absolutePath());
         if (QFile::exists(snapshotPath_)) watcher_.addPath(snapshotPath_);
         const auto onSnapshot = [this] {
@@ -334,19 +390,33 @@ public:
         };
         connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, onSnapshot);
         connect(&watcher_, &QFileSystemWatcher::fileChanged, this, onSnapshot);
+#endif
         connect(qApp, &QApplication::focusChanged, this, [this] {
-            if (pendingRefresh_ || !pendingApplies_.isEmpty())
+            if (pendingRefresh_ || !pendingApplies_.isEmpty() || closeAfterApply_)
                 QTimer::singleShot(0, this, [this] {
                     if (!QApplication::activeModalWidget())
                     {
                         if (pendingRefresh_) refreshDevices();
                         if (!pendingApplies_.isEmpty()) applyTimer_.start();
+                        else if (closeAfterApply_ && !applyInFlight_) close();
                     }
                 });
         });
         refreshDevices();
         rebuildPresets();
         if (!writable_) QMessageBox::warning(this, "personalAPO", u"초안 저장 파일을 읽을 수 없어 덮어쓰기를 차단했습니다."_s);
+    }
+
+    void onManagerChanged()
+    {
+        if (QApplication::activeModalWidget()) pendingRefresh_ = true;
+        else refreshDevices();
+    }
+
+    void closeForExit()
+    {
+        closeAfterApply_ = true;
+        if (!QApplication::activeModalWidget()) close();
     }
 
     void activate(const QString& request)
@@ -369,6 +439,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override
     {
         if (event->type() == QEvent::MouseButtonPress) gestureUndo_ = false;
+        else if (event->type() == QEvent::MouseButtonRelease && gestureUndo_) backupIdle_.start();
         return QMainWindow::eventFilter(watched, event);
     }
 
@@ -497,7 +568,6 @@ private:
         editMenu->addAction(u"붙여넣기"_s, this, [this] { pasteNode(); });
         editMenu->addAction(u"실행 취소"_s, this, [this] { step(undo_, redo_); });
         editMenu->addAction(u"다시 실행"_s, this, [this] { step(redo_, undo_); });
-        editMenu->addAction(u"APO 텍스트 가져오기"_s, this, [this] { importApo(); });
         auto* add = new QToolButton;
         add->setText(u"+ 노드 추가"_s);
         add->setPopupMode(QToolButton::InstantPopup);
@@ -514,20 +584,20 @@ private:
                 next.append(node);
                 change(next);
             });
+        menu->addSeparator();
+        menu->addAction(u"설정 불러오기"_s, this, [this] { importApo(); });
         add->setMenu(menu);
-        toolbar->addWidget(new QLabel(u"노드 초안"_s));
         toolbar->addStretch();
         toolbar->addWidget(otherActions);
-        editor->addLayout(toolbar);
-        auto* note = new QLabel(u"장치 전원이 켜져 있으면 지원 설정을 자동 저장합니다."_s);
-        editor->addWidget(note);
+        editor->setContentsMargins(0, 0, 0, 0);
         nodePanel_ = new NodePanel;
         auto* nodeStack = new QVBoxLayout(nodePanel_);
         nodeStack->setContentsMargins(0, 0, 0, 0);
         nodeStack->setSpacing(8);
         nodePanel_->moved = [this](int from, int to) { moveNode(from, to); };
         editor->addWidget(nodePanel_);
-        editor->addWidget(add, 0, Qt::AlignLeft);
+        toolbar->insertWidget(0, add, 0, Qt::AlignLeft);
+        editor->addLayout(toolbar);
         editor->addStretch();
         controls->addWidget(general, 1);
         details_->addWidget(detailControls_, 1);
@@ -613,8 +683,10 @@ private:
     {
         pendingRefresh_ = false;
         syncDryRun();
+#ifndef PERSONAL_APO_INTEGRATED
         if (!watcher_.files().contains(snapshotPath_) && QFile::exists(snapshotPath_))
             watcher_.addPath(snapshotPath_);
+#endif
         snapshot_ = readManager(snapshotPath_);
         const QSignalBlocker outputBlock(outputs_), inputBlock(inputs_);
         applyBundleDefaults();
@@ -699,6 +771,13 @@ private:
             QMessageBox::warning(this, "personalAPO", u"개발용 APO 전역 등록 및 Manager 상태를 확인하세요."_s);
             return;
         }
+        if (current.devices.isEmpty())
+        {
+            QMessageBox::information(this, "personalAPO", current.deviceReadIncomplete ?
+                u"장치 목록 조회에 실패했습니다. 환경 설정의 장치 진단을 확인하세요."_s :
+                u"활성 입출력 장치가 없습니다."_s);
+            return;
+        }
         QDialog dialog(this);
         dialog.setWindowTitle(u"장치 APO 관리"_s);
         dialog.resize(560, 460);
@@ -735,6 +814,14 @@ private:
                 row->addWidget(enabled, 1);
                 auto* mode = new QComboBox;
                 mode->addItems({u"기존 / 원본 기본 모드"_s, "LFX/GFX", "SFX/MFX", "SFX/EFX"});
+                auto* planned = new QLabel;
+                const auto updatePlanned = [planned, enabled, installed] {
+                    planned->setText(enabled->isChecked() == installed ? u"유지"_s :
+                        enabled->isChecked() ? u"등록 예정"_s : u"해제 예정"_s);
+                };
+                updatePlanned();
+                connect(enabled, &QCheckBox::toggled, planned, updatePlanned);
+                row->addWidget(planned);
                 mode->setAccessibleName(u"%1 설치 모드"_s.arg(endpoint.name));
                 mode->setVisible(false);
                 mode->setEnabled(known && enabled->isChecked());
@@ -746,6 +833,17 @@ private:
             }
         }
         group->addStretch();
+        auto* selection = new QHBoxLayout;
+        for (const bool checked : {true, false})
+        {
+            auto* action = new QPushButton(checked ? u"전체 선택"_s : u"전체 해제"_s);
+            selection->addWidget(action);
+            connect(action, &QPushButton::clicked, &dialog, [rows, checked] {
+                for (const auto& row : rows)
+                    if (row.enabled->isEnabled()) row.enabled->setChecked(checked);
+            });
+        }
+        layout->insertLayout(1, selection);
         connect(advanced, &QToolButton::toggled, advanced, [advanced](bool open) {
             advanced->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
         });
@@ -876,6 +974,7 @@ private:
     {
         if (key_.isEmpty() || (!powered(key_) && writingDevice_ != key_) ||
             (writingDevice_ == key_ && !writingEnabled_)) return;
+        backupIdle_.start();
         if (!pendingApplies_.contains(key_)) pendingApplies_.insert(key_, {true, true});
         if (!applyInFlight_) applyTimer_.start();
     }
@@ -891,7 +990,7 @@ private:
         pendingApplies_.erase(first);
         applyLive(request.first, id, request.second);
         if (!applyInFlight_ && !pendingApplies_.isEmpty()) applyTimer_.start();
-        else if (!applyInFlight_ && closeAfterApply_) QTimer::singleShot(0, this, [this] { close(); });
+        else if (!applyInFlight_ && closeAfterApply_ && !QApplication::activeModalWidget()) QTimer::singleShot(0, this, [this] { close(); });
     }
 
     void updateLiveControls()
@@ -916,9 +1015,10 @@ private:
             button->setChecked(linked && snapshot_.registrationReady && unchanged && powered(device.key));
         }
         if (!liveStatus_) return;
+        liveStatus_->setVisible((!validPath && !key_.isEmpty()) || (validPath && !unchanged) || liveErrors_.contains(key_));
         if (!validPath && !key_.isEmpty())
         {
-            liveStatus_->setText(u"자동 적용 꺼짐 · 설치된 로컬 설정 경로를 확인하세요."_s);
+            liveStatus_->setText(u"설치된 로컬 설정 경로를 확인하세요."_s);
             return;
         }
         if (validPath && !unchanged)
@@ -931,8 +1031,7 @@ private:
             liveStatus_->setText(liveErrors_.value(key_));
             return;
         }
-        liveStatus_->setText(validPath && powered(key_) ? u"자동 적용 · 실제 음향 처리는 미검증"_s :
-            u"자동 적용 꺼짐 · 장치 전원에서 설정"_s);
+        liveStatus_->clear();
     }
 
     void applyLive(bool enabled, const QString& id, bool automatic = false)
@@ -984,6 +1083,10 @@ private:
         if (!enabled && !applied.contains(id)) { updateLiveControls(); return; }
         const auto backup = backupDirectory();
         const auto expected = live.value("hash").toString().toLatin1();
+        const auto originalHash = live.value("originalHash").toString().toLatin1();
+        const auto generation = backupGeneration_;
+        const bool checkpoint = !automatic || live.isEmpty() || !backedGeneration_;
+
         const auto nodes = entry.value("nodes").toArray();
         const auto snapshotPath = snapshotPath_;
         const auto approved = approvedVst();
@@ -993,17 +1096,22 @@ private:
         writingDevice_ = id;
         writingEnabled_ = enabled;
         connect(worker, &QFutureWatcher<WriteResult>::finished, this,
-            [this, worker, fail, path, live, applied, enabled, id, entry]() mutable {
+            [this, worker, fail, path, live, applied, enabled, id, entry, generation, checkpoint]() mutable {
                 const auto result = worker->result();
                 worker->deleteLater();
                 if (!result.error.isEmpty()) fail(result.error);
-                else finishApply(path, live, applied, enabled, id, entry, result.before, result.after, fail);
+                else
+                {
+                    if (checkpoint && result.before != result.after && generation == backupGeneration_)
+                        backedGeneration_ = generation;
+                    finishApply(path, live, applied, enabled, id, entry, result.before, result.after, fail);
+                }
                 applyInFlight_ = false;
                 writingDevice_.clear();
                 if (!pendingApplies_.isEmpty()) applyTimer_.start();
-                else if (closeAfterApply_) QTimer::singleShot(0, this, [this] { close(); });
+                else if (closeAfterApply_ && !QApplication::activeModalWidget()) QTimer::singleShot(0, this, [this] { close(); });
             });
-        const auto write = [path, backup, expected, nodes, id, guid, enabled, snapshotPath, available, approved] {
+        const auto write = [path, backup, expected, nodes, id, guid, enabled, snapshotPath, available, approved, checkpoint, originalHash] {
             const auto current = ui::readConfig(path);
             if (!current.error.isEmpty()) return WriteResult{current.error, {}, {}};
             const auto result = ui::prepareConfig(current.bytes, expected, guid, nodes, enabled, approved);
@@ -1011,7 +1119,8 @@ private:
             if (ui::installedConfigPath() != path || available(readManager(snapshotPath), id) != guid)
                 return WriteResult{u"설정 경로 또는 장치 상태가 변경되었습니다."_s, {}, {}};
             const auto error = current.bytes == result.bytes ? QString{} :
-                ui::replaceConfig(path, backup, current.bytes, result.bytes);
+                ui::replaceConfig(path, backup, current.bytes, result.bytes, checkpoint,
+                    originalHash.isEmpty() ? ui::configHash(current.bytes) : originalHash);
             return WriteResult{error, current.bytes, result.bytes};
         };
         QPromise<WriteResult> promise;
@@ -1041,9 +1150,10 @@ private:
         data_["liveConfig"] = QJsonObject{{"path", path}, {"hash", QString::fromLatin1(ui::configHash(after))},
             {"devices", applied}, {"originalHash", live.isEmpty()
                 ? QString::fromLatin1(ui::configHash(before)) : live.value("originalHash").toString()}};
+        data_["lastBackupOriginal"] = data_.value("liveConfig").toObject().value("originalHash");
         if (data_.value("liveConfig").toObject() != live && !save())
         {
-            const auto rollback = after == before ? QString{} : ui::replaceConfig(path, backupDirectory(), after, before);
+            const auto rollback = after == before ? QString{} : ui::replaceConfig(path, backupDirectory(), after, before, false);
             if (live.isEmpty()) data_.remove("liveConfig");
             else data_["liveConfig"] = live;
             fail(rollback.isEmpty() ? u"관리 정보 저장 실패로 이전 설정을 복원했습니다."_s :
@@ -1151,18 +1261,57 @@ private:
         change(next);
     }
 
+    QJsonObject readImportedPreset(const QString& path)
+    {
+        if (QFileInfo(path).suffix().compare("txt", Qt::CaseInsensitive) == 0)
+        {
+            auto nodes = ui::importFile(path);
+            if (nodes.isEmpty()) return {};
+            const auto source = nodes.takeAt(0).toObject();
+            return {{"nodes", nodes}, {"sourceBytes", source.value("sourceBytes")},
+                {"sourcePath", source.value("sourcePath")}};
+        }
+        const auto incoming = readJson(path).object();
+        if (incoming.value("version").toInt() != 1) return {};
+        auto preset = incoming.value("preset").toObject();
+        if (!preset.value("nodes").isArray()) return {};
+        auto nodes = preset.value("nodes").toArray();
+        for (qsizetype i = nodes.size(); i > 0;)
+        {
+            const auto node = nodes.at(--i).toObject();
+            if (node.contains("sourceBytes") && node.contains("sourcePath") && node.value("kind").toInt() == 11)
+            {
+                preset["sourceBytes"] = node.value("sourceBytes");
+                preset["sourcePath"] = node.value("sourcePath");
+                nodes.removeAt(i);
+            }
+        }
+        preset["nodes"] = ui::requirePluginReview(nodes);
+        return preset;
+    }
+
     void importApo()
     {
-        const auto path = QFileDialog::getOpenFileName(this, u"APO 설정 복사본 가져오기"_s, {}, "APO (*.txt);;*");
+        const auto path = QFileDialog::getOpenFileName(this, u"설정 불러오기"_s, {}, "APO / personalAPO (*.txt *.json)");
         if (path.isEmpty()) return;
-        const auto imported = ui::importFile(path);
+        const auto imported = readImportedPreset(path);
         if (imported.isEmpty())
         {
-            QMessageBox::warning(this, "personalAPO", u"설정을 열 수 없습니다. (최대 2 MiB)"_s);
+            QMessageBox::warning(this, "personalAPO", u"지원하는 설정 파일을 열 수 없습니다."_s);
             return;
         }
-        auto next = nodes_;
-        for (const auto& node : imported) next.append(node);
+        QMessageBox choice(QMessageBox::Question, u"설정 불러오기"_s, u"현재 노드에 어떻게 반영할까요?"_s, QMessageBox::Cancel, this);
+        auto* append = choice.addButton(u"추가"_s, QMessageBox::ActionRole);
+        auto* replace = choice.addButton(u"교체"_s, QMessageBox::ActionRole);
+        choice.exec();
+        if (choice.clickedButton() != append && choice.clickedButton() != replace) return;
+        auto next = choice.clickedButton() == replace ? QJsonArray{} : nodes_;
+        for (const auto& node : imported.value("nodes").toArray()) next.append(node);
+        auto sources = draft().value("importSources").toArray();
+        if (choice.clickedButton() == replace) sources = {};
+        if (imported.contains("sourceBytes"))
+            sources.append(QJsonObject{{"sourcePath", imported.value("sourcePath")}, {"sourceBytes", imported.value("sourceBytes")}});
+        updateDraft("importSources", sources);
         change(next);
     }
 
@@ -1747,21 +1896,31 @@ private:
         });
         menu->addSeparator();
         menu->addAction(u"가져오기"_s, this, [this] {
-            const auto path = QFileDialog::getOpenFileName(this, u"프리셋 가져오기"_s, {}, "personalAPO (*.json)");
+            const auto path = QFileDialog::getOpenFileName(this, u"프리셋 가져오기"_s, {}, "APO / personalAPO (*.txt *.json)");
             if (path.isEmpty()) return;
-            const auto incoming = readJson(path).object();
-            if (incoming.value("version").toInt() != 1 || !incoming.value("preset").toObject().value("nodes").isArray())
+            const auto preset = readImportedPreset(path);
+            if (preset.isEmpty())
             {
                 QMessageBox::warning(this, "personalAPO", u"지원하지 않는 프리셋 파일입니다."_s);
                 return;
             }
-            const auto name = newPresetName(incoming.value("name").toString());
+            const auto name = newPresetName(QFileInfo(path).completeBaseName());
             if (name.isEmpty()) return;
             auto all = presets();
-            auto preset = incoming.value("preset").toObject();
-            preset["nodes"] = ui::requirePluginReview(preset.value("nodes").toArray());
             all[name] = preset;
             storePresets(all);
+        });
+        menu->addAction(u"내장 프리셋 복원…"_s, this, [this] {
+            const auto builtin = ui::builtinPresets();
+            bool ok = false;
+            const auto chosen = QInputDialog::getItem(this, u"내장 프리셋 복원"_s, u"복원할 프리셋"_s,
+                builtin.keys(), 0, false, &ok);
+            if (!ok || chosen.isEmpty()) return;
+            auto saved = presets();
+            const auto name = saved.contains(chosen) ? newPresetName(chosen + u" 원본"_s) : chosen;
+            if (name.isEmpty()) return;
+            saved[name] = builtin.value(chosen);
+            storePresets(saved);
         });
         menu->addAction(u"내보내기"_s, this, [this] {
             const auto name = currentPreset();
@@ -1804,7 +1963,7 @@ private:
         if (QMessageBox::question(this, "personalAPO", u"personalAPO가 처음 적용하기 전 설정으로 복원할까요?"_s,
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
         if (ui::installedConfigPath() != path) { fail(u"설정 경로가 변경되었습니다."_s); return; }
-        const auto result = ui::replaceConfig(path, backupDirectory(), current.bytes, original.bytes);
+        const auto result = ui::replaceConfig(path, backupDirectory(), current.bytes, original.bytes, true, originalHash);
         if (!result.isEmpty()) { fail(result); return; }
         data_.remove("liveConfig");
         save();
@@ -1824,20 +1983,12 @@ private:
         options->addRow(u"테마"_s, theme_);
         auto* startup = new ui::ToggleSwitch;
         startup->setAccessibleName(u"Windows 로그인 시 Manager 실행"_s);
-        const auto manager = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + "/PersonalApoManager.exe");
-        const auto runEntry = '"' + manager + '"';
-        auto* startupSettings = new QSettings("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-            QSettings::NativeFormat, startup);
-        constexpr const char* startupKey = "personalAPO Manager";
+#ifdef PERSONAL_APO_INTEGRATED
+        auto* startupSettings = new QSettings(startupRegistry, QSettings::NativeFormat, startup);
         startup->setChecked(startupSettings->contains(startupKey));
-#ifdef Q_OS_WIN
-        startup->setEnabled(QFileInfo::exists(manager) || startup->isChecked());
-#else
-        startup->setEnabled(false);
-#endif
-        connect(startup, &QCheckBox::clicked, this, [this, startup, startupSettings, runEntry, manager, startupKey](bool enabled) {
-            if (enabled && QFileInfo::exists(manager)) startupSettings->setValue(startupKey, runEntry);
-            else if (!enabled) startupSettings->remove(startupKey);
+        connect(startup, &QCheckBox::clicked, this, [this, startup, startupSettings](bool enabled) {
+            if (enabled) startupSettings->setValue(startupKey, startupCommand());
+            else startupSettings->remove(startupKey);
             startupSettings->sync();
             if (startupSettings->status() != QSettings::NoError ||
                 startupSettings->contains(startupKey) != enabled)
@@ -1846,7 +1997,11 @@ private:
                 QMessageBox::warning(this, "personalAPO", u"시작 프로그램 설정을 저장하지 못했습니다."_s);
             }
         });
-        options->addRow(u"Windows 로그인 시 Manager 실행"_s, startup);
+#else
+        startup->setEnabled(false);
+#endif
+        startup->setAccessibleName(u"Windows 로그인 시 personalAPO 백그라운드 실행"_s);
+        options->addRow(u"Windows 로그인 시 백그라운드 실행"_s, startup);
         auto* confirmClose = new ui::ToggleSwitch;
         confirmClose->setAccessibleName(u"편집 창을 닫을 때 확인"_s);
         confirmClose->setChecked(data_.value("confirmClose").toBool());
@@ -1904,6 +2059,15 @@ private:
         auto* actions = new QHBoxLayout;
         tool(actions, u"상태 다시 읽기"_s, [this] { refreshDevices(); });
         tool(actions, u"진단 정보 복사"_s, [this] { QApplication::clipboard()->setText(diagnostics_->toPlainText()); });
+        tool(actions, u"이전 백업 정리"_s, [this] {
+            if (QMessageBox::question(this, "personalAPO", u"최초 원본과 최신 일반 백업 5개를 보존하고 이전 백업을 정리할까요?"_s,
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+            const auto hash = data_.value("liveConfig").toObject().value("originalHash")
+                .toString(data_.value("lastBackupOriginal").toString());
+            const auto error = ui::cleanConfigBackups(backupDirectory(), hash.toLatin1());
+            if (error.isEmpty()) statusBar()->showMessage(u"이전 백업 정리 완료"_s, 4000);
+            else QMessageBox::warning(this, "personalAPO", error);
+        });
         actions->addStretch();
         diagnosticLayout->addLayout(actions);
         area->setWidget(page);
@@ -1930,7 +2094,9 @@ private:
     QWidget* detailControls_{};
     QLabel* liveStatus_{};
     QCheckBox* dryRun_{};
-    QTimer applyTimer_;
+    QTimer applyTimer_, backupIdle_;
+    unsigned backupGeneration_{};
+    std::optional<unsigned> backedGeneration_;
     bool gestureUndo_{};
     QHash<QString, QPair<bool, bool>> pendingApplies_;
     bool applyInFlight_{}, closeAfterApply_{};
@@ -1948,11 +2114,133 @@ private:
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
+#ifndef PERSONAL_APO_INTEGRATED
     QApplication::setStyle("Fusion");
     ui::setSystemFont();
     app.setWindowIcon(QIcon(":/theme/app.png"));
+#endif
     const auto directory = dataDirectory();
     if (directory.startsWith('/') || !QDir().mkpath(directory + "/Manager")) return 1;
+#ifdef PERSONAL_APO_INTEGRATED
+    app.setQuitOnLastWindowClosed(false);
+    const auto request = app.arguments().value(1);
+    const auto serverName = QStringLiteral("personalAPO.integrated.") + QString::number(qHash(directory.toLower()));
+    QLockFile lock(directory + "/ui.lock");
+    if (!lock.tryLock())
+    {
+        if (request == "--background") return 0;
+        QLocalSocket socket;
+        socket.connectToServer(serverName);
+        if (!socket.waitForConnected(600))
+        {
+            QMessageBox::warning(nullptr, "personalAPO", u"이미 실행 중인 구버전 UI를 종료한 뒤 다시 시작하세요."_s);
+            return 1;
+        }
+        socket.write((request + '\n').toUtf8());
+        if (socket.bytesToWrite()) socket.waitForBytesWritten(600);
+        return 0;
+    }
+    QPointer<Window> window;
+    bool quitting = false;
+    bool uiInitialized = false;
+    const auto show = [&](const QString& action) {
+        if (quitting || action == "--background") return;
+        if (!window)
+        {
+            if (!uiInitialized)
+            {
+                QApplication::setStyle("Fusion");
+                ui::setSystemFont();
+                app.setWindowIcon(QIcon(":/theme/app.png"));
+                uiInitialized = true;
+            }
+            window = new Window(directory, {});
+            window->setAttribute(Qt::WA_DeleteOnClose);
+            QObject::connect(window, &QObject::destroyed, &app, [&] { if (quitting) app.quit(); });
+        }
+        window->activate(action);
+    };
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(com)) return 1;
+    const auto publish = [&](const manager::AudioStatus& status, const std::vector<manager::Target>& targets,
+                             const std::wstring& details, const std::deque<std::wstring>& log) {
+        ManagerSnapshot next;
+        next.ready = true;
+        next.registrationReady = status.registration == manager::Registration::present;
+        next.deviceReadIncomplete = !status.outputs.complete || !status.inputs.complete;
+        next.status = QString::fromStdWString(details);
+        for (const auto& line : log) next.status += '\n' + QString::fromStdWString(line);
+        const auto append = [&](const manager::EndpointList& list, manager::Direction direction) {
+            if (!list.complete) return;
+            for (const auto& endpoint : list.active)
+            {
+                const auto prefix = direction == manager::Direction::input ? "I:" : "O:";
+                const auto slot = endpoint.apoBinding == manager::Presence::found ? u"연결 확인"_s :
+                    endpoint.apoBinding == manager::Presence::missing ? u"연결 없음"_s : u"조회 불가"_s;
+                next.devices.push_back({prefix + QString::fromStdWString(endpoint.id),
+                    QString::fromStdWString(endpoint.name), slot, list.defaultId && *list.defaultId == endpoint.id,
+                    std::find(targets.begin(), targets.end(), manager::Target{direction, endpoint.id}) != targets.end(),
+                    QString::fromStdWString(endpoint.guid)});
+            }
+        };
+        append(status.outputs, manager::Direction::output);
+        append(status.inputs, manager::Direction::input);
+        {
+            const std::lock_guard guard(managerSnapshotLock);
+            if (managerSnapshot.ready && managerSnapshot.devices == next.devices && managerSnapshot.status == next.status &&
+                managerSnapshot.registrationReady == next.registrationReady &&
+                managerSnapshot.deviceReadIncomplete == next.deviceReadIncomplete) return;
+            managerSnapshot = std::move(next);
+        }
+        if (window) QTimer::singleShot(0, window, [editor = window] { if (editor) editor->onManagerChanged(); });
+    };
+    if (!manager::startIntegrated(publish,
+            [&](const std::wstring& value) { QTimer::singleShot(0, &app, [&, value] { show(QString::fromStdWString(value)); }); },
+            [&] {
+                QTimer::singleShot(0, &app, [&] {
+                    quitting = true;
+                    if (window) window->closeForExit();
+                    else app.quit();
+                });
+            }))
+    {
+        CoUninitialize();
+        QMessageBox::warning(nullptr, "personalAPO", u"장치 감지를 시작하지 못했습니다. 실행 중인 구버전 Manager가 있으면 트레이에서 종료하세요."_s);
+        return 1;
+    }
+    migrateStartup();
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    if (!server.listen(serverName))
+    {
+        manager::stopIntegrated();
+        CoUninitialize();
+        return 1;
+    }
+    QObject::connect(&server, &QLocalServer::newConnection, &app, [&] {
+        while (auto* socket = server.nextPendingConnection())
+        {
+            const auto process = [socket, &show] {
+                if (socket->bytesAvailable() > 8192) socket->abort();
+                else if (socket->canReadLine())
+                {
+                    show(QString::fromUtf8(socket->readLine()).trimmed());
+                    socket->disconnectFromServer();
+                }
+            };
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, process);
+            QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            QTimer::singleShot(1000, socket, [socket] { socket->abort(); });
+            process();
+        }
+    });
+    show(request);
+    const auto result = app.exec();
+    delete window.data();
+    manager::stopIntegrated();
+    CoUninitialize();
+    return result;
+#else
     DWORD session{};
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     const auto instance = QString("personalAPO.ui.%1.%2").arg(session).arg(qHash(directory));
@@ -1992,4 +2280,5 @@ int main(int argc, char** argv)
     });
     window.activate(request);
     return app.exec();
+#endif
 }

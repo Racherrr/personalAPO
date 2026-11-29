@@ -364,8 +364,40 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
     return {{}, next};
 }
 
+namespace
+{
+QString pruneBackups(const QString& directory, const QByteArray& originalHash)
+{
+    if (originalHash.size() != 64 || QByteArray::fromHex(originalHash).toHex() != originalHash)
+        return u"최초 원본 백업을 식별할 수 없어 정리를 중단했습니다."_s;
+    const auto pinned = QDir(directory).filePath(QString::fromLatin1(originalHash) + ".txt");
+    const auto original = ui::readConfig(pinned);
+    if (QFileInfo(pinned).isSymLink() || !original.error.isEmpty() || ui::configHash(original.bytes) != originalHash)
+        return u"최초 원본 백업을 확인할 수 없어 정리를 중단했습니다."_s;
+    static const QRegularExpression name(R"(\A[0-9a-f]{64}\.txt\z)");
+    int retained = 0;
+    for (const auto& file : QDir(directory).entryInfoList({"*.txt"}, QDir::Files | QDir::NoSymLinks, QDir::Time))
+    {
+        if (!name.match(file.fileName()).hasMatch() || file.completeBaseName().toLatin1() == originalHash ||
+            QFileInfo::exists(QDir(directory).filePath(file.completeBaseName() + ".original"))) continue;
+        const auto contents = ui::readConfig(file.absoluteFilePath());
+        if (!contents.error.isEmpty() || ui::configHash(contents.bytes) != file.completeBaseName().toLatin1()) continue;
+        if (++retained > 5 && !QFile::remove(file.absoluteFilePath()))
+            return u"오래된 백업 일부를 삭제하지 못했습니다."_s;
+    }
+    return {};
+}
+}
+
+QString ui::cleanConfigBackups(const QString& directory, const QByteArray& originalHash)
+{
+    QLockFile lock(directory + "/live-config.lock");
+    if (!lock.tryLock(0)) return u"설정 잠금을 확보하지 못했습니다."_s;
+    return pruneBackups(directory, originalHash);
+}
+
 QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
-    const QByteArray& current, const QByteArray& next)
+    const QByteArray& current, const QByteArray& next, bool checkpoint, const QByteArray& originalHash)
 {
     QLockFile lock(backupDirectory + "/live-config.lock");
     if (!QDir().mkpath(backupDirectory) || !lock.tryLock(0)) return u"백업 폴더 또는 설정 잠금을 확보하지 못했습니다."_s;
@@ -375,14 +407,39 @@ QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
     };
     if (!unchanged()) return u"설정이 외부에서 변경되어 적용을 중단했습니다."_s;
     if (current == next) return {};
-    QSaveFile backup(backupDirectory + '/' + QString::fromLatin1(configHash(current)) + ".txt");
-    if (!backup.open(QIODevice::WriteOnly) || backup.write(current) != current.size() || !backup.commit())
-        return u"원본 백업에 실패했습니다. 설정 파일은 교체하지 않았습니다."_s;
+    if (checkpoint)
+    {
+        const auto backupPath = backupDirectory + '/' + QString::fromLatin1(configHash(current)) + ".txt";
+        if (QFileInfo(backupPath).isSymLink()) return u"백업 경로를 확인할 수 없습니다."_s;
+        if (QFileInfo::exists(backupPath))
+        {
+            const auto previous = readConfig(backupPath);
+            if (!previous.error.isEmpty() || previous.bytes != current) return u"동일 이름의 백업이 손상되었습니다."_s;
+        }
+        else
+        {
+            QSaveFile backup(backupPath);
+            if (!backup.open(QIODevice::WriteOnly) || backup.write(current) != current.size() || !backup.commit())
+                return u"원본 백업에 실패했습니다. 설정 파일은 교체하지 않았습니다."_s;
+        }
+    }
+
+    if (checkpoint && originalHash == configHash(current))
+    {
+        const auto marker = QDir(backupDirectory).filePath(QString::fromLatin1(originalHash) + ".original");
+        if (!QFileInfo::exists(marker))
+        {
+            QSaveFile pin(marker);
+            if (!pin.open(QIODevice::WriteOnly) || !pin.commit())
+                return u"최초 원본 백업 보호 표시를 저장하지 못했습니다."_s;
+        }
+    }
 
     QSaveFile target(path);
     if (!target.open(QIODevice::WriteOnly) || target.write(next) != next.size())
         return u"임시 설정 파일을 작성할 수 없습니다. 설정 폴더의 쓰기 권한을 확인하세요. (%1)"_s.arg(target.errorString());
     if (!unchanged()) return u"설정이 외부에서 변경되어 적용을 중단했습니다."_s;
     if (!target.commit()) return u"설정 파일 교체 실패 · 백업을 확인하세요. (%1)"_s.arg(target.errorString());
+    if (checkpoint && !originalHash.isEmpty()) pruneBackups(backupDirectory, originalHash);
     return {};
 }

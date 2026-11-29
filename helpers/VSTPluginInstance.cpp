@@ -355,6 +355,36 @@ bool VSTPluginInstance::hasEditor() const
 {
 	return effect && (effect->flags & effFlagsHasEditor);
 }
+
+int VSTPluginInstance::parameterCount() const
+{
+	return effect ? (std::min)(effect->numParams, 1024) : 0;
+}
+
+bool VSTPluginInstance::getParameter(int index, char (&name)[256], float& value) const
+{
+	if (index < 0 || index >= parameterCount() || !effect->getParameter) return false;
+	__try
+	{
+		name[0] = '\0';
+		effect->dispatcher(effect, effGetParamName, index, 0, name, 0.0f);
+		name[255] = '\0';
+		value = effect->getParameter(effect, index);
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool VSTPluginInstance::setParameter(int index, float value)
+{
+	if (index < 0 || index >= parameterCount() || !effect->setParameter) return false;
+	__try
+	{
+		effect->setParameter(effect, index, value);
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 #endif
 
 void VSTPluginInstance::startEditing(HWND hWnd, short* width, short* height)

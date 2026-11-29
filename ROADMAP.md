@@ -179,6 +179,16 @@
 
 [노드별 구현 및 실기 검증](docs/WINDOWS-NODE-EDITING.md)
 
+### Phase 5-2 통합 후속
+
+- [x] personalAPO.exe에 Manager·편집기 통합, 메모리 이벤트 전달 및 기존 시작 항목 이전 구현
+- [x] 장치 전체 선택·해제, 등록 예정 표시, TXT·JSON 노드 및 프리셋 불러오기, 백업 보존 정책 구현
+- [x] VST2 기본 파라미터 창과 원본 편집창 연결 구현
+- [ ] Windows 통합 빌드, 구버전에서 시작 항목 이전, 트레이 복원·완전 종료·단일 인스턴스 검증
+- [ ] 실제 VST GUI 플래그 및 음향, 장치 일괄 변경, 통합 전후 유휴 CPU·메모리 실측
+
+[Windows 통합 앱 갱신 및 검증](docs/WINDOWS-INTEGRATED-APP.md)
+
 ### 후속 개발
 
 - [ ] 기존 기능의 사용성 개선

@@ -1,3 +1,6 @@
+#ifdef PERSONAL_APO_INTEGRATED
+#include "Integrated.h"
+#endif
 #include "AudioStatus.h"
 #include "UiSnapshot.h"
 #include "UiMessage.h"
@@ -8,12 +11,16 @@
 
 #include <objbase.h>
 #include <shellapi.h>
+#ifdef PERSONAL_APO_INTEGRATED
+#include <filesystem>
+#endif
 #include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
 #include <cwchar>
 #include <deque>
 #include <iterator>
+#include <memory>
 #include <new>
 #include <utility>
 
@@ -128,29 +135,53 @@ struct TargetAssessment
 class Manager
 {
 public:
-    int run(HINSTANCE instance)
+#ifdef PERSONAL_APO_INTEGRATED
+    manager::Publish publish;
+    std::function<void(const std::wstring&)> open;
+    std::function<void()> quit;
+#endif
+
+    bool start(HINSTANCE instance)
     {
         taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
         WNDCLASSW windowClass{};
         windowClass.lpfnWndProc = windowProc;
         windowClass.hInstance = instance;
         windowClass.lpszClassName = WindowClass;
-        if (!RegisterClassW(&windowClass)) return 1;
+        if (!RegisterClassW(&windowClass)) return false;
         // Explorer's TaskbarCreated broadcast reaches hidden top-level windows.
         if (!CreateWindowExW(0, WindowClass, AppName, WS_OVERLAPPED, 0, 0, 0, 0,
                 nullptr, nullptr, instance, this))
-            return 1;
+            return false;
 
         if (!addTrayIcon())
         {
             DestroyWindow(window_);
-            return 1;
+            return false;
         }
         if (!settings_.load(targets_)) log(L"적용 대상 설정을 읽을 수 없어 편집을 중지했습니다.");
         autoEnabled_ = settings_.autoEnabled();
         startNotifications();
         refreshStatus(L"초기 상태 확인");
 
+        return true;
+    }
+
+    void stop()
+    {
+        if (window_) DestroyWindow(window_);
+    }
+
+    manager::UiReply request(manager::UiRequest value)
+    {
+        return window_ ? static_cast<manager::UiReply>(handleMessage(
+            RegisterWindowMessageW(manager::UiMessageName), value, 0)) : manager::Unavailable;
+    }
+
+#ifndef PERSONAL_APO_INTEGRATED
+    int run(HINSTANCE instance)
+    {
+        if (!start(instance)) return 1;
         MSG message{};
         BOOL result{};
         while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0)
@@ -161,6 +192,7 @@ public:
         if (window_) DestroyWindow(window_);
         return result == -1 ? 1 : 0;
     }
+#endif
 
 private:
     static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
@@ -259,7 +291,9 @@ private:
                 auto icon = trayData();
                 Shell_NotifyIconW(NIM_DELETE, &icon);
             }
+#ifndef PERSONAL_APO_INTEGRATED
             PostQuitMessage(0);
+#endif
             return 0;
         default:
             return DefWindowProcW(window_, message, wParam, lParam);
@@ -321,8 +355,8 @@ private:
                 DestroyMenu(diagnostics);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, OpenSettings, L"환경 설정");
-        AppendMenuW(menu, MF_STRING, Quit, L"종료");
+        AppendMenuW(menu, MF_STRING, OpenSettings, L"설정");
+        AppendMenuW(menu, MF_STRING, Quit, L"완전 종료");
         POINT point{};
         GetCursorPos(&point);
         SetForegroundWindow(window_);
@@ -351,13 +385,23 @@ private:
             MessageBoxW(window_, text.c_str(), L"personalAPO Manager - 최근 이벤트", MB_OK);
         }
         else if (command == ManualRecovery) showRecoveryMenu(point);
-        else if (command == Quit) PostMessageW(window_, WM_CLOSE, 0, 0);
+        else if (command == Quit)
+        {
+#ifdef PERSONAL_APO_INTEGRATED
+            if (quit) quit();
+#else
+            PostMessageW(window_, WM_CLOSE, 0, 0);
+#endif
+        }
         else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
             toggleTarget(choices[command - FirstTargetCommand]);
     }
 
     void openUi(const std::wstring& request)
     {
+#ifdef PERSONAL_APO_INTEGRATED
+        if (open) open(request);
+#else
         if (request.find_first_of(L"\"\\\r\n") != std::wstring::npos) return;
         wchar_t executable[32768]{};
         const auto length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
@@ -370,6 +414,7 @@ private:
         if (reinterpret_cast<INT_PTR>(opened) <= 32)
             MessageBoxW(window_, L"PersonalApoUI.exe를 열 수 없습니다. UI 빌드 대상과 Qt 런타임을 확인하십시오.",
                 AppName, MB_OK | MB_ICONINFORMATION);
+#endif
     }
 
     void appendUiDevices(HMENU menu, const wchar_t* label, const wchar_t* prefix,
@@ -497,7 +542,7 @@ private:
     void repairMessage(const wchar_t* message)
     {
         log(message);
-        uiSnapshot_.publish(latest_, targets_, status_, log_);
+        publishStatus();
         MessageBoxW(window_, message, AppName, MB_OK | MB_ICONINFORMATION);
     }
 
@@ -537,8 +582,33 @@ private:
             repairMessage(L"복구 Helper 실행 경로나 요청을 확인할 수 없습니다.");
             return;
         }
+#ifdef PERSONAL_APO_INTEGRATED
+        wchar_t programFiles[32768]{};
+        DWORD pathSize = sizeof(programFiles);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
+                L"ProgramFilesDir", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                nullptr, programFiles, &pathSize) != ERROR_SUCCESS)
+        {
+            repairMessage(L"Program Files 경로를 확인할 수 없습니다.");
+            return;
+        }
+        auto protectedPath = std::filesystem::path(programFiles);
+        for (const auto* component : {L"personalAPO-Dev", L"bin", L"PersonalApoRecovery.exe"})
+        {
+            protectedPath /= component;
+            const auto attributes = GetFileAttributesW(protectedPath.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES || attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            {
+                repairMessage(L"승인된 보호 경로에 복구 Helper를 배치하십시오.");
+                return;
+            }
+        }
+        const auto path = protectedPath.wstring();
+        const auto workingDirectory = protectedPath.parent_path().wstring();
+#else
         const std::wstring module(executable, length);
         const auto path = module.substr(0, module.find_last_of(L'\\') + 1) + L"PersonalApoRecovery.exe";
+#endif
         const auto args = std::wstring(L"restore-slots ") +
             (target.direction == Direction::input ? L"input " : L"output ") + L"\"" + target.id +
             L"\" " + sid;
@@ -548,6 +618,9 @@ private:
         launch.hwnd = window_;
         launch.lpVerb = L"runas";
         launch.lpFile = path.c_str();
+#ifdef PERSONAL_APO_INTEGRATED
+        launch.lpDirectory = workingDirectory.c_str();
+#endif
         launch.lpParameters = args.c_str();
         launch.nShow = SW_SHOWNORMAL;
         if (!ShellExecuteExW(&launch) || !launch.hProcess)
@@ -692,7 +765,7 @@ private:
             lastDiagnostics_ = std::move(snapshot.diagnostics);
         }
         latest_ = std::move(snapshot);
-        uiSnapshot_.publish(latest_, targets_, status_, log_);
+        publishStatus();
     }
 
     std::wstring autoStatus(const manager::Target& target, manager::Decision decision,
@@ -823,10 +896,64 @@ private:
     std::vector<manager::Target> targets_;
     std::vector<TargetAssessment> assessments_;
     manager::AudioStatus latest_;
+    void publishStatus()
+    {
+#ifdef PERSONAL_APO_INTEGRATED
+        if (publish) publish(latest_, targets_, status_, log_);
+#else
+        uiSnapshot_.publish(latest_, targets_, status_, log_);
+#endif
+    }
+#ifndef PERSONAL_APO_INTEGRATED
     manager::UiSnapshot uiSnapshot_;
+#endif
 };
 }
 
+#ifdef PERSONAL_APO_INTEGRATED
+namespace
+{
+std::unique_ptr<Manager> integrated;
+HANDLE integratedMutex{};
+}
+
+bool manager::startIntegrated(Publish publish, std::function<void(const std::wstring&)> open,
+    std::function<void()> quit)
+{
+    integratedMutex = CreateMutexW(nullptr, FALSE, MutexName);
+    if (!integratedMutex) return false;
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        CloseHandle(integratedMutex);
+        integratedMutex = nullptr;
+        return false;
+    }
+    auto next = std::make_unique<Manager>();
+    next->publish = std::move(publish);
+    next->open = std::move(open);
+    next->quit = std::move(quit);
+    if (!next->start(GetModuleHandleW(nullptr)))
+    {
+        stopIntegrated();
+        return false;
+    }
+    integrated = std::move(next);
+    return true;
+}
+
+void manager::stopIntegrated()
+{
+    if (integrated) integrated->stop();
+    integrated.reset();
+    if (integratedMutex) CloseHandle(integratedMutex);
+    integratedMutex = nullptr;
+}
+
+manager::UiReply manager::requestIntegrated(UiRequest request)
+{
+    return integrated ? integrated->request(request) : Unavailable;
+}
+#else
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     HANDLE mutex = CreateMutexW(nullptr, FALSE, MutexName);
@@ -852,3 +979,5 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     if (result != 0) MessageBoxW(nullptr, L"Manager를 시작하거나 메시지를 처리하지 못했습니다.", AppName, MB_OK | MB_ICONERROR);
     return result;
 }
+
+#endif

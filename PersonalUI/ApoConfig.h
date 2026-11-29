@@ -23,5 +23,6 @@ QByteArray configHash(const QByteArray& bytes);
 ConfigResult prepareConfig(const QByteArray& current, const QByteArray& expectedHash,
     const QString& guid, const QJsonArray& nodes, bool enabled, const QSet<QString>& approvedPlugins = {});
 QString replaceConfig(const QString& path, const QString& backupDirectory,
-    const QByteArray& current, const QByteArray& next);
+    const QByteArray& current, const QByteArray& next, bool checkpoint = true, const QByteArray& originalHash = {});
+QString cleanConfigBackups(const QString& directory, const QByteArray& originalHash);
 }

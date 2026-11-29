@@ -22,6 +22,13 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QMenu>
+#ifdef PERSONAL_APO_INLINE_EDITOR
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QScrollArea>
+#include <QVBoxLayout>
+#include <cmath>
+#endif
 #include <QSettings>
 #include <QStringList>
 
@@ -137,7 +144,39 @@ void VSTPluginFilterGUI::on_openPanelButton_clicked()
 #ifdef PERSONAL_APO_INLINE_EDITOR
 	if (effect && !effect->hasEditor())
 	{
-		ui->statusLabel->setText(QStringLiteral("전용 설정창이 없습니다. 파라미터 편집을 이용하세요."));
+		effect->writeToEffect(chunkData, paramMap);
+		QDialog dialog(this);
+		dialog.setObjectName("VSTPluginFilterGUIDialog");
+		dialog.setWindowTitle(QStringLiteral("VST 파라미터"));
+		dialog.resize(410, 460);
+		auto* layout = new QVBoxLayout(&dialog);
+		auto* area = new QScrollArea;
+		area->setWidgetResizable(true);
+		auto* controls = new QWidget;
+		auto* form = new QFormLayout(controls);
+		area->setWidget(controls);
+		layout->addWidget(area);
+		dialog.setStyleSheet(window()->styleSheet());
+		for (int index = 0; index < effect->parameterCount(); ++index)
+		{
+			char name[256]{};
+			float value{};
+			if (!effect->getParameter(index, name, value) || !std::isfinite(value)) continue;
+			auto* field = new QDoubleSpinBox;
+			field->setDecimals(8);
+			field->setRange(0, 1);
+			field->setSingleStep(0.01);
+			field->setValue(value);
+			const auto label = QString::fromUtf8(name);
+			form->addRow(label.isEmpty() ? QStringLiteral("파라미터 %1").arg(index + 1) : label, field);
+			connect(field, &QDoubleSpinBox::valueChanged, &dialog, [this, field, index](double setting) {
+				if (effect->setParameter(index, static_cast<float>(setting))) applyDialog();
+				else field->setEnabled(false);
+			});
+		}
+		if (form->rowCount() == 0)
+			ui->statusLabel->setText(QStringLiteral("이 플러그인에서 편집 가능한 파라미터를 찾지 못했습니다."));
+		else dialog.exec();
 		return;
 	}
 #endif

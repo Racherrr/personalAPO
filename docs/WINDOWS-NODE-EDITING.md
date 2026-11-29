@@ -28,7 +28,7 @@ Windows 사용자 실기에서 자체 APO 설치, 전역 등록, 장치 슬롯 �
 ## Windows 재검증
 
     .\scripts\windows\Build-OriginalX64.ps1 -Target UI
-    Start-Process .\x64\Release\PersonalApoUI.exe
+    Start-Process .\x64\Release\personalAPO-app\personalAPO.exe
 
 DSP DLL과 Manager의 재설치는 필요 없다. 그래프가 있는 노드를 기본 창 크기에서 열고, 창 크기 변경·스크롤·접기·테마 변경 후 그래프와 숫자를 비교한다. 파라메트릭 필터를 추가·편집·삭제하며 합산 응답이 유지되는지 본다. 그래픽 EQ가 항상 그래프 위·표 아래로 배치되고 개별 필터에는 다이얼과 수치 입력만 있는지 확인한다. 그래픽 EQ의 ±12 dB 표시가 기존 ±18 dB 설정에서 확장되고, 드래그 도중 고정되는지 확인한다.
 

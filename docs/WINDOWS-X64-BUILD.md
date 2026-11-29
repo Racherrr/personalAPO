@@ -36,8 +36,7 @@ Manager와 RecoveryHelper는 별도 MSBuild 프로젝트를 사용한다. UI는 
 .\scripts\windows\Test-BuildEnvironment.ps1 -Target UI -SdkVersion 10.0.26100.0
 .\scripts\windows\Build-OriginalX64.ps1 -Target Manager -SdkVersion 10.0.26100.0
 .\scripts\windows\Build-OriginalX64.ps1 -Target UI -SdkVersion 10.0.26100.0
-Start-Process .\x64\Release\PersonalApoManager.exe
-Start-Process .\x64\Release\PersonalApoUI.exe
+Start-Process .\x64\Release\personalAPO-app\personalAPO.exe
 ~~~
 
 수동 복구 도우미가 필요한 격리 검증에서는 `Build-OriginalX64.ps1 -Target RecoveryHelper -SdkVersion 10.0.26100.0`도 실행한다. [Manager 검증](WINDOWS-MANAGER.md) · [UI 실장치 검증](WINDOWS-PERSONAL-UI.md#phase-4-4-원본-위젯과-장치-전원)
@@ -148,3 +147,5 @@ AccessControl은 dllEntry만 지정한다. nsArray는 includeEntry에 nsArray.ns
 Windows에서 TCLAP 1.2.4 설치·탐지 및 기존 의존성 재사용·시험 링크를 확인했다. NSIS 최초 다운로드는 HTTP 429로 중단됐다. 후속 Windows 확인에서 NSIS 3.10 공식 로컬 설치 파일의 고정 SHA-256 검증과 설치가 성공했고, Original 및 Benchmark 환경 검사를 통과했다. 미러 다운로드 경로는 미검증이다. ANSI 플러그인 3종 준비와 패키징 검증은 Phase 6으로 이관한다.
 
 Phase 3-1의 별도 Manager 빌드와 실행 절차는 [백그라운드 관리자 설계 및 검증](WINDOWS-MANAGER.md)을 참조한다.
+
+일반 앱 시작, 구버전 정리 및 패키징은 [통합 앱 절차](WINDOWS-INTEGRATED-APP.md)를 따른다.

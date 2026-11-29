@@ -22,8 +22,7 @@
 
 저장소 루트의 일반 PowerShell에서 실행한다.
 
-    Start-Process .\x64\Release\PersonalApoManager.exe
-    Start-Process .\x64\Release\PersonalApoUI.exe
+    Start-Process .\x64\Release\personalAPO-app\personalAPO.exe
 
 1. Manager를 갱신하고 전역 등록을 확인한다. 출력 장치 전원 버튼을 눌러 해당 장치 등록을 승인한 뒤 슬롯 연결을 확인한다. 효과가 로드되지 않으면 앱을 다시 열거나 테스트 PC를 수동으로 재부팅한다.
 2. 전원 버튼을 다시 눌러 실설정 적용을 승인한다. 같은 음원과 시스템 볼륨에서 프리앰프 -12 dB의 실제 음량 감소와 EQ 변경을 확인한다. OFF로 원래 음량이 복원되고 슬롯은 유지되는지 확인한다. 다시 켠 뒤 UI를 닫아 효과가 유지되는지 확인한다.
@@ -75,4 +74,4 @@ Windows에서 자체 설치 및 전역 등록, 노드 입력 동기화와 자동
 UI 변경만 다시 빌드하려면 다음을 실행한다. DSP DLL 재설치는 필요 없다.
 
     .\scripts\windows\Build-OriginalX64.ps1 -Target UI
-    Start-Process .\x64\Release\PersonalApoUI.exe
+    Start-Process .\x64\Release\personalAPO-app\personalAPO.exe
