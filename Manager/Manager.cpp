@@ -1,5 +1,6 @@
 #include "AudioStatus.h"
 #include "UiSnapshot.h"
+#include "UiMessage.h"
 #include "AutoRecovery.h"
 #include "TargetSettings.h"
 #include "RecoveryIdentity.h"
@@ -34,7 +35,7 @@ constexpr UINT MergeIntervalMs = 250;
 constexpr size_t LogLimit = 32;
 
 enum Change : unsigned { Added = 1, Removed = 2, State = 4, Default = 8, Property = 16 };
-enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit, ManualRecovery, ToggleAutoRecovery, OpenUi, OpenSettings };
+enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit, ManualRecovery, OpenUi, OpenSettings };
 
 class Notifications final : public IMMNotificationClient
 {
@@ -189,6 +190,28 @@ private:
             if (!addTrayIcon()) log(L"Explorer 재시작 후 트레이 아이콘 추가 실패");
             return 0;
         }
+        static const UINT uiMessage = RegisterWindowMessageW(manager::UiMessageName);
+        if (uiMessage && message == uiMessage && lParam == 0)
+        {
+            if (wParam == manager::RefreshStatus)
+            {
+                refreshStatus(L"UI 상태 새로 고침");
+                return manager::Refreshed;
+            }
+            if (!settings_.loaded()) return manager::Unavailable;
+            if (wParam == manager::EnableDryRun || wParam == manager::DisableDryRun)
+            {
+                const bool enabled = wParam == manager::EnableDryRun;
+                if (enabled != autoEnabled_)
+                {
+                    if (!settings_.save(targets_, enabled)) return manager::Unavailable;
+                    autoEnabled_ = enabled;
+                    refreshStatus(enabled ? L"자동 복구 Dry-run 활성화" : L"자동 복구 Dry-run 비활성화");
+                }
+            }
+            else if (wParam != manager::ReadDryRun) return manager::Unavailable;
+            return autoEnabled_ ? manager::DryRunOn : manager::DryRunOff;
+        }
         switch (message)
         {
         case RecoveryFinishedMessage:
@@ -285,8 +308,6 @@ private:
         appendUiDevices(menu, L"출력 장치", L"O:", latest_.outputs, deviceRequests);
         appendUiDevices(menu, L"입력 장치", L"I:", latest_.inputs, deviceRequests);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | (autoEnabled_ ? MF_CHECKED : 0) |
-            (!settings_.loaded() ? MF_GRAYED : 0), ToggleAutoRecovery, L"자동 복구 검증 (Dry-run)");
 
         std::vector<manager::Target> choices;
         if (const auto diagnostics = CreatePopupMenu())
@@ -328,15 +349,6 @@ private:
             std::wstring text;
             for (const auto& line : log_) text += line + L"\n";
             MessageBoxW(window_, text.c_str(), L"personalAPO Manager - 최근 이벤트", MB_OK);
-        }
-        else if (command == ToggleAutoRecovery)
-        {
-            if (settings_.save(targets_, !autoEnabled_))
-            {
-                autoEnabled_ = !autoEnabled_;
-                refreshStatus(autoEnabled_ ? L"자동 복구 Dry-run 활성화" : L"자동 복구 Dry-run 비활성화");
-            }
-            else repairMessage(L"자동 복구 설정 저장 실패");
         }
         else if (command == ManualRecovery) showRecoveryMenu(point);
         else if (command == Quit) PostMessageW(window_, WM_CLOSE, 0, 0);

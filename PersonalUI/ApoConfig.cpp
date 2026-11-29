@@ -320,8 +320,8 @@ QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
 
     QSaveFile target(path);
     if (!target.open(QIODevice::WriteOnly) || target.write(next) != next.size())
-        return u"임시 설정 파일 작성에 실패했습니다. 원본을 확인하십시오."_s;
+        return u"임시 설정 파일을 작성할 수 없습니다. 설정 폴더의 쓰기 권한을 확인하세요. (%1)"_s.arg(target.errorString());
     if (!unchanged()) return u"설정이 외부에서 변경되어 적용을 중단했습니다."_s;
-    if (!target.commit()) return u"원자적 파일 교체에 실패했습니다. 백업을 확인하십시오."_s;
+    if (!target.commit()) return u"설정 파일 교체 실패 · 백업을 확인하세요. (%1)"_s.arg(target.errorString());
     return {};
 }

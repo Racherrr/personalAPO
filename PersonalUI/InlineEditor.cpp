@@ -67,6 +67,16 @@ std::vector<FilterNode> graphicPoints(const QJsonObject& node)
 }
 }
 
+QString ui::nodeSummary(const QJsonObject& node)
+{
+    const int kind = node.value("kind").toInt(-1);
+    if (node.contains("editorParameters")) return node.value("editorParameters").toString().left(55);
+    if (kind == 0 && !node.contains("text"))
+        return QString::number(node.value("gain").toDouble()) + " dB";
+    if (kind == 1) return QStringLiteral("필터 %1개").arg(node.value("filters").toArray().size());
+    return node.value("text").toString().section('\n', 0, 0).left(55);
+}
+
 QWidget* ui::inlineEditor(const QJsonObject& node, const QString& configPath, Handler changed)
 {
     if (node.contains("text") && !node.contains("editorParameters")) return nullptr;

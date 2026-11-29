@@ -52,6 +52,7 @@
     <ClCompile Include="TargetSettings.cpp" />
     <ClInclude Include="AudioStatus.h" />
     <ClInclude Include="UiSnapshot.h" />
+    <ClInclude Include="UiMessage.h" />
     <ClInclude Include="AutoRecovery.h" />
     <ClInclude Include="DeviceState.h" />
     <ClInclude Include="Recovery.h" />

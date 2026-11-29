@@ -22,10 +22,10 @@ public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override
     {
-        if (event->type() != QEvent::FocusIn && event->type() != QEvent::FocusOut) return false;
-        auto* widget = qobject_cast<QWidget*>(watched);
-        if (!widget || !widget->inherits("QAbstractButton") && !widget->inherits("QComboBox") &&
-            !widget->inherits("QLineEdit") && !widget->inherits("QAbstractSpinBox")) return false;
+        const bool mouse = event->type() == QEvent::MouseButtonPress;
+        if (!mouse && event->type() != QEvent::FocusIn && event->type() != QEvent::FocusOut) return false;
+        auto* widget = mouse ? QApplication::focusWidget() : qobject_cast<QWidget*>(watched);
+        if (!widget) return false;
         const bool keyboard = event->type() == QEvent::FocusIn &&
             static_cast<QFocusEvent*>(event)->reason() != Qt::MouseFocusReason;
         if (widget->property("keyboardFocus").toBool() != keyboard)
@@ -138,7 +138,7 @@ void ui::KeyboardCheckBox::paintEvent(QPaintEvent*)
     option.state &= ~QStyle::State_HasFocus;
     QPainter painter(this);
     style()->drawControl(QStyle::CE_CheckBox, &option, &painter, this);
-    if (!hasFocus() || !keyboardFocus_) return;
+    if (!hasFocus() || !keyboardFocus_ || !property("keyboardFocus").toBool()) return;
     const auto indicator = style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(QPen(palette().color(QPalette::Accent), 1.5));
@@ -187,14 +187,17 @@ QPushButton, QComboBox, QLineEdit, QDoubleSpinBox {
 }
 QToolButton { border: 1px solid transparent; border-radius: 9px; padding: 3px 6px; }
 QToolButton[nodeControl=true] { padding: 2px; min-width: 22px; min-height: 22px; }
+QToolButton#nodeHelp:hover, QToolButton#nodeHelp:pressed { background: transparent; }
 QToolButton[nodeControl=true]::menu-indicator { image: none; width: 0; }
 QPushButton:hover, QToolButton:hover { background: %7; }
 QPushButton:disabled, QCheckBox:disabled { color: %6; }
 QPushButton[keyboardFocus=true], QToolButton[keyboardFocus=true], QComboBox[keyboardFocus=true], QLineEdit[keyboardFocus=true], QDoubleSpinBox[keyboardFocus=true] {
-    border: 1px solid %8;
+    background: %7;
 }
 QListWidget, QTreeWidget, QPlainTextEdit, QScrollArea { border: 1px solid transparent; }
-QListWidget:focus, QTreeWidget:focus, QPlainTextEdit:focus { border-color: %8; }
+QAbstractItemView { outline: none; }
+QAbstractItemView[keyboardFocus=true] { background: %7; }
+QPlainTextEdit[keyboardFocus=true] { background: %7; }
 QListWidget#devices { background: %2; outline: none; }
 QListWidget::item { padding: 6px 9px; border-radius: 11px; }
 QListWidget::item:selected, QTreeWidget::item:selected, QMenu::item:selected { background: %7; color: %5; }
@@ -204,7 +207,7 @@ QTabBar::tab { padding: 7px 13px; margin: 4px 2px; border: 1px solid transparent
     border-radius: 12px; color: %6; }
 QTabBar::tab:selected { color: %5; background: %7; }
 QTabBar::tab:hover { background: %7; }
-QTabBar::tab:focus { border-color: %8; }
+QTabBar[keyboardFocus=true]::tab:focus { background: %7; }
 QCheckBox { outline: none; spacing: 7px; }
 QCheckBox::indicator { width: 18px; height: 18px; border: 1px solid %6; border-radius: 5px; }
 QCheckBox::indicator:checked { background: #37664E; image: url(:/theme/check.png); }

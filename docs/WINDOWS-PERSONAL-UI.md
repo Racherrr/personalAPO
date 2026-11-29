@@ -95,3 +95,27 @@ Windows에서 창 복원·배율, 프로그램 선택·경로 변경·기존 매
 2. 원본 프리앰프의 다이얼과 수치, 그래픽 EQ 포인트, 개별 필터의 BW/Q, 채널 믹싱과 지연을 편집한다. 프리셋과 노드 순서 및 활성 상태를 바꾸고 대상 GUID 블록에만 반영되는지 확인한다. 연속 조작에서 파일 교체가 병합되는지 확인한다.
 3. 실제 음향 출력과 녹음을 별도로 확인한다. 전원을 끌 때 등록이 유지되는지, UI 종료 및 장치 재연결 뒤 음향 설정이 유지되는지 확인한다.
 4. 외부 편집 충돌과 원본 복원을 확인하고 기존 DSP Baseline을 같은 조건에서 다시 측정한다. Windows 검증은 이번 작업 환경에서 수행하지 않았다.
+
+### Phase 4-4 후속 Windows 설치부터 프리앰프 적용까지
+
+개발 빌드는 Manager와 UI 실행 파일을 생성한다. APO DLL 배치와 등록은 설치 단계에서 이루어진다. 기존 Equalizer APO 설정과 Include 트리를 먼저 백업한다. 설치되어 있지 않으면 공식 1.4.2 x64 설치 프로그램을 사용하고 설치 중 원하는 장치를 선택한다. [공식 배포](https://sourceforge.net/projects/equalizerapo/files/1.4.2/)
+
+~~~powershell
+# 공식 설치 파일을 내려받은 폴더에서 실행
+Start-Process .\EqualizerAPO-x64-1.4.2.exe -Verb RunAs -Wait
+$apo = Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO'
+$apo | Select-Object InstallPath, ConfigPath
+'EqualizerAPO.dll','DeviceSelector.exe','Qt6Core.dll','Qt6Widgets.dll','qt\platforms\qwindows.dll' |
+    ForEach-Object { Get-Item -LiteralPath (Join-Path $apo.InstallPath $_) }
+~~~
+
+1. 안내된 재시작을 마치고 Manager와 UI를 실행한다. 미연결 장치 전원은 원본 Device Selector를 연다. 대상 장치를 선택하고 마치면 Manager가 슬롯을 다시 조회한다. 연결 확인 뒤 전원을 다시 눌러 자동 적용을 승인한다.
+2. 기존 config.txt에 Include 또는 미관리 명령이 있으면 적용은 거부된다. 격리 환경에서만, 백업 후 원본 Editor로 config.txt를 주석만 있는 검증용 파일로 저장한다. 원본 설치 프로그램은 기본 config 폴더에 쓰기 권한을 부여한다. 사용자 지정 경로에는 파일 생성·교체 권한이 필요하다.
+3. 프리앰프 입력을 -12 dB로 변경한다. 요약이 함께 바뀌고 450ms 편집 병합 뒤 아래 조회에 장치 GUID와 프리앰프 명령이 나타나는지 확인한다. 재생 또는 녹음 레벨 변화도 별도로 확인한다.
+
+~~~powershell
+Get-Content -LiteralPath (Join-Path $apo.ConfigPath 'config.txt')
+~~~
+
+4. 프리셋 전환과 실행 취소에서 입력·요약·저장 값이 일치하는지 확인한다. 전원 끄기에서는 장치 관리 블록만 사라지고 등록은 유지돼야 한다. UI의 원본 복원과 별도 백업을 사용해 검증 이전 상태로 돌아간다.
+5. Light와 Dark에서 마우스 및 키보드 포커스, 도움말 바깥 클릭과 Escape를 확인한다. 환경 설정에서 Dry-run을 바꾸고 Manager를 재시작해 저장 여부를 확인한다. 실제 자동 복구는 활성화되지 않는다.

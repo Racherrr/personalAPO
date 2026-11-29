@@ -39,6 +39,7 @@ void manager::UiSnapshot::publish(const AudioStatus& status, const std::vector<T
     }
 
     std::wstring contents = L"personalAPO-status-v2\n";
+    contents += status.registration == Registration::present ? L"R\t1\n" : L"R\t0\n";
     const auto append = [&](const EndpointList& endpoints, Direction direction)
     {
         if (!endpoints.complete) return;

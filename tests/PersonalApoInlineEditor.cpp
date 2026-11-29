@@ -16,6 +16,15 @@ int main(int argc, char** argv)
     gain->findChild<QDoubleSpinBox*>("doubleSpinBox")->setValue(45.5);
     app.processEvents();
     assert(edited.value("editorParameters").toString() == "45.5 dB");
+    assert(ui::nodeSummary(edited) == "45.5 dB");
+    const QJsonObject legacyAndCommand{{"kind", 0}, {"gain", 0.9}, {"editorParameters", "8 dB"}};
+    std::unique_ptr<QWidget> reopenedGain(ui::inlineEditor(legacyAndCommand, {}, change));
+    assert(ui::nodeSummary(legacyAndCommand) == "8 dB");
+    assert(reopenedGain->findChild<QDoubleSpinBox*>("doubleSpinBox")->value() == 8);
+    reopenedGain->findChild<QDoubleSpinBox*>("doubleSpinBox")->setValue(9.25);
+    app.processEvents();
+    assert(ui::nodeSummary(edited) == "9.25 dB");
+    assert(edited.value("gain").toDouble() == 0.9);
     std::unique_ptr<QWidget> delay(ui::inlineEditor(QJsonObject{{"kind", 6}, {"delayMs", 1.25}}, {}, change));
     delay->findChild<QComboBox*>("unitComboBox")->setCurrentIndex(1);
     delay->findChild<QDoubleSpinBox*>("delaySpinBox")->setValue(12);

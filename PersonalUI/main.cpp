@@ -4,6 +4,8 @@
 #include "Programs.h"
 #include "NodeHelp.h"
 #include "InlineEditor.h"
+#include "HelpButton.h"
+#include "Manager/UiMessage.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -60,6 +62,7 @@
 #include <windows.h>
 #ifdef Q_OS_WIN
 #include <shellapi.h>
+#include <QWinEventNotifier>
 #endif
 #include <functional>
 #include <utility>
@@ -104,7 +107,23 @@ struct ManagerSnapshot
     QVector<Endpoint> devices;
     QString status;
     bool ready{};
+    bool registrationReady{};
 };
+
+manager::UiReply requestManager(manager::UiRequest request)
+{
+#ifdef Q_OS_WIN
+    const auto target = FindWindowW(L"personalAPO.Manager.Window", nullptr);
+    static const auto message = RegisterWindowMessageW(manager::UiMessageName);
+    DWORD_PTR reply{};
+    if (target && message && SendMessageTimeoutW(target, message, request, 0,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK, 700, &reply))
+        return static_cast<manager::UiReply>(reply);
+#else
+    Q_UNUSED(request);
+#endif
+    return manager::Unavailable;
+}
 
 ManagerSnapshot readManager(const QString& path)
 {
@@ -141,6 +160,7 @@ ManagerSnapshot readManager(const QString& path)
         if ((fields.size() == 7 || fields.size() == 8) && fields[0] == "D" && (fields[1] == "O" || fields[1] == "I"))
             state.devices.push_back({fields[1] + ':' + fields[2], fields[3], fields[4],
                 fields[5] == "1", fields[6] == "1", fields.value(7)});
+        else if (line == "R\t1") state.registrationReady = true;
         else if (line.startsWith("S\t")) state.status += line.mid(2) + '\n';
     }
     state.ready = true;
@@ -496,9 +516,17 @@ private:
         connect(button, &QPushButton::clicked, this, clicked);
     }
 
+    void syncDryRun()
+    {
+        const auto reply = requestManager(manager::ReadDryRun);
+        dryRun_->setEnabled(reply == manager::DryRunOn || reply == manager::DryRunOff);
+        dryRun_->setChecked(reply == manager::DryRunOn);
+    }
+
     void refreshDevices()
     {
         pendingRefresh_ = false;
+        syncDryRun();
         if (!watcher_.files().contains(snapshotPath_) && QFile::exists(snapshotPath_))
             watcher_.addPath(snapshotPath_);
         snapshot_ = readManager(snapshotPath_);
@@ -525,10 +553,6 @@ private:
             power->setFocusPolicy(Qt::StrongFocus);
             powerButtons_.insert(device.key, power);
             layout->addWidget(power);
-            auto* icon = new QLabel;
-            icon->setPixmap(ui::glyph(device.key.startsWith("O:") ? ui::Glyph::speaker : ui::Glyph::mic).pixmap(16));
-            icon->setAttribute(Qt::WA_TransparentForMouseEvents);
-            layout->addWidget(icon);
             auto* label = new QLabel(caption);
             label->setTextFormat(Qt::PlainText);
             label->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -540,14 +564,14 @@ private:
             item->listWidget()->setItemWidget(item, row);
             connect(power, &QToolButton::clicked, this, [this, device](bool checked) {
                 updateLiveControls();
-                if (device.slot == u"연결 없음"_s) openDeviceSelector();
+                if (device.slot == u"연결 없음"_s) openDeviceSelector(device.key);
                 else if (device.slot == u"연결 확인"_s) applyLive(checked, device.key);
+                else QMessageBox::warning(this, "personalAPO", u"APO 슬롯을 조회할 수 없습니다. Manager 상태를 확인하세요."_s);
             });
             row->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(row, &QWidget::customContextMenuRequested, this, [this, row](QPoint point) {
                 QMenu menu;
                 auto* action = menu.addAction(u"APO 설치·제거 및 모드 관리…"_s);
-                action->setEnabled(!ui::installedSelectorPath().isEmpty());
                 if (menu.exec(row->mapToGlobal(point)) == action) openDeviceSelector();
             });
             if (!first) first = item;
@@ -572,26 +596,73 @@ private:
             : u"Manager 상태 없음 · 프리셋과 환경 설정 사용 가능"_s);
     }
 
-    void openDeviceSelector()
+    void openDeviceSelector(const QString& id = {})
     {
 #ifdef Q_OS_WIN
         const auto path = ui::installedSelectorPath();
-        if (path.isEmpty()) return;
+        if (path.isEmpty())
+        {
+            QMessageBox guide(QMessageBox::Information, "personalAPO",
+                u"설치된 Equalizer APO Device Selector가 없습니다. 개발 빌드만 실행하면 APO가 등록되지 않습니다.<br>"
+                u"<a href='https://sourceforge.net/projects/equalizerapo/files/1.4.2/'>공식 Equalizer APO 1.4.2</a>의 x64 설치 프로그램을 실행하고 장치를 선택한 뒤 다시 시도하세요."_s,
+                QMessageBox::Ok, this);
+            guide.setTextFormat(Qt::RichText);
+            guide.setTextInteractionFlags(Qt::TextBrowserInteraction);
+            guide.exec();
+            return;
+        }
+        const auto directory = QFileInfo(path).absoluteDir();
+        if (!QFileInfo::exists(directory.filePath("EqualizerAPO.dll")) ||
+            !QFileInfo::exists(directory.filePath("Qt6Core.dll")) ||
+            !QFileInfo::exists(directory.filePath("Qt6Widgets.dll")) ||
+            !QFileInfo::exists(directory.filePath("qt/platforms/qwindows.dll")))
+        {
+            QMessageBox::warning(this, "personalAPO",
+                u"APO DLL 또는 Device Selector의 Qt 런타임이 없습니다. 원본 x64 설치 프로그램에서 복구하세요."_s);
+            return;
+        }
         if (QMessageBox::question(this, "personalAPO",
                 u"설치된 Equalizer APO Device Selector를 열까요? 장치 변경을 승인하면 원본 테스트가 오디오 서비스를 재시작하여 재생과 녹음이 중단될 수 있습니다. 이 동작에 동의하는 경우에만 계속하세요."_s,
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
-        if (path != ui::installedSelectorPath()) return;
+        if (path != ui::installedSelectorPath())
+        {
+            QMessageBox::warning(this, "personalAPO", u"설치 경로가 바뀌었습니다. 다시 시도하세요."_s);
+            return;
+        }
         const auto executable = QDir::toNativeSeparators(path).toStdWString();
         SHELLEXECUTEINFOW open{};
         open.cbSize = sizeof(open);
-        open.fMask = SEE_MASK_FLAG_NO_UI;
+        open.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
         open.hwnd = reinterpret_cast<HWND>(winId());
-        open.lpVerb = L"open";
+        open.lpVerb = L"runas";
         open.lpFile = executable.c_str();
         open.nShow = SW_SHOWNORMAL;
         if (!ShellExecuteExW(&open))
             QMessageBox::information(this, "personalAPO", GetLastError() == ERROR_CANCELLED
                 ? u"장치 관리가 취소되었습니다."_s : u"Device Selector를 열 수 없습니다."_s);
+        else if (open.hProcess)
+        {
+            auto* notifier = new QWinEventNotifier(open.hProcess, this);
+            connect(notifier, &QObject::destroyed, [handle = open.hProcess] { CloseHandle(handle); });
+            connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, id] {
+                notifier->setEnabled(false);
+                notifier->deleteLater();
+                const bool refreshed = requestManager(manager::RefreshStatus) == manager::Refreshed;
+                refreshDevices();
+                if (!refreshed)
+                    statusBar()->showMessage(u"Device Selector가 종료되었습니다. Manager 상태를 새로 고침하세요."_s);
+                else if (!id.isEmpty())
+                {
+                    const auto device = std::find_if(snapshot_.devices.cbegin(), snapshot_.devices.cend(),
+                        [&](const Endpoint& endpoint) { return endpoint.key == id; });
+                    statusBar()->showMessage(device != snapshot_.devices.cend() && device->slot == u"연결 확인"_s
+                        ? u"장치 슬롯 연결 확인 · 전원 버튼을 다시 눌러 자동 적용을 켜세요."_s
+                        : u"선택 장치의 APO 슬롯 연결을 확인하지 못했습니다. 장치 선택 및 설치 결과를 확인하세요."_s);
+                }
+            });
+        }
+#else
+        Q_UNUSED(id);
 #endif
     }
 
@@ -623,7 +694,6 @@ private:
     void updateLiveControls()
     {
         const auto path = ui::installedConfigPath();
-        const auto installedSelector = ui::installedSelectorPath();
         const auto live = data_.value("liveConfig").toObject();
         const bool validPath = !path.isEmpty() && (live.isEmpty() || live.value("path").toString() == path);
         bool unchanged = validPath;
@@ -638,12 +708,16 @@ private:
             auto* button = powerButtons_.value(device.key);
             if (!button) continue;
             const bool linked = device.slot == u"연결 확인"_s;
-            const bool installed = device.slot == u"연결 없음"_s && !installedSelector.isEmpty();
-            button->setEnabled((linked && validPath && writable_ && !device.guid.isEmpty()) || installed);
+            button->setEnabled(true);
             const QSignalBlocker block(button);
-            button->setChecked(linked && unchanged && powered(device.key));
+            button->setChecked(linked && snapshot_.registrationReady && unchanged && powered(device.key));
         }
         if (!liveStatus_) return;
+        if (!validPath && !key_.isEmpty())
+        {
+            liveStatus_->setText(u"자동 적용 꺼짐 · 설치된 로컬 설정 경로를 확인하세요."_s);
+            return;
+        }
         if (validPath && !unchanged)
         {
             liveStatus_->setText(u"설정 파일이 외부에서 변경되었거나 읽을 수 없습니다."_s);
@@ -671,10 +745,12 @@ private:
         if (path.isEmpty() || !writable_ ||
             (!live.isEmpty() && live.value("path").toString() != path))
         {
-            fail(u"설치된 로컬 설정 경로를 확인할 수 없거나 이전 설정 경로와 다릅니다."_s);
+            fail(!writable_ ? u"초안 파일을 쓸 수 없어 자동 적용을 시작할 수 없습니다."_s :
+                u"설치된 로컬 설정 경로를 확인할 수 없거나 이전 설정 경로와 다릅니다."_s);
             return;
         }
         const auto available = [&](const ManagerSnapshot& snapshot, const QString& id) {
+            if (enabled && !snapshot.registrationReady) return QString{};
             const auto selected = std::find_if(snapshot.devices.cbegin(), snapshot.devices.cend(),
                 [&](const Endpoint& device) { return device.key == id; });
             if (selected == snapshot.devices.cend() || selected->slot != u"연결 확인"_s ||
@@ -684,7 +760,18 @@ private:
             return matches == 1 ? selected->guid : QString{};
         };
         const auto entry = data_.value("devices").toObject().value(id).toObject();
-        const auto guid = available(readManager(snapshotPath_), id);
+        const auto latest = readManager(snapshotPath_);
+        if (enabled && !latest.registrationReady)
+        {
+            fail(u"Manager에서 APO 전역 등록을 확인하지 못했습니다. 원본 설치 및 Manager 버전을 확인하세요."_s);
+            return;
+        }
+        const auto guid = available(latest, id);
+        if (guid.isEmpty())
+        {
+            fail(u"활성 장치의 APO 슬롯 또는 Endpoint GUID를 확인하지 못했습니다."_s);
+            return;
+        }
         const auto current = ui::readConfig(path);
         if (!current.error.isEmpty()) { fail(current.error); return; }
         auto applied = live.value("devices").toObject();
@@ -858,18 +945,8 @@ private:
             auto* name = new QLabel(title);
             name->setTextFormat(Qt::PlainText);
             header->addWidget(name);
-            auto* help = new QToolButton;
-            help->setText(u"ⓘ"_s);
-            help->setAccessibleName(u"노드 도움말"_s);
-            help->setToolTip(ui::nodeHelp(kind));
-            header->addWidget(help);
-            connect(help, &QToolButton::clicked, this, [this, title, kind] {
-                QMessageBox::information(this, title, ui::nodeHelp(kind));
-            });
-            QString summary = node.value("text").toString().section(u'\n', 0, 0).left(55);
-            if (kind == 0) summary = QString::number(node.value("gain").toDouble(), 'f', 1) + " dB";
-            if (kind == 1) summary = u"필터 %1개"_s.arg(node.value("filters").toArray().size());
-            auto* value = new QLabel(summary);
+            header->addWidget(new ui::HelpButton(ui::nodeHelp(kind)));
+            auto* value = new QLabel(ui::nodeSummary(node));
             value->setTextFormat(Qt::PlainText);
             value->setProperty("muted", true);
             header->addWidget(value);
@@ -928,19 +1005,20 @@ private:
                 next.removeAt(i);
                 change(next);
             });
-            if (expanded) nodeDetails(outer, i, kind, node);
+            if (expanded) nodeDetails(outer, i, kind, node, value);
             panel->addWidget(card);
         }
     }
 
-    void nodeDetails(QVBoxLayout* layout, int index, int kind, const QJsonObject& node)
+    void nodeDetails(QVBoxLayout* layout, int index, int kind, const QJsonObject& node, QLabel* summary)
     {
         if (auto* editor = ui::inlineEditor(node, ui::installedConfigPath(),
-            [this, index, owner = layout->parentWidget()](const QJsonObject& edited) {
+            [this, index, summary, owner = layout->parentWidget()](const QJsonObject& edited) {
                 if (owner->isHidden() || index >= nodes_.size()) return;
                 auto next = nodes_;
                 next.replace(index, edited);
                 change(next, false);
+                summary->setText(ui::nodeSummary(edited));
             }))
         {
             layout->addWidget(editor);
@@ -1431,7 +1509,15 @@ private:
         auto* alerts = new ui::KeyboardCheckBox(u"준비 중"_s);
         alerts->setEnabled(false);
         options->addRow(u"복구 알림 설정"_s, alerts);
-        options->addRow(u"자동 복구"_s, new QLabel(u"트레이의 자동 복구 검증 (Dry-run)에서 설정"_s));
+        dryRun_ = new ui::KeyboardCheckBox(u"자동 복구 검증 (Dry-run)"_s);
+        dryRun_->setToolTip(u"복구 조건만 검증합니다. 실제 자동 복구는 준비 중입니다."_s);
+        options->addRow(u"자동 복구"_s, dryRun_);
+        connect(dryRun_, &QCheckBox::clicked, this, [this](bool enabled) {
+            const auto reply = requestManager(enabled ? manager::EnableDryRun : manager::DisableDryRun);
+            syncDryRun();
+            if (reply == manager::Unavailable)
+                QMessageBox::warning(this, "personalAPO", u"Manager에 연결할 수 없거나 설정을 저장하지 못했습니다."_s);
+        });
         auto* path = new QLabel(QDir::toNativeSeparators(documentPath_));
         path->setWordWrap(true);
         path->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -1494,6 +1580,7 @@ private:
     QLabel *title_{}, *registration_{};
     QWidget* detailControls_{};
     QLabel* liveStatus_{};
+    QCheckBox* dryRun_{};
     QTimer applyTimer_;
     QSet<QString> pendingApplies_;
     QHash<QString, QString> liveErrors_;
