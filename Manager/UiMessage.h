@@ -4,6 +4,10 @@ namespace manager
 {
 // Same-session requests carry no pointers, paths, or elevated operations.
 inline constexpr wchar_t UiMessageName[] = L"personalAPO.Manager.Ui.v1";
-enum UiRequest { ReadDryRun = 1, DisableDryRun, EnableDryRun, RefreshStatus };
+inline constexpr wchar_t ManagerWindowClass[] = L"personalAPO.Manager.Window";
+inline constexpr wchar_t EditorWindowProperty[] = L"personalAPO.Editor.Window.v1";
+inline constexpr wchar_t ReadyEvent[] = L"Local\\personalAPO.Manager.Ready.v1";
+inline constexpr unsigned EditorCommand = 0x5041504f;
+enum UiRequest { ReadDryRun = 1, DisableDryRun, EnableDryRun, RefreshStatus, OpenEditor, EditorReady, EditorClosed };
 enum UiReply { Unavailable = 0, DryRunOff, DryRunOn, Refreshed };
 }

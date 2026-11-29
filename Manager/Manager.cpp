@@ -1,6 +1,3 @@
-#ifdef PERSONAL_APO_INTEGRATED
-#include "Integrated.h"
-#endif
 #include "AudioStatus.h"
 #include "UiSnapshot.h"
 #include "UiMessage.h"
@@ -11,9 +8,7 @@
 
 #include <objbase.h>
 #include <shellapi.h>
-#ifdef PERSONAL_APO_INTEGRATED
 #include <filesystem>
-#endif
 #include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
@@ -28,7 +23,7 @@ namespace
 {
 using Microsoft::WRL::ComPtr;
 constexpr wchar_t AppName[] = L"personalAPO Manager";
-constexpr wchar_t WindowClass[] = L"personalAPO.Manager.Window";
+constexpr auto WindowClass = manager::ManagerWindowClass;
 constexpr wchar_t MutexName[] = L"Local\\personalAPO.Manager.26D005DD-813D-4DEB-A7D8-11B8723E595E";
 constexpr UINT AudioMessage = WM_APP + 1;
 constexpr UINT TrayMessage = WM_APP + 2;
@@ -36,6 +31,7 @@ constexpr UINT RecoveryFinishedMessage = WM_APP + 3;
 constexpr UINT TrayId = 1;
 constexpr UINT_PTR AudioTimer = 1;
 constexpr UINT_PTR RecoveryTimer = 2;
+constexpr UINT_PTR ShutdownTimer = 3;
 constexpr UINT FirstTargetCommand = 100;
 constexpr UINT FirstDeviceCommand = 10000;
 constexpr UINT MergeIntervalMs = 250;
@@ -124,6 +120,30 @@ std::wstring describeDecision(manager::Decision decision)
     return text;
 }
 
+void migrateStartup()
+{
+    HKEY run{};
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            0, KEY_QUERY_VALUE | KEY_SET_VALUE, &run) != ERROR_SUCCESS) return;
+    constexpr wchar_t current[] = L"personalAPO";
+    constexpr wchar_t previous[] = L"personalAPO Manager";
+    const bool enabled = RegQueryValueExW(run, current, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS ||
+        RegQueryValueExW(run, previous, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+    if (enabled)
+    {
+        wchar_t executable[32768]{};
+        const auto size = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+        if (size && size < ARRAYSIZE(executable))
+        {
+            const auto command = L"\"" + std::wstring(executable, size) + L"\" --background";
+            if (RegSetValueExW(run, current, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                    static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS)
+                RegDeleteValueW(run, previous);
+        }
+    }
+    RegCloseKey(run);
+}
+
 struct TargetAssessment
 {
     manager::Target target;
@@ -135,11 +155,6 @@ struct TargetAssessment
 class Manager
 {
 public:
-#ifdef PERSONAL_APO_INTEGRATED
-    manager::Publish publish;
-    std::function<void(const std::wstring&)> open;
-    std::function<void()> quit;
-#endif
 
     bool start(HINSTANCE instance)
     {
@@ -178,10 +193,12 @@ public:
             RegisterWindowMessageW(manager::UiMessageName), value, 0)) : manager::Unavailable;
     }
 
-#ifndef PERSONAL_APO_INTEGRATED
-    int run(HINSTANCE instance)
+    int run(HINSTANCE instance, HANDLE ready, bool showEditor)
     {
         if (!start(instance)) return 1;
+        migrateStartup();
+        SetEvent(ready);
+        if (showEditor) openUi({});
         MSG message{};
         BOOL result{};
         while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0)
@@ -192,7 +209,6 @@ public:
         if (window_) DestroyWindow(window_);
         return result == -1 ? 1 : 0;
     }
-#endif
 
 private:
     static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
@@ -225,6 +241,22 @@ private:
         static const UINT uiMessage = RegisterWindowMessageW(manager::UiMessageName);
         if (uiMessage && message == uiMessage && lParam == 0)
         {
+            if (wParam == manager::OpenEditor)
+            {
+                if (!closing_) openUi({});
+                return 1;
+            }
+            if (wParam == manager::EditorReady)
+            {
+                if (closing_)
+                    if (const auto editor = editorWindow()) notifyEditor(editor, L"--quit");
+                return 1;
+            }
+            if (wParam == manager::EditorClosed && closing_)
+            {
+                DestroyWindow(window_);
+                return 1;
+            }
             if (wParam == manager::RefreshStatus)
             {
                 refreshStatus(L"UI 상태 새로 고침");
@@ -253,7 +285,14 @@ private:
             if (notifications_ && !SetTimer(window_, AudioTimer, MergeIntervalMs, nullptr)) processChanges();
             return 0;
         case WM_TIMER:
-            if (wParam == AudioTimer)
+            if (wParam == ShutdownTimer)
+            {
+                KillTimer(window_, ShutdownTimer);
+                closing_ = false;
+                MessageBoxW(window_, L"편집기가 아직 종료되지 않았습니다. 편집기를 닫고 다시 시도하십시오.",
+                    AppName, MB_OK | MB_ICONWARNING);
+            }
+            else if (wParam == AudioTimer)
             {
                 KillTimer(window_, AudioTimer);
                 processChanges();
@@ -283,17 +322,16 @@ private:
             if (wParam) DestroyWindow(window_);
             return 0;
         case WM_CLOSE:
-            DestroyWindow(window_);
+            closeApplication();
             return 0;
         case WM_DESTROY:
             stopNotifications();
+            if (editorProcess_) CloseHandle(std::exchange(editorProcess_, nullptr));
             {
                 auto icon = trayData();
                 Shell_NotifyIconW(NIM_DELETE, &icon);
             }
-#ifndef PERSONAL_APO_INTEGRATED
             PostQuitMessage(0);
-#endif
             return 0;
         default:
             return DefWindowProcW(window_, message, wParam, lParam);
@@ -387,21 +425,72 @@ private:
         else if (command == ManualRecovery) showRecoveryMenu(point);
         else if (command == Quit)
         {
-#ifdef PERSONAL_APO_INTEGRATED
-            if (quit) quit();
-#else
             PostMessageW(window_, WM_CLOSE, 0, 0);
-#endif
         }
         else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
             toggleTarget(choices[command - FirstTargetCommand]);
     }
 
+    HWND editorWindow() const
+    {
+        HWND editor{};
+        EnumWindows([](HWND candidate, LPARAM argument) -> BOOL {
+            if (!GetPropW(candidate, manager::EditorWindowProperty)) return TRUE;
+            *reinterpret_cast<HWND*>(argument) = candidate;
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&editor));
+        return editor;
+    }
+
+    bool notifyEditor(HWND editor, const std::wstring& request)
+    {
+        COPYDATASTRUCT command{};
+        command.dwData = manager::EditorCommand;
+        command.cbData = static_cast<DWORD>((request.size() + 1) * sizeof(wchar_t));
+        command.lpData = const_cast<wchar_t*>(request.c_str());
+        DWORD_PTR accepted{};
+        return SendMessageTimeoutW(editor, WM_COPYDATA, reinterpret_cast<WPARAM>(window_),
+            reinterpret_cast<LPARAM>(&command), SMTO_ABORTIFHUNG | SMTO_BLOCK, 700, &accepted) && accepted;
+    }
+
+    void closeApplication()
+    {
+        if (closing_) return;
+        if (const auto editor = editorWindow())
+        {
+            closing_ = true;
+            if (notifyEditor(editor, L"--quit") && SetTimer(window_, ShutdownTimer, 8000, nullptr)) return;
+            closing_ = false;
+            MessageBoxW(window_, L"편집기 종료 요청을 완료하지 못했습니다.", AppName, MB_OK | MB_ICONWARNING);
+            return;
+        }
+        if (editorProcess_ && WaitForSingleObject(editorProcess_, 0) == WAIT_TIMEOUT)
+        {
+            if (SetTimer(window_, ShutdownTimer, 8000, nullptr))
+            {
+                closing_ = true;
+                return;
+            }
+        }
+        DestroyWindow(window_);
+    }
+
     void openUi(const std::wstring& request)
     {
-#ifdef PERSONAL_APO_INTEGRATED
-        if (open) open(request);
-#else
+        if (closing_) return;
+        if (const auto editor = editorWindow())
+        {
+            DWORD pid{};
+            GetWindowThreadProcessId(editor, &pid);
+            if (pid) AllowSetForegroundWindow(pid);
+            notifyEditor(editor, request);
+            return;
+        }
+        if (editorProcess_)
+        {
+            if (WaitForSingleObject(editorProcess_, 0) == WAIT_TIMEOUT) return;
+            CloseHandle(std::exchange(editorProcess_, nullptr));
+        }
         if (request.find_first_of(L"\"\\\r\n") != std::wstring::npos) return;
         wchar_t executable[32768]{};
         const auto length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
@@ -409,12 +498,21 @@ private:
         const std::wstring module(executable, length);
         const auto directory = module.substr(0, module.find_last_of(L'\\') + 1);
         const auto path = directory + L"PersonalApoUI.exe";
-        const auto args = request.empty() ? std::wstring{} : L"\"" + request + L"\"";
-        const auto opened = ShellExecuteW(window_, L"open", path.c_str(), args.c_str(), directory.c_str(), SW_SHOWNORMAL);
-        if (reinterpret_cast<INT_PTR>(opened) <= 32)
+        const auto args = request.empty() ? std::wstring(L"--managed") : L"--managed \"" + request + L"\"";
+        SHELLEXECUTEINFOW launch{};
+        launch.cbSize = sizeof(launch);
+        launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        launch.hwnd = window_;
+        launch.lpVerb = L"open";
+        launch.lpFile = path.c_str();
+        launch.lpParameters = args.c_str();
+        launch.lpDirectory = directory.c_str();
+        launch.nShow = SW_SHOWNORMAL;
+        if (ShellExecuteExW(&launch))
+            editorProcess_ = launch.hProcess;
+        else
             MessageBoxW(window_, L"PersonalApoUI.exe를 열 수 없습니다. UI 빌드 대상과 Qt 런타임을 확인하십시오.",
                 AppName, MB_OK | MB_ICONINFORMATION);
-#endif
     }
 
     void appendUiDevices(HMENU menu, const wchar_t* label, const wchar_t* prefix,
@@ -582,7 +680,6 @@ private:
             repairMessage(L"복구 Helper 실행 경로나 요청을 확인할 수 없습니다.");
             return;
         }
-#ifdef PERSONAL_APO_INTEGRATED
         wchar_t programFiles[32768]{};
         DWORD pathSize = sizeof(programFiles);
         if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
@@ -605,10 +702,6 @@ private:
         }
         const auto path = protectedPath.wstring();
         const auto workingDirectory = protectedPath.parent_path().wstring();
-#else
-        const std::wstring module(executable, length);
-        const auto path = module.substr(0, module.find_last_of(L'\\') + 1) + L"PersonalApoRecovery.exe";
-#endif
         const auto args = std::wstring(L"restore-slots ") +
             (target.direction == Direction::input ? L"input " : L"output ") + L"\"" + target.id +
             L"\" " + sid;
@@ -618,9 +711,7 @@ private:
         launch.hwnd = window_;
         launch.lpVerb = L"runas";
         launch.lpFile = path.c_str();
-#ifdef PERSONAL_APO_INTEGRATED
         launch.lpDirectory = workingDirectory.c_str();
-#endif
         launch.lpParameters = args.c_str();
         launch.nShow = SW_SHOWNORMAL;
         if (!ShellExecuteExW(&launch) || !launch.hProcess)
@@ -898,72 +989,49 @@ private:
     manager::AudioStatus latest_;
     void publishStatus()
     {
-#ifdef PERSONAL_APO_INTEGRATED
-        if (publish) publish(latest_, targets_, status_, log_);
-#else
         uiSnapshot_.publish(latest_, targets_, status_, log_);
-#endif
     }
-#ifndef PERSONAL_APO_INTEGRATED
+    bool closing_{};
+    HANDLE editorProcess_{};
     manager::UiSnapshot uiSnapshot_;
-#endif
 };
 }
 
-#ifdef PERSONAL_APO_INTEGRATED
-namespace
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int)
 {
-std::unique_ptr<Manager> integrated;
-HANDLE integratedMutex{};
-}
-
-bool manager::startIntegrated(Publish publish, std::function<void(const std::wstring&)> open,
-    std::function<void()> quit)
-{
-    integratedMutex = CreateMutexW(nullptr, FALSE, MutexName);
-    if (!integratedMutex) return false;
-    if (GetLastError() == ERROR_ALREADY_EXISTS)
-    {
-        CloseHandle(integratedMutex);
-        integratedMutex = nullptr;
-        return false;
-    }
-    auto next = std::make_unique<Manager>();
-    next->publish = std::move(publish);
-    next->open = std::move(open);
-    next->quit = std::move(quit);
-    if (!next->start(GetModuleHandleW(nullptr)))
-    {
-        stopIntegrated();
-        return false;
-    }
-    integrated = std::move(next);
-    return true;
-}
-
-void manager::stopIntegrated()
-{
-    if (integrated) integrated->stop();
-    integrated.reset();
-    if (integratedMutex) CloseHandle(integratedMutex);
-    integratedMutex = nullptr;
-}
-
-manager::UiReply manager::requestIntegrated(UiRequest request)
-{
-    return integrated ? integrated->request(request) : Unavailable;
-}
-#else
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
-{
+    const bool showEditor = std::wstring(arguments) != L"--background";
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, manager::ReadyEvent);
+    if (!ready) return 1;
     HANDLE mutex = CreateMutexW(nullptr, FALSE, MutexName);
     const DWORD mutexResult = GetLastError();
-    if (!mutex) return 1;
+    if (!mutex)
+    {
+        CloseHandle(ready);
+        return 1;
+    }
     if (mutexResult == ERROR_ALREADY_EXISTS)
     {
+        if (showEditor)
+        {
+            if (!FindWindowW(WindowClass, nullptr) && WaitForSingleObject(ready, 2000) != WAIT_OBJECT_0)
+            {
+                CloseHandle(mutex);
+                CloseHandle(ready);
+                return 1;
+            }
+            if (const auto window = FindWindowW(WindowClass, nullptr))
+            {
+                DWORD pid{};
+                GetWindowThreadProcessId(window, &pid);
+                if (pid) AllowSetForegroundWindow(pid);
+                PostMessageW(window, RegisterWindowMessageW(manager::UiMessageName), manager::OpenEditor, 0);
+            }
+        }
         CloseHandle(mutex);
+        CloseHandle(ready);
         return 0;
     }
+    ResetEvent(ready);
 
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     int result = 1;
@@ -971,13 +1039,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     {
         {
             Manager manager;
-            result = manager.run(instance);
+            result = manager.run(instance, ready, showEditor);
         }
         CoUninitialize();
     }
+    ResetEvent(ready);
+    CloseHandle(ready);
     CloseHandle(mutex);
     if (result != 0) MessageBoxW(nullptr, L"Manager를 시작하거나 메시지를 처리하지 못했습니다.", AppName, MB_OK | MB_ICONERROR);
     return result;
 }
-
-#endif

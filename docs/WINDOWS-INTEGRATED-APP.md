@@ -1,58 +1,33 @@
-# Windows 통합 앱 갱신 및 검증
+# Windows 앱 갱신 및 검증
 
-## 구버전에서 갱신
+## 갱신과 실행
 
-이전 UI 창을 닫고 구버전 Manager 트레이에서 종료한다. 기존 사용자 설정은 %LOCALAPPDATA%\personalAPO 아래 그대로 둔다. 다음 명령은 통합 앱과 Qt 런타임을 전용 폴더에 배치한다.
+기존 앱의 트레이에서 완전 종료한다. 이전 별도 버전을 쓰는 경우 UI 창과 구버전 Manager를 각각 종료한다. 다음 빌드가 성공한 뒤 실행한다.
 
     .\scripts\windows\Build-OriginalX64.ps1 -Target UI
     Start-Process .\x64\Release\personalAPO-app\personalAPO.exe
 
-처음 실행하면 기존 personalAPO Manager 로그인 항목이 켜져 있던 계정의 시작 프로그램을 통합 앱으로 이전한다. 설정에서 이를 켜고 끌 수 있다. 로그인 명령은 --background로 실행된다. 트레이 왼쪽 클릭으로 편집기를 열고 오른쪽 메뉴에서 앱, 설정 또는 완전 종료를 선택한다. 편집기를 닫으면 그래프와 편집 객체를 해제한다. 오디오 장치 변경 알림과 복구 Dry-run은 Win32 Manager 로직을 계속 사용한다. Manager 상태는 내부 이벤트로 전달하고 상태 파일을 사용하지 않는다.
+UI 대상은 Qt 미사용 Win32 Manager인 personalAPO.exe와 편집기 PersonalApoUI.exe를 빌드한다. 두 빌드와 Qt 런타임 배포가 성공한 뒤 앱 디렉터리를 교체한다. 실패 시 이전 실행 폴더를 유지한다. 디렉터리 교체 전에 앱을 종료하면 Windows의 실행 파일 잠금을 피할 수 있다. -Target Manager만 사용하면 Qt 없이 Manager를 별도로 빌드할 수 있다.
 
-구버전 프로세스가 모두 종료됐고 통합 앱 시작 항목이 확인되면, 이전의 개발 빌드 폴더에 남은 두 EXE만 정리할 수 있다. 같은 폴더를 legacy 측정 기준으로 쓸 경우 해당 파일을 보관한다.
+일반 실행은 편집기까지 연다. 같은 앱을 다시 실행하거나 트레이를 클릭하면 기존 편집기를 활성화한다. 편집기 EXE를 직접 시작하면 필요한 경우 같은 폴더의 Manager를 백그라운드로 시작한다. 로그인 시 --background로 Manager만 실행한다. 편집기를 닫으면 해당 프로세스가 종료된다. 트레이의 완전 종료는 편집기에 쓰기 완료 및 닫기를 요청한 뒤 Manager를 종료한다. 편집기가 제한 시간 안에 응답하지 않으면 상태 보존을 위해 강제 종료 대신 안내한다.
 
-    Get-Process PersonalApoUI,PersonalApoManager -ErrorAction SilentlyContinue
-    Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    Remove-Item -LiteralPath '.\x64\Release\PersonalApoUI.exe','.\x64\Release\PersonalApoManager.exe' -WhatIf
+장치 감지와 복구 정책은 이벤트 기반 Manager가 담당한다. 편집기는 Manager의 상태 파일 변경 알림을 구독하고, 활성화와 종료 명령은 Win32 메시지로 받는다. 상시 폴링은 추가하지 않았다.
 
-경로와 항목을 확인하고 -WhatIf를 떼어 지운다. DSP DLL, Recovery Helper, 설치된 Device Selector와 사용자 데이터는 이 정리 대상에 포함하지 않는다.
+설정, 프리셋, 백업 및 자동 복구 대상은 %LOCALAPPDATA%\personalAPO에 유지한다. 구버전 로그인 항목은 Manager를 실행하면 새 경로로 이전된다. 기존 구버전 EXE를 정리할 때는 앱 폴더 밖 이전 산출물의 경로를 지정하고 -WhatIf로 확인한다. 현재 앱 폴더의 PersonalApoUI.exe는 편집기 실행에 필요하다.
 
-새 개발 패키지에 앱을 넣으려면 기존 DSP/등록 빌드 결과가 준비된 상태에서 다음을 실행한다. application 하위는 일반 사용자 앱이고 관리자 승인 매니페스트는 기존 APO 페이로드에만 적용된다.
+    Remove-Item -LiteralPath '.\x64\Release\PersonalApoManager.exe','.\x64\Release\PersonalApoUI.exe' -WhatIf
 
-    .\scripts\windows\New-DevApoPackage.ps1 -PackageDirectory .\build-dev-apo-combined -IncludeApplication
+선택적으로 일반 사용자 앱 폴더를 개발 패키지에 포함한다.
 
-장치 일괄 변경에는 이전 단계에서 추가한 Device Selector가 설치돼 있어야 한다. 필요한 PC에서만 기존 승인 갱신 절차를 사용한다. 이번 변경에 DSP DLL 재빌드, APO 재등록 또는 별도 Manager 배포는 필요하지 않다. [장치 도구 및 VST 갱신](WINDOWS-DEVICES-VST.md)
+    .\scripts\windows\New-DevApoPackage.ps1 -PackageDirectory .\build-dev-apo-app -IncludeApplication
 
-수동 슬롯 복구를 사용하는 PC에서는 별도 Helper를 승인된 보호 경로에 배치한다. 기존 산출물이 있으면 재사용한다. 필요한 경우 일반 콘솔에서 빌드하고 SHA-256을 검토한 뒤 관리자 콘솔에서 승인한다.
+이번 수정은 **Manager와 UI 재빌드**가 필요하다. DSP DLL 재빌드·재설치, APO 재등록 및 Device Selector 또는 수동 Recovery Helper 재배치는 필요 없다. 미설치된 관리자 도구는 기존 [장치 도구 및 VST 갱신](WINDOWS-DEVICES-VST.md) 절차를 따른다.
 
-    .\scripts\windows\Build-OriginalX64.ps1 -Target RecoveryHelper
-    Get-FileHash .\x64\Release\PersonalApoRecovery.exe -Algorithm SHA256
-    .\Install-DevRecoveryHelper.ps1 -Binary 'C:\staging\PersonalApoRecovery.exe' -Sha256 '<승인된 SHA-256>'
+## 실기 검증
 
-## 확인 절차
+- --background 실행 시 personalAPO.exe만 있고, 일반 실행과 트레이는 편집기 하나를 연다. 편집기를 닫으면 PersonalApoUI.exe가 종료되고 Manager의 장치 감지는 지속된다. 완전 종료 시 편집 중 설정을 저장한 뒤 두 프로세스가 종료되는지 확인한다.
+- 기본 창에서 목록 하단으로 스크롤한 뒤 노드 추가·삭제·수정·접기·펼치기를 확인한다. 기존 노드 순서와 스크롤을 유지하며 현재 콘텐츠보다 긴 위치는 스크롤 범위 안으로 제한된다.
+- UI 빌드 로그에서 main.obj 충돌과 ResizingLineEdit 관련 LNK2019/LNK1120이 사라졌는지 확인한다. VST 승인 후 원본 설정창과 일반 파라미터 창을 각각 열어 실제 음향 적용과 프리셋 왕복을 확인한다.
+- Manager만 상주할 때 이전 경량 Win32 Manager와 같은 PC에서 60초 동안 CPU 시간 차이, 작업 집합, 전용 메모리를 비교한다. UI 종료 뒤에도 PersonalApoUI.exe가 남아 있는지 함께 확인한다.
 
-- --background로 시작해 창이 뜨지 않는지 확인한다. 두 번 시작해 프로세스 하나를 유지하고 일반 실행이나 트레이 클릭으로 편집기가 열리는지 확인한다. 창 닫기, 재열기, 장치 연결 변화 감지, 완전 종료와 자동 복구 Dry-run 유지 여부를 확인한다.
-- 장치 관리의 현재/예정 상태, 전체 선택·해제, 등록 취소, UAC, 부분 실패 및 제조사 APO 복원을 확인한다.
-- 노드 추가 메뉴의 설정 불러오기에서 TXT와 내보낸 JSON을 시험한다. 추가와 교체 결과를 확인한다. 프리셋 메뉴의 가져오기와 내장 원본 복원도 시험한다. 지원되지 않는 범위/명령은 보존하며 활성 상태에서는 적용을 차단할 수 있다.
-- 마이크 프리셋에 포함된 LoudMax, RNNoise, ATKExpander, ReverbSolo, GSnap을 한 번씩 열어 플러그인이 보고한 VST2 편집창 플래그와 실제 창 동작을 기록한다. 전용 창이 없는 경우 일반 파라미터 창을 확인한다. 동일 DLL의 두 노드에서 값과 ChunkData가 독립적인지 확인하고, 창을 닫은 뒤 녹음으로 효과가 유지되는지 확인한다. 플러그인별 Windows GUI 및 음향 결과는 검증 대기다.
-- 연속 편집 중 변경마다 백업 파일이 생성되지 않는지 확인한다. 마지막 수정 뒤 1초가 지나면 다음 편집 구간으로 구분한다. 검증 가능한 최신 일반 백업 5개와 최초 원본을 보존한다. 환경 설정 진단의 이전 백업 정리는 이름과 내용의 SHA-256이 일치하는 백업만 대상으로 하며 최초 원본이 누락되면 중단한다.
-
-구버전 Manager만 상주한 상태와, 통합 앱을 백그라운드로 시작한 상태 및 편집기 한 번을 열었다 닫은 상태를 같은 PC에서 각각 60초 측정한다.
-
-    function Measure-PapoIdle([string]$Name) {
-        $before = Get-Process -Name $Name -ErrorAction Stop
-        if (@($before).Count -ne 1) { throw 'Run exactly one test instance.' }
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        Start-Sleep -Seconds 60
-        $after = Get-Process -Id $before.Id -ErrorAction Stop
-        [pscustomobject]@{
-            Process = $Name
-            CpuPercentOneCore = 100 * ($after.CPU - $before.CPU) / $clock.Elapsed.TotalSeconds
-            WorkingSetMiB = $after.WorkingSet64 / 1MB
-            PrivateBytesMiB = $after.PrivateMemorySize64 / 1MB
-        }
-    }
-    Measure-PapoIdle PersonalApoManager  # 구버전만 실행한 경우
-    Measure-PapoIdle personalAPO        # 구버전을 종료하고 통합 앱만 실행한 경우
-
-Qt 런타임은 창을 닫은 뒤에도 프로세스에 남으므로 통합 앱의 유휴 메모리는 실측 비교가 필요하다. Windows 빌드·실행, 백그라운드 자원 및 실제 음향은 이번 작업 환경에서 검증하지 않았다.
+Windows 빌드, 실기 실행과 자원 측정은 검증 대기다.

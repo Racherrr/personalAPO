@@ -21,7 +21,7 @@ Push-Location $PersonalApoRoot
 try {
     Import-VisualStudioEnvironment $config $log
     if ($Target -in 'Manager','RecoveryHelper') {
-        $outputName = if ($Target -eq 'Manager') { 'PersonalApoManager.exe' } else { 'PersonalApoRecovery.exe' }
+        $outputName = if ($Target -eq 'Manager') { 'personalAPO.exe' } else { 'PersonalApoRecovery.exe' }
         Invoke-BuildTool $config.MSBuild @("Manager\$Target.vcxproj",'/m','/nr:false','/p:Configuration=Release',
             '/p:Platform=x64',"/p:WindowsTargetPlatformVersion=$($config.Sdk)","/p:VCToolsVersion=$($config.Toolset)") $log
         if (!(Test-Files 'x64\Release' @($outputName))) { throw "$Target x64 산출물이 없습니다." }
@@ -29,21 +29,42 @@ try {
         return
     }
     if ($Target -eq 'UI') {
+        Invoke-BuildTool $config.MSBuild @('Manager\Manager.vcxproj','/m','/nr:false','/p:Configuration=Release',
+            '/p:Platform=x64',"/p:WindowsTargetPlatformVersion=$($config.Sdk)","/p:VCToolsVersion=$($config.Toolset)") $log
+        if (!(Test-Files 'x64\Release' @('personalAPO.exe'))) { throw 'Manager build output is missing.' }
+        $manager = Join-Path $PersonalApoRoot 'x64\Release\personalAPO.exe'
         $qtBin = Join-Path $config.Qt 'bin'
         $env:PATH = "$qtBin;$env:PATH"
-        $directory = New-Item -ItemType Directory -Force 'build-PersonalApoUI'
+        $directory = New-Item -ItemType Directory -Force 'build-PersonalApoEditor'
         Push-Location $directory.FullName
         try {
             Invoke-BuildTool (Join-Path $qtBin 'qmake.exe') @(
                 (Join-Path $PersonalApoRoot 'PersonalUI\PersonalUI.pro'), 'CONFIG+=release') $log
             Invoke-BuildTool $config.Jom @() $log
-            if (!(Test-Files 'release' @('personalAPO.exe'))) { throw 'UI x64 산출물이 없습니다.' }
+            if (!(Test-Files 'release' @('PersonalApoUI.exe'))) { throw 'UI x64 산출물이 없습니다.' }
             $destination = New-Item -ItemType Directory -Force (Join-Path $PersonalApoRoot 'x64\Release')
-            $appDirectory = New-Item -ItemType Directory -Force (Join-Path $destination.FullName 'personalAPO-app')
-            $appFile = Join-Path $appDirectory.FullName 'personalAPO.exe'
-            Copy-Item -LiteralPath 'release\personalAPO.exe' -Destination $appFile -Force
-            Invoke-BuildTool (Join-Path $qtBin 'windeployqt.exe') @('--release','--no-translations','--no-compiler-runtime',
-                $appFile) $log
+            $appDirectory = Join-Path $destination.FullName 'personalAPO-app'
+            $stage = New-Item -ItemType Directory -Path (Join-Path $destination.FullName ("personalAPO-stage-" + [guid]::NewGuid().ToString('N')))
+            try {
+                $appFile = Join-Path $stage.FullName 'PersonalApoUI.exe'
+                Copy-Item -LiteralPath 'release\PersonalApoUI.exe' -Destination $appFile
+                Copy-Item -LiteralPath $manager -Destination (Join-Path $stage.FullName 'personalAPO.exe')
+                Invoke-BuildTool (Join-Path $qtBin 'windeployqt.exe') @('--release','--no-translations','--no-compiler-runtime',
+                    $appFile) $log
+                if (!(Test-Files $stage.FullName @('personalAPO.exe','PersonalApoUI.exe','Qt6Core.dll','platforms\qwindows.dll'))) {
+                    throw 'Application deployment is incomplete.'
+                }
+                $previous = "$($stage.FullName)-previous"
+                if (Test-Path -LiteralPath $appDirectory) { Move-Item -LiteralPath $appDirectory -Destination $previous }
+                try { Move-Item -LiteralPath $stage.FullName -Destination $appDirectory }
+                catch {
+                    if (Test-Path -LiteralPath $previous) { Move-Item -LiteralPath $previous -Destination $appDirectory }
+                    throw
+                }
+                if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+            } finally {
+                if (Test-Path -LiteralPath $stage.FullName) { Remove-Item -LiteralPath $stage.FullName -Recurse -Force }
+            }
         } finally { Pop-Location }
         Write-BuildLog $log '빌드 명령 완료: UI / Release / x64'
         return

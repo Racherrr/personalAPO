@@ -5,6 +5,7 @@ sources = IFilterGUI helpers/GUIHelper guis/PreampFilterGUI guis/DelayFilterGUI 
     guis/GraphicEQFilterGUI guis/GraphicEQFilterGUIItem guis/GraphicEQFilterGUIScene guis/GraphicEQFilterGUIView \
     widgets/FrequencyPlotItem widgets/FrequencyPlotScene widgets/FrequencyPlotView \
     widgets/FrequencyPlotHRuler widgets/FrequencyPlotVRuler
+win32: sources += widgets/ResizingLineEdit widgets/EscapableLineEdit
 for(source, sources) {
     SOURCES += $$EDITOR_DIR/$${source}.cpp
     HEADERS += $$EDITOR_DIR/$${source}.h

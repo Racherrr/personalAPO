@@ -17,7 +17,7 @@ foreach ($name in ($Binaries + $Runtime)) {
 }
 if ($IncludeApplication) {
     $app = Join-Path $repo 'x64/Release/personalAPO-app'
-    foreach ($file in 'personalAPO.exe','Qt6Core.dll','platforms/qwindows.dll') {
+    foreach ($file in 'personalAPO.exe','PersonalApoUI.exe','Qt6Core.dll','platforms/qwindows.dll') {
         if (!(Test-Path -LiteralPath (Join-Path $app $file) -PathType Leaf)) {
             throw 'Build the combined application with Build-OriginalX64.ps1 -Target UI first.'
         }

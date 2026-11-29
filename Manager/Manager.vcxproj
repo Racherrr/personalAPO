@@ -22,7 +22,7 @@
   <PropertyGroup>
     <OutDir>$(MSBuildProjectDirectory)\..\x64\Release\</OutDir>
     <IntDir>$(MSBuildProjectDirectory)\..\x64\obj\Manager\</IntDir>
-    <TargetName>PersonalApoManager</TargetName>
+    <TargetName>personalAPO</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>

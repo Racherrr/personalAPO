@@ -8,11 +8,6 @@
 #include "TrustedVst.h"
 #include "HelpButton.h"
 #include "Manager/UiMessage.h"
-#ifdef PERSONAL_APO_INTEGRATED
-#include "Manager/Integrated.h"
-#include <mutex>
-#include <objbase.h>
-#endif
 
 #include <QApplication>
 #include <QFutureWatcher>
@@ -51,7 +46,8 @@
 #include <QPlainTextEdit>
 #include <QPainter>
 #include <QPushButton>
-#include <QPointer>
+#include <QProcess>
+#include <QScrollBar>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QTableWidget>
@@ -129,39 +125,11 @@ struct ManagerSnapshot
     bool deviceReadIncomplete{};
 };
 
-#ifdef PERSONAL_APO_INTEGRATED
-std::mutex managerSnapshotLock;
-ManagerSnapshot managerSnapshot;
-
-QString startupCommand()
-{
-    return '"' + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + "\" --background";
-}
-
-constexpr auto startupRegistry = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr auto startupKey = "personalAPO";
-constexpr auto legacyStartupKey = "personalAPO Manager";
-
-void migrateStartup()
-{
-    QSettings settings(startupRegistry, QSettings::NativeFormat);
-    if (!settings.contains(legacyStartupKey) && !settings.contains(startupKey)) return;
-    settings.setValue(startupKey, startupCommand());
-    settings.sync();
-    if (settings.status() == QSettings::NoError && settings.contains(startupKey))
-    {
-        settings.remove(legacyStartupKey);
-        settings.sync();
-    }
-}
-#endif
 
 manager::UiReply requestManager(manager::UiRequest request)
 {
-#ifdef PERSONAL_APO_INTEGRATED
-    return manager::requestIntegrated(request);
-#elif defined(Q_OS_WIN)
-    const auto target = FindWindowW(L"personalAPO.Manager.Window", nullptr);
+#if defined(Q_OS_WIN)
+    const auto target = FindWindowW(manager::ManagerWindowClass, nullptr);
     static const auto message = RegisterWindowMessageW(manager::UiMessageName);
     DWORD_PTR reply{};
     if (target && message && SendMessageTimeoutW(target, message, request, 0,
@@ -175,13 +143,8 @@ manager::UiReply requestManager(manager::UiRequest request)
 
 ManagerSnapshot readManager(const QString& path)
 {
-#ifdef PERSONAL_APO_INTEGRATED
-    Q_UNUSED(path);
-    const std::lock_guard lock(managerSnapshotLock);
-    return managerSnapshot;
-#else
     ManagerSnapshot state;
-    if (!FindWindowW(L"personalAPO.Manager.Window", nullptr)) return state;
+    if (!FindWindowW(manager::ManagerWindowClass, nullptr)) return state;
     QByteArray bytes;
 #ifdef Q_OS_WIN
     const auto native = QDir::toNativeSeparators(path).toStdWString();
@@ -218,7 +181,6 @@ ManagerSnapshot readManager(const QString& path)
     }
     state.ready = true;
     return state;
-#endif
 }
 
 class DragHandle : public QLabel
@@ -284,18 +246,6 @@ QLabel* heading(const QString& text)
     return label;
 }
 
-void clearLayout(QLayout* layout)
-{
-    while (auto* item = layout->takeAt(0))
-    {
-        if (auto* widget = item->widget())
-        {
-            widget->hide();
-            widget->deleteLater();
-        }
-        delete item;
-    }
-}
 
 QDoubleSpinBox* number(double lo, double hi, double value, const QString& suffix = {})
 {
@@ -381,7 +331,6 @@ public:
         dark_ = data_.value("theme").toString() == "Dark";
         theme_->setCurrentIndex(dark_ ? 1 : 0);
         ui::applyTheme(*this, dark_);
-#ifndef PERSONAL_APO_INTEGRATED
         watcher_.addPath(QFileInfo(snapshotPath_).absolutePath());
         if (QFile::exists(snapshotPath_)) watcher_.addPath(snapshotPath_);
         const auto onSnapshot = [this] {
@@ -390,7 +339,6 @@ public:
         };
         connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, onSnapshot);
         connect(&watcher_, &QFileSystemWatcher::fileChanged, this, onSnapshot);
-#endif
         connect(qApp, &QApplication::focusChanged, this, [this] {
             if (pendingRefresh_ || !pendingApplies_.isEmpty() || closeAfterApply_)
                 QTimer::singleShot(0, this, [this] {
@@ -418,6 +366,37 @@ public:
         closeAfterApply_ = true;
         if (!QApplication::activeModalWidget()) close();
     }
+
+#ifdef Q_OS_WIN
+    bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override
+    {
+        const auto* event = static_cast<const MSG*>(message);
+        if (event->message == WM_COPYDATA &&
+            reinterpret_cast<HWND>(event->wParam) == FindWindowW(manager::ManagerWindowClass, nullptr))
+        {
+            const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(event->lParam);
+            if (!data || data->dwData != manager::EditorCommand || !data->lpData ||
+                data->cbData < sizeof(wchar_t) || data->cbData > 8192 || data->cbData % sizeof(wchar_t)) return false;
+            const auto* text = static_cast<const wchar_t*>(data->lpData);
+            const auto size = data->cbData / sizeof(wchar_t) - 1;
+            if (text[size]) return false;
+            const auto command = QString::fromWCharArray(text, size);
+            QTimer::singleShot(0, this, [this, command] {
+                if (command == "--quit")
+                {
+                    managerRequestedExit_ = true;
+                    closeForExit();
+                }
+                else if (!managerRequestedExit_) activate(command);
+            });
+            *result = 1;
+            return true;
+        }
+        return QMainWindow::nativeEvent(eventType, message, result);
+    }
+
+    bool managerRequestedExit() const { return managerRequestedExit_; }
+#endif
 
     void activate(const QString& request)
     {
@@ -508,7 +487,7 @@ private:
         sidebar->setWidget(side);
         layout->addWidget(sidebar, 1);
 
-        auto* right = new QScrollArea;
+        auto* right = nodeScroll_ = new QScrollArea;
         right->setWidgetResizable(true);
         auto* content = new QWidget;
         details_ = new QVBoxLayout(content);
@@ -683,10 +662,8 @@ private:
     {
         pendingRefresh_ = false;
         syncDryRun();
-#ifndef PERSONAL_APO_INTEGRATED
         if (!watcher_.files().contains(snapshotPath_) && QFile::exists(snapshotPath_))
             watcher_.addPath(snapshotPath_);
-#endif
         snapshot_ = readManager(snapshotPath_);
         const QSignalBlocker outputBlock(outputs_), inputBlock(inputs_);
         applyBundleDefaults();
@@ -741,7 +718,7 @@ private:
                 if (chosen == manage || chosen == remove) openDeviceSelector(device.key, chosen == remove);
             });
             if (!first) first = item;
-            if (device.key == preferred_) choice = item;
+            if (device.key == preferred_ || (preferred_.isEmpty() && device.key == key_)) choice = item;
         }
         for (auto* list : {outputs_, inputs_})
         {
@@ -1189,6 +1166,7 @@ private:
         }
         if (changed)
         {
+            renderedNodes_ = {};
             nodes_ = draft().value("nodes").toArray();
             undo_.clear();
             redo_.clear();
@@ -1318,9 +1296,23 @@ private:
     void rebuildNodes()
     {
         auto* panel = static_cast<QVBoxLayout*>(nodePanel_->layout());
-        clearLayout(panel);
+        auto* scroll = nodeScroll_->verticalScrollBar();
+        const auto position = scroll->value();
+        nodeScroll_->setUpdatesEnabled(false);
+        auto discard = [panel](int index) {
+            auto* item = panel->takeAt(index);
+            item->widget()->hide();
+            item->widget()->deleteLater();
+            delete item;
+        };
+        while (panel->count() > nodes_.size()) discard(panel->count() - 1);
         for (int i = 0; i < nodes_.size(); ++i)
         {
+            if (i < panel->count())
+            {
+                if (i < renderedNodes_.size() && renderedNodes_.at(i) == nodes_.at(i)) continue;
+                discard(i);
+            }
             const auto node = nodes_[i].toObject();
             const int kind = node.value("kind").toInt(11);
             auto* card = new QWidget;
@@ -1404,8 +1396,13 @@ private:
                 change(next);
             });
             if (expanded) nodeDetails(outer, i, kind, node, value);
-            panel->addWidget(card);
+            panel->insertWidget(i, card);
         }
+        renderedNodes_ = nodes_;
+        panel->activate();
+        nodeScroll_->widget()->layout()->activate();
+        scroll->setValue(position);
+        nodeScroll_->setUpdatesEnabled(true);
     }
 
     QSet<QString> approvedVst() const
@@ -1983,15 +1980,18 @@ private:
         options->addRow(u"테마"_s, theme_);
         auto* startup = new ui::ToggleSwitch;
         startup->setAccessibleName(u"Windows 로그인 시 Manager 실행"_s);
-#ifdef PERSONAL_APO_INTEGRATED
-        auto* startupSettings = new QSettings(startupRegistry, QSettings::NativeFormat, startup);
+#ifdef Q_OS_WIN
+        const auto managerExe = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + "/personalAPO.exe");
+        const auto entry = '"' + managerExe + "\" --background";
+        auto* startupSettings = new QSettings("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            QSettings::NativeFormat, startup);
+        constexpr auto startupKey = "personalAPO";
         startup->setChecked(startupSettings->contains(startupKey));
-        connect(startup, &QCheckBox::clicked, this, [this, startup, startupSettings](bool enabled) {
-            if (enabled) startupSettings->setValue(startupKey, startupCommand());
+        connect(startup, &QCheckBox::clicked, this, [this, startup, startupSettings, entry, startupKey](bool on) {
+            if (on) startupSettings->setValue(startupKey, entry);
             else startupSettings->remove(startupKey);
             startupSettings->sync();
-            if (startupSettings->status() != QSettings::NoError ||
-                startupSettings->contains(startupKey) != enabled)
+            if (startupSettings->status() != QSettings::NoError)
             {
                 startup->setChecked(startupSettings->contains(startupKey));
                 QMessageBox::warning(this, "personalAPO", u"시작 프로그램 설정을 저장하지 못했습니다."_s);
@@ -2084,7 +2084,9 @@ private:
     QString documentPath_, snapshotPath_, preferred_, key_;
     ManagerSnapshot snapshot_;
     QFileSystemWatcher watcher_;
-    QJsonArray nodes_;
+    QJsonArray nodes_, renderedNodes_;
+    QScrollArea* nodeScroll_{};
+    bool managerRequestedExit_{};
     QList<QJsonArray> undo_, redo_;
     bool dark_{}, writable_{}, pendingRefresh_{};
     QStackedWidget* pages_{};
@@ -2114,137 +2116,16 @@ private:
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
-#ifndef PERSONAL_APO_INTEGRATED
     QApplication::setStyle("Fusion");
     ui::setSystemFont();
     app.setWindowIcon(QIcon(":/theme/app.png"));
-#endif
     const auto directory = dataDirectory();
     if (directory.startsWith('/') || !QDir().mkpath(directory + "/Manager")) return 1;
-#ifdef PERSONAL_APO_INTEGRATED
-    app.setQuitOnLastWindowClosed(false);
-    const auto request = app.arguments().value(1);
-    const auto serverName = QStringLiteral("personalAPO.integrated.") + QString::number(qHash(directory.toLower()));
-    QLockFile lock(directory + "/ui.lock");
-    if (!lock.tryLock())
-    {
-        if (request == "--background") return 0;
-        QLocalSocket socket;
-        socket.connectToServer(serverName);
-        if (!socket.waitForConnected(600))
-        {
-            QMessageBox::warning(nullptr, "personalAPO", u"이미 실행 중인 구버전 UI를 종료한 뒤 다시 시작하세요."_s);
-            return 1;
-        }
-        socket.write((request + '\n').toUtf8());
-        if (socket.bytesToWrite()) socket.waitForBytesWritten(600);
-        return 0;
-    }
-    QPointer<Window> window;
-    bool quitting = false;
-    bool uiInitialized = false;
-    const auto show = [&](const QString& action) {
-        if (quitting || action == "--background") return;
-        if (!window)
-        {
-            if (!uiInitialized)
-            {
-                QApplication::setStyle("Fusion");
-                ui::setSystemFont();
-                app.setWindowIcon(QIcon(":/theme/app.png"));
-                uiInitialized = true;
-            }
-            window = new Window(directory, {});
-            window->setAttribute(Qt::WA_DeleteOnClose);
-            QObject::connect(window, &QObject::destroyed, &app, [&] { if (quitting) app.quit(); });
-        }
-        window->activate(action);
-    };
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (FAILED(com)) return 1;
-    const auto publish = [&](const manager::AudioStatus& status, const std::vector<manager::Target>& targets,
-                             const std::wstring& details, const std::deque<std::wstring>& log) {
-        ManagerSnapshot next;
-        next.ready = true;
-        next.registrationReady = status.registration == manager::Registration::present;
-        next.deviceReadIncomplete = !status.outputs.complete || !status.inputs.complete;
-        next.status = QString::fromStdWString(details);
-        for (const auto& line : log) next.status += '\n' + QString::fromStdWString(line);
-        const auto append = [&](const manager::EndpointList& list, manager::Direction direction) {
-            if (!list.complete) return;
-            for (const auto& endpoint : list.active)
-            {
-                const auto prefix = direction == manager::Direction::input ? "I:" : "O:";
-                const auto slot = endpoint.apoBinding == manager::Presence::found ? u"연결 확인"_s :
-                    endpoint.apoBinding == manager::Presence::missing ? u"연결 없음"_s : u"조회 불가"_s;
-                next.devices.push_back({prefix + QString::fromStdWString(endpoint.id),
-                    QString::fromStdWString(endpoint.name), slot, list.defaultId && *list.defaultId == endpoint.id,
-                    std::find(targets.begin(), targets.end(), manager::Target{direction, endpoint.id}) != targets.end(),
-                    QString::fromStdWString(endpoint.guid)});
-            }
-        };
-        append(status.outputs, manager::Direction::output);
-        append(status.inputs, manager::Direction::input);
-        {
-            const std::lock_guard guard(managerSnapshotLock);
-            if (managerSnapshot.ready && managerSnapshot.devices == next.devices && managerSnapshot.status == next.status &&
-                managerSnapshot.registrationReady == next.registrationReady &&
-                managerSnapshot.deviceReadIncomplete == next.deviceReadIncomplete) return;
-            managerSnapshot = std::move(next);
-        }
-        if (window) QTimer::singleShot(0, window, [editor = window] { if (editor) editor->onManagerChanged(); });
-    };
-    if (!manager::startIntegrated(publish,
-            [&](const std::wstring& value) { QTimer::singleShot(0, &app, [&, value] { show(QString::fromStdWString(value)); }); },
-            [&] {
-                QTimer::singleShot(0, &app, [&] {
-                    quitting = true;
-                    if (window) window->closeForExit();
-                    else app.quit();
-                });
-            }))
-    {
-        CoUninitialize();
-        QMessageBox::warning(nullptr, "personalAPO", u"장치 감지를 시작하지 못했습니다. 실행 중인 구버전 Manager가 있으면 트레이에서 종료하세요."_s);
-        return 1;
-    }
-    migrateStartup();
-    QLocalServer server;
-    server.setSocketOptions(QLocalServer::UserAccessOption);
-    if (!server.listen(serverName))
-    {
-        manager::stopIntegrated();
-        CoUninitialize();
-        return 1;
-    }
-    QObject::connect(&server, &QLocalServer::newConnection, &app, [&] {
-        while (auto* socket = server.nextPendingConnection())
-        {
-            const auto process = [socket, &show] {
-                if (socket->bytesAvailable() > 8192) socket->abort();
-                else if (socket->canReadLine())
-                {
-                    show(QString::fromUtf8(socket->readLine()).trimmed());
-                    socket->disconnectFromServer();
-                }
-            };
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, process);
-            QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-            QTimer::singleShot(1000, socket, [socket] { socket->abort(); });
-            process();
-        }
-    });
-    show(request);
-    const auto result = app.exec();
-    delete window.data();
-    manager::stopIntegrated();
-    CoUninitialize();
-    return result;
-#else
     DWORD session{};
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     const auto instance = QString("personalAPO.ui.%1.%2").arg(session).arg(qHash(directory));
-    const auto request = app.arguments().value(1);
+    const bool launchedByManager = app.arguments().value(1) == "--managed";
+    const auto request = app.arguments().value(launchedByManager ? 2 : 1);
     QLockFile lock(directory + "/ui.lock");
     if (!lock.tryLock())
     {
@@ -2257,6 +2138,18 @@ int main(int argc, char** argv)
         return 0;
     }
 
+#ifdef Q_OS_WIN
+    if (!FindWindowW(manager::ManagerWindowClass, nullptr))
+    {
+        if (launchedByManager) return 0;
+        const auto managerExe = QCoreApplication::applicationDirPath() + "/personalAPO.exe";
+        if (!QProcess::startDetached(managerExe, {"--background"}, QCoreApplication::applicationDirPath()))
+        {
+            QMessageBox::warning(nullptr, "personalAPO", u"같은 폴더의 personalAPO.exe를 시작할 수 없습니다."_s);
+            return 1;
+        }
+    }
+#endif
     Window window(directory, directory + "/Manager/status-" + QString::number(session) + ".txt");
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -2278,7 +2171,20 @@ int main(int argc, char** argv)
             process();
         }
     });
-    window.activate(request);
-    return app.exec();
+#ifdef Q_OS_WIN
+    const auto hwnd = reinterpret_cast<HWND>(window.winId());
+    if (!SetPropW(hwnd, manager::EditorWindowProperty, reinterpret_cast<HANDLE>(1))) return 1;
+    if (const auto managerWindow = FindWindowW(manager::ManagerWindowClass, nullptr))
+        PostMessageW(managerWindow, RegisterWindowMessageW(manager::UiMessageName), manager::EditorReady, 0);
+    else if (launchedByManager) return 0;
 #endif
+    window.activate(request);
+    const auto result = app.exec();
+#ifdef Q_OS_WIN
+    RemovePropW(hwnd, manager::EditorWindowProperty);
+    if (window.managerRequestedExit())
+        if (const auto managerWindow = FindWindowW(manager::ManagerWindowClass, nullptr))
+            PostMessageW(managerWindow, RegisterWindowMessageW(manager::UiMessageName), manager::EditorClosed, 0);
+#endif
+    return result;
 }
