@@ -1,0 +1,9 @@
+QT += widgets network
+CONFIG += c++17
+TEMPLATE = app
+TARGET = PersonalApoUI
+QMAKE_CXXFLAGS += /utf-8 /FIcfloat
+INCLUDEPATH += $$PWD/..
+LIBS += -luser32
+SOURCES += main.cpp ResponsePlot.cpp ../filters/BiQuad.cpp
+HEADERS += ResponsePlot.h

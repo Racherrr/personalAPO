@@ -1,4 +1,5 @@
 #include "AudioStatus.h"
+#include "UiSnapshot.h"
 #include "AutoRecovery.h"
 #include "TargetSettings.h"
 #include "RecoveryIdentity.h"
@@ -28,11 +29,12 @@ constexpr UINT TrayId = 1;
 constexpr UINT_PTR AudioTimer = 1;
 constexpr UINT_PTR RecoveryTimer = 2;
 constexpr UINT FirstTargetCommand = 100;
+constexpr UINT FirstDeviceCommand = 10000;
 constexpr UINT MergeIntervalMs = 250;
 constexpr size_t LogLimit = 32;
 
 enum Change : unsigned { Added = 1, Removed = 2, State = 4, Default = 8, Property = 16 };
-enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit, ManualRecovery, ToggleAutoRecovery };
+enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit, ManualRecovery, ToggleAutoRecovery, OpenUi, OpenSettings };
 
 class Notifications final : public IMMNotificationClient
 {
@@ -217,7 +219,7 @@ private:
             case NIN_SELECT:
             case NIN_KEYSELECT:
             case WM_LBUTTONDBLCLK:
-                showStatus();
+                openUi({});
                 break;
             }
             return 0;
@@ -273,14 +275,31 @@ private:
     {
         const HMENU menu = CreatePopupMenu();
         if (!menu) return;
-        AppendMenuW(menu, MF_STRING, ShowStatus, L"장치 및 APO 상태");
-        AppendMenuW(menu, MF_STRING, Refresh, L"상태 새로 고침");
-        AppendMenuW(menu, MF_STRING, ShowLog, L"최근 이벤트");
-        const auto choices = appendTargetMenu(menu);
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"personalAPO · 실제 음향 처리 미확인");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, OpenUi, L"personalAPO 열기");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"음향 처리 활성화 (준비 중)");
+        std::vector<std::wstring> deviceRequests;
+        appendUiDevices(menu, L"출력 장치", L"O:", latest_.outputs, deviceRequests);
+        appendUiDevices(menu, L"입력 장치", L"I:", latest_.inputs, deviceRequests);
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (autoEnabled_ ? MF_CHECKED : 0) |
             (!settings_.loaded() ? MF_GRAYED : 0), ToggleAutoRecovery, L"자동 복구 검증 (Dry-run)");
-        AppendMenuW(menu, MF_STRING | (recoveryProcess_ ? MF_GRAYED : 0), ManualRecovery, L"복구 후보 확인 및 수동 복구");
+
+        std::vector<manager::Target> choices;
+        if (const auto diagnostics = CreatePopupMenu())
+        {
+            AppendMenuW(diagnostics, MF_STRING, ShowStatus, L"장치 및 APO 상태");
+            AppendMenuW(diagnostics, MF_STRING, Refresh, L"상태 새로 고침");
+            AppendMenuW(diagnostics, MF_STRING, ShowLog, L"최근 이벤트");
+            choices = appendTargetMenu(diagnostics);
+            AppendMenuW(diagnostics, MF_STRING | (recoveryProcess_ ? MF_GRAYED : 0), ManualRecovery, L"복구 후보 확인 및 수동 복구");
+            if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(diagnostics), L"장치 및 복구 상태"))
+                DestroyMenu(diagnostics);
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, OpenSettings, L"환경 설정");
         AppendMenuW(menu, MF_STRING, Quit, L"종료");
         POINT point{};
         GetCursorPos(&point);
@@ -291,7 +310,11 @@ private:
         if (!window_) return;
         PostMessageW(window_, WM_NULL, 0, 0);
 
-        if (command == ShowStatus) showStatus();
+        if (command == OpenUi) openUi({});
+        else if (command == OpenSettings) openUi(L"--settings");
+        else if (command >= FirstDeviceCommand && command - FirstDeviceCommand < deviceRequests.size())
+            openUi(deviceRequests[command - FirstDeviceCommand]);
+        else if (command == ShowStatus) showStatus();
         else if (command == Refresh)
         {
             if (!recoveryWait_) finishRepair();
@@ -318,6 +341,49 @@ private:
         else if (command == Quit) PostMessageW(window_, WM_CLOSE, 0, 0);
         else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
             toggleTarget(choices[command - FirstTargetCommand]);
+    }
+
+    void openUi(const std::wstring& request)
+    {
+        if (request.find_first_of(L"\"\\\r\n") != std::wstring::npos) return;
+        wchar_t executable[32768]{};
+        const auto length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+        if (!length || length >= ARRAYSIZE(executable)) return;
+        const std::wstring module(executable, length);
+        const auto directory = module.substr(0, module.find_last_of(L'\\') + 1);
+        const auto path = directory + L"PersonalApoUI.exe";
+        const auto args = request.empty() ? std::wstring{} : L"\"" + request + L"\"";
+        const auto opened = ShellExecuteW(window_, L"open", path.c_str(), args.c_str(), directory.c_str(), SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(opened) <= 32)
+            MessageBoxW(window_, L"PersonalApoUI.exe를 열 수 없습니다. UI 빌드 대상과 Qt 런타임을 확인하십시오.",
+                AppName, MB_OK | MB_ICONINFORMATION);
+    }
+
+    void appendUiDevices(HMENU menu, const wchar_t* label, const wchar_t* prefix,
+        const manager::EndpointList& endpoints, std::vector<std::wstring>& requests)
+    {
+        const auto submenu = CreatePopupMenu();
+        if (!submenu) return;
+        const auto initialCount = requests.size();
+        for (const auto& device : endpoints.active)
+        {
+            const auto name = device.name.empty() ? L"이름 미확인" : device.name;
+            std::wstring caption;
+            for (const auto ch : name)
+            {
+                if (ch == L'&') caption += L'&';
+                caption += ch == L'\t' || ch == L'\n' || ch == L'\r' ? L' ' : ch;
+            }
+            if (endpoints.defaultId && *endpoints.defaultId == device.id) caption += L" · 기본";
+            if (AppendMenuW(submenu, MF_STRING, FirstDeviceCommand + requests.size(), caption.c_str()))
+                requests.push_back(prefix + device.id);
+        }
+        if (requests.size() == initialCount) AppendMenuW(submenu, MF_STRING | MF_GRAYED, 0, L"활성 장치 없음");
+        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), label))
+        {
+            DestroyMenu(submenu);
+            requests.resize(initialCount);
+        }
     }
 
     std::vector<manager::Target> appendTargetMenu(HMENU menu) const
@@ -418,6 +484,7 @@ private:
     void repairMessage(const wchar_t* message)
     {
         log(message);
+        uiSnapshot_.publish(latest_, targets_, status_, log_);
         MessageBoxW(window_, message, AppName, MB_OK | MB_ICONINFORMATION);
     }
 
@@ -612,6 +679,7 @@ private:
             lastDiagnostics_ = std::move(snapshot.diagnostics);
         }
         latest_ = std::move(snapshot);
+        uiSnapshot_.publish(latest_, targets_, status_, log_);
     }
 
     std::wstring autoStatus(const manager::Target& target, manager::Decision decision,
@@ -742,6 +810,7 @@ private:
     std::vector<manager::Target> targets_;
     std::vector<TargetAssessment> assessments_;
     manager::AudioStatus latest_;
+    manager::UiSnapshot uiSnapshot_;
 };
 }
 

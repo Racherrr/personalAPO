@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 param(
-    [ValidateSet('Original','Benchmark','Installer','Manager','RecoveryHelper')][string]$Target = 'Original',
+    [ValidateSet('Original','Benchmark','Installer','Manager','RecoveryHelper','UI')][string]$Target = 'Original',
     [string]$QtRoot,
     [string]$QtMsBuild,
     [ValidatePattern('^10\.0\.\d+\.\d+$')][string]$SdkVersion
@@ -26,6 +26,24 @@ try {
             '/p:Platform=x64',"/p:WindowsTargetPlatformVersion=$($config.Sdk)","/p:VCToolsVersion=$($config.Toolset)") $log
         if (!(Test-Files 'x64\Release' @($outputName))) { throw "$Target x64 산출물이 없습니다." }
         Write-BuildLog $log "빌드 명령 완료: $Target / Release / x64"
+        return
+    }
+    if ($Target -eq 'UI') {
+        $qtBin = Join-Path $config.Qt 'bin'
+        $env:PATH = "$qtBin;$env:PATH"
+        $directory = New-Item -ItemType Directory -Force 'build-PersonalApoUI'
+        Push-Location $directory.FullName
+        try {
+            Invoke-BuildTool (Join-Path $qtBin 'qmake.exe') @(
+                (Join-Path $PersonalApoRoot 'PersonalUI\PersonalUI.pro'), 'CONFIG+=release') $log
+            Invoke-BuildTool $config.Jom @() $log
+            if (!(Test-Files 'release' @('PersonalApoUI.exe'))) { throw 'UI x64 산출물이 없습니다.' }
+            $destination = New-Item -ItemType Directory -Force (Join-Path $PersonalApoRoot 'x64\Release')
+            Copy-Item -LiteralPath 'release\PersonalApoUI.exe' -Destination $destination.FullName -Force
+            Invoke-BuildTool (Join-Path $qtBin 'windeployqt.exe') @('--release','--no-translations','--no-compiler-runtime',
+                (Join-Path $destination.FullName 'PersonalApoUI.exe')) $log
+        } finally { Pop-Location }
+        Write-BuildLog $log '빌드 명령 완료: UI / Release / x64'
         return
     }
     foreach ($dependency in $NativeDependencies) {

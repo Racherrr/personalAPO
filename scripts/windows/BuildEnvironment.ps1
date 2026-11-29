@@ -174,7 +174,7 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     if ($vswhere) {
         $vsArgs = @('-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.Component.MSBuild',
             'Microsoft.VisualStudio.Component.VC.Tools.x86.x64')
-        if ($Target -notin 'Manager','RecoveryHelper') { $vsArgs += 'Microsoft.VisualStudio.Component.VC.ATL' }
+        if ($Target -notin 'Manager','RecoveryHelper','UI') { $vsArgs += 'Microsoft.VisualStudio.Component.VC.ATL' }
         $vsArgs += @('-property','installationPath')
         $vs = & $vswhere @vsArgs | Select-Object -First 1
         if ($vs) {
@@ -183,7 +183,7 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
             $toolset = Get-ChildItem -LiteralPath "$vs\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -match '^14\.(3[0-9]|4[0-9])\.' -and
                     (Test-Files $_.FullName @('bin\Hostx64\x64\cl.exe','bin\Hostx64\x64\link.exe')) -and
-                    ($Target -in 'Manager','RecoveryHelper' -or (Test-Files $_.FullName @('atlmfc\lib\x64\atls.lib'))) } |
+                    ($Target -in 'Manager','RecoveryHelper','UI' -or (Test-Files $_.FullName @('atlmfc\lib\x64\atls.lib'))) } |
                 Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
         }
     }
@@ -191,7 +191,7 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     if (!$kits) { $kits = "$programFiles86\Windows Kits\10" }
     $sdkHeaders = @('um\Windows.h','ucrt\stdio.h')
     $sdkLibraries = @('ucrt\x64\ucrt.lib')
-    if ($Target -in 'Manager','RecoveryHelper') {
+    if ($Target -in 'Manager','RecoveryHelper','UI') {
         $sdkHeaders += @('um\mmdeviceapi.h','winrt\wrl\client.h')
         $sdkLibraries += @('um\x64\Ole32.Lib','um\x64\Shell32.Lib','um\x64\AdvAPI32.Lib','um\x64\User32.Lib')
     } else {
@@ -221,19 +221,21 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
         return [pscustomobject]@{ Checks=$rows; DevCmd=$devCmd; MSBuild=$msbuild; Toolset=$toolset.Name; Sdk=$sdk.Name }
     }
     $nativePaths = @{}
-    foreach ($dependency in $NativeDependencies) {
-        if ($dependency.Id -eq 'muparserx') {
-            $directory = Get-MuParserDirectory $toolset.Name
-            $local = if ($directory) { Join-Path $DependencyRoot $directory }
-            $path = if (Test-Files $local $dependency.Files) { $local }
-        } else {
-            $local = Join-Path $DependencyRoot $dependency.Directory
-            $legacy = Join-Path 'C:\Program Files' $dependency.Legacy
-            $path = if (Test-Files $local $dependency.Files) { $local }
-                    elseif (Test-Files $legacy $dependency.Files) { $legacy }
+    if ($Target -ne 'UI') {
+        foreach ($dependency in $NativeDependencies) {
+            if ($dependency.Id -eq 'muparserx') {
+                $directory = Get-MuParserDirectory $toolset.Name
+                $local = if ($directory) { Join-Path $DependencyRoot $directory }
+                $path = if (Test-Files $local $dependency.Files) { $local }
+            } else {
+                $local = Join-Path $DependencyRoot $dependency.Directory
+                $legacy = Join-Path 'C:\Program Files' $dependency.Legacy
+                $path = if (Test-Files $local $dependency.Files) { $local }
+                        elseif (Test-Files $legacy $dependency.Files) { $legacy }
+            }
+            $nativePaths[$dependency.Id] = $path
+            $rows += [pscustomobject]@{ Id=$dependency.Id; Name=$dependency.Name; Path=$path; Mode='승인 후 자동'; Expected=$local }
         }
-        $nativePaths[$dependency.Id] = $path
-        $rows += [pscustomobject]@{ Id=$dependency.Id; Name=$dependency.Name; Path=$path; Mode='승인 후 자동'; Expected=$local }
     }
     if ($Target -in 'Benchmark','Installer') {
         $tclap = Get-TclapHeader
@@ -262,29 +264,36 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
             }
         }
         $qtBin = if ($qt) { Join-Path $qt 'bin' }
-        foreach ($tool in 'lrelease','lupdate') {
-            $probe = Test-QtLinguistTool $qtBin $tool
-            $rows += [pscustomobject]@{ Id=$tool; Name="Qt Linguist $tool 6.7.2"; Path=$probe.Path
-                Mode='승인 후 자동'; Expected=$probe.Detail }
-        }
-        $integrationPaths = if ($QtMsBuild) { @($QtMsBuild) } else {
-            @($env:QtMsBuild, "$env:LOCALAPPDATA\QtMsBuild", (Join-Path $DependencyRoot 'qt-msbuild-3.3.1'),
-                (Join-Path $PersonalApoRoot 'DeviceSelector\QtMsBuild'),
-                (Join-Path $PersonalApoRoot 'UpdateChecker\QtMsBuild'))
-        }
-        foreach ($candidate in $integrationPaths) {
-            if (Test-Files $candidate @('Qt.props','qt.targets','qt_defaults.props','qt_tasks.targets')) {
-                $qtIntegration = (Resolve-Path -LiteralPath $candidate).Path
-                break
+        if ($Target -ne 'UI') {
+            foreach ($tool in 'lrelease','lupdate') {
+                $probe = Test-QtLinguistTool $qtBin $tool
+                $rows += [pscustomobject]@{ Id=$tool; Name="Qt Linguist $tool 6.7.2"; Path=$probe.Path
+                    Mode='승인 후 자동'; Expected=$probe.Detail }
             }
+            $integrationPaths = if ($QtMsBuild) { @($QtMsBuild) } else {
+                @($env:QtMsBuild, "$env:LOCALAPPDATA\QtMsBuild", (Join-Path $DependencyRoot 'qt-msbuild-3.3.1'),
+                    (Join-Path $PersonalApoRoot 'DeviceSelector\QtMsBuild'),
+                    (Join-Path $PersonalApoRoot 'UpdateChecker\QtMsBuild'))
+            }
+            foreach ($candidate in $integrationPaths) {
+                if (Test-Files $candidate @('Qt.props','qt.targets','qt_defaults.props','qt_tasks.targets')) {
+                    $qtIntegration = (Resolve-Path -LiteralPath $candidate).Path
+                    break
+                }
+            }
+        } else {
+            $deploy = if ($qtBin) { Find-File @((Join-Path $qtBin 'windeployqt.exe')) }
+            $rows += [pscustomobject]@{ Id='deployqt'; Name='windeployqt 6.7.2'; Path=$deploy; Mode='Qt 기본 도구' }
         }
         $jom = Find-File @($env:JOM_EXE, 'C:\Qt\Tools\QtCreator\bin\jom\jom.exe', (Join-Path $DependencyRoot 'jom-1.1.3\jom.exe'),
             (Get-Command jom.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)
         $rows += @(
             [pscustomobject]@{ Id='qt'; Name='Qt 6.7.2 MSVC x64 (Core / Gui / Widgets / Network)'; Path=$qt; Mode='승인 후 자동' }
-            [pscustomobject]@{ Id='qtmsbuild'; Name='Qt/MSBuild (Qt VS Tools의 빌드 통합 파일)'; Path=$qtIntegration; Mode='승인 후 자동' }
             [pscustomobject]@{ Id='jom'; Name='jom (자동 준비 버전 1.1.3)'; Path=$jom; Mode='승인 후 자동' }
         )
+        if ($Target -ne 'UI') {
+            $rows += [pscustomobject]@{ Id='qtmsbuild'; Name='Qt/MSBuild (Qt VS Tools의 빌드 통합 파일)'; Path=$qtIntegration; Mode='승인 후 자동' }
+        }
     }
 
     $nsis = $null
