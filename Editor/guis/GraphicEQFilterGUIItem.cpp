@@ -18,6 +18,10 @@
 */
 
 #include "GraphicEQFilterGUIItem.h"
+#ifdef PERSONAL_APO_INLINE_EDITOR
+#include <QApplication>
+#include <QPalette>
+#endif
 
 #include <QPainter>
 
@@ -48,10 +52,16 @@ QPainterPath GraphicEQFilterGUIItem::shape() const
 
 void GraphicEQFilterGUIItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	const auto palette = QApplication::palette();
+	painter->setPen(palette.color(QPalette::Text));
+	painter->setBrush(palette.color(isSelected() ? QPalette::Accent : QPalette::Base));
+#else
 	bool dark = GUIHelper::isDarkMode();
 	painter->setBrush(dark ? Qt::black : Qt::white);
 	if (isSelected())
 		painter->setBrush(QColor(38, 147, 255));
+#endif
 	painter->drawPath(shape());
 	if (index < 99)
 	{

@@ -49,9 +49,15 @@ BiQuadFilterGUI::BiQuadFilterGUI(BiQuad::Type type, double gain, double freq, do
 {
 	ui->setupUi(this);
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	ui->freqDial->setFixedSize(GUIHelper::scale(QSize(76, 54)));
+	ui->gainDial->setFixedSize(GUIHelper::scale(QSize(76, 54)));
+	ui->qDial->setFixedSize(GUIHelper::scale(QSize(76, 54)));
+#else
 	ui->freqDial->setFixedSize(GUIHelper::scale(QSize(100, 66)));
 	ui->gainDial->setFixedSize(GUIHelper::scale(QSize(100, 66)));
 	ui->qDial->setFixedSize(GUIHelper::scale(QSize(100, 66)));
+#endif
 
 	ui->typeComboBox->addItem(tr("Peaking filter"), BiQuad::PEAKING);
 	ui->typeComboBox->addItem(tr("Low-pass filter"), BiQuad::LOW_PASS);

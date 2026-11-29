@@ -26,10 +26,6 @@ using namespace std;
 
 static double maxX = 1000;
 static double maxY = 500;
-static double minHz = 1;
-static double maxHz = 30000;
-static double minDb = -100;
-static double maxDb = 100;
 
 vector<double> FrequencyPlotScene::bands15 = {
 	25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000};
@@ -102,6 +98,26 @@ void FrequencyPlotScene::setZoom(double zoomX, double zoomY)
 		}
 	}
 }
+
+#ifdef PERSONAL_APO_INLINE_EDITOR
+void FrequencyPlotScene::fitRange(double lowHz, double highHz, double dbRange, QSize viewport)
+{
+	if (viewport.width() < 2 || viewport.height() < 2) return;
+	const bool changed = minHz != lowHz || maxHz != highHz || maxDb != dbRange;
+	minHz = lowHz;
+	maxHz = highHz;
+	minDb = -dbRange;
+	maxDb = dbRange;
+	const double x = (viewport.width() - 1) / maxX;
+	const double y = (viewport.height() - 1) / maxY;
+	if (x != zoomX || y != zoomY) setZoom(x, y);
+	else if (changed)
+	{
+		for (auto* item : items()) static_cast<FrequencyPlotItem*>(item)->updatePos();
+		update();
+	}
+}
+#endif
 
 void FrequencyPlotScene::updateSceneRect()
 {

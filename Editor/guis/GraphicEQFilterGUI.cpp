@@ -18,11 +18,15 @@
 */
 
 #include "GraphicEQFilterGUI.h"
+#ifdef PERSONAL_APO_INLINE_EDITOR
+#include <QTimer>
+#endif
 
 #include <QFileDialog>
 #include <QScrollBar>
 #include <QTextStream>
 #include <vector>
+#include <cmath>
 
 #include "Editor/helpers/GUIHelper.h"
 #ifndef PERSONAL_APO_INLINE_EDITOR
@@ -77,6 +81,15 @@ GraphicEQFilterGUI::GraphicEQFilterGUI(const std::vector<FilterNode>& nodes, QSt
 	ui->graphicsView->setCornerWidget(cornerWidget);
 #else
 	Q_UNUSED(filterTable);
+	ui->horizontalLayout->setContentsMargins(0, 0, 0, 0);
+	ui->graphicsView->setMinimumHeight(180);
+	ui->graphicsView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	ui->graphicsView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	ui->tableWidget->setMaximumHeight(130);
+	ui->tableWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	ui->graphicsView->viewport()->installEventFilter(this);
+	installEventFilter(this);
+	connect(this, &GraphicEQFilterGUI::updateModel, this, &GraphicEQFilterGUI::fitInlinePlot);
 #endif
 
 	ui->toolBar->addAction(ui->actionImport);
@@ -110,6 +123,39 @@ GraphicEQFilterGUI::GraphicEQFilterGUI(const std::vector<FilterNode>& nodes, QSt
 	ui->tableWidget->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
 }
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+bool GraphicEQFilterGUI::eventFilter(QObject* watched, QEvent* event)
+{
+	if ((watched == this && event->type() == QEvent::Resize) ||
+		(watched == ui->graphicsView->viewport() &&
+		 (event->type() == QEvent::Resize || event->type() == QEvent::MouseButtonRelease)))
+	{
+		if (watched == this)
+		{
+			const bool narrow = width() < 640;
+			ui->horizontalLayout->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+			ui->tableWidget->setMaximumWidth(narrow ? QWIDGETSIZE_MAX : 170);
+		}
+		QTimer::singleShot(0, this, [this] { fitInlinePlot(); });
+	}
+	return IFilterGUI::eventFilter(watched, event);
+}
+
+void GraphicEQFilterGUI::fitInlinePlot()
+{
+	if (scene->mouseGrabberItem()) return;
+	double low = 20, high = 20000, range = 12;
+	for (const auto& point : scene->getNodes())
+	{
+		if (point.freq > 0) low = std::min(low, point.freq);
+		high = std::max(high, point.freq);
+		range = std::max(range, std::abs(point.dbGain));
+	}
+	scene->fitRange(low, high, 12 * std::exp2(std::ceil(std::log2(range / 12))),
+		ui->graphicsView->viewport()->size());
+}
+#endif
+
 GraphicEQFilterGUI::~GraphicEQFilterGUI()
 {
 	delete ui;
@@ -127,7 +173,7 @@ void GraphicEQFilterGUI::store(QString& command, QString& parameters)
 		else
 			parameters += "; ";
 
-		parameters += QString("%0 %1").arg(node.freq).arg(node.dbGain);
+		parameters += QString("%0 %1").arg(node.freq, 0, 'g', 15).arg(node.dbGain, 0, 'g', 15);
 	}
 }
 

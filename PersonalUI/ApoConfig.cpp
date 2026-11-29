@@ -291,6 +291,26 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
             else if (kind == 6 && node.value("delayMs").isDouble() &&
                 validNumber(node.value("delayMs").toDouble(), 0, 1000) && !node.contains("text"))
                 block += "Delay: " + number(node.value("delayMs").toDouble()) + " ms\n";
+            else if (kind == 7)
+            {
+                const auto reference = node.value("referencePath").toString();
+                if (reference.isEmpty() && !node.contains("text")) continue;
+                const bool safeText = reference == reference.trimmed() && !reference.contains(QChar::Null) &&
+                    !reference.contains('\n') && !reference.contains('\r');
+                const QFileInfo file(reference);
+                const auto path = file.canonicalFilePath();
+                if (!safeText || !file.isAbsolute() || !file.isFile() || !file.isReadable() || path.isEmpty() ||
+                    path.contains('\n') || path.contains('\r') ||
+                    !(QStringList{"wav", "flac"}.contains(file.suffix().toLower())))
+                    return {u"읽을 수 있는 로컬 WAV 또는 FLAC 임펄스 응답 파일을 선택하세요."_s, {}};
+#ifdef Q_OS_WIN
+                const auto drive = path.left(3).toStdWString();
+                if (!QRegularExpression("^[A-Za-z]:/").match(path).hasMatch() ||
+                    GetDriveTypeW(drive.c_str()) != DRIVE_FIXED)
+                    return {u"고정 로컬 드라이브의 임펄스 응답 파일을 선택하세요."_s, {}};
+#endif
+                block += "Convolution: " + QDir::toNativeSeparators(path).toUtf8() + '\n';
+            }
             else if (kind == 10)
             {
                 for (const auto& line : node.value("text").toString().toUtf8().split('\n'))

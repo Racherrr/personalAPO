@@ -41,6 +41,9 @@ public:
 	double getZoomY() const;
 	void setZoom(double zoomX, double zoomY);
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	void fitRange(double lowHz, double highHz, double dbRange, QSize viewport);
+#endif
 	int getBandCount() const;
 	virtual void setBandCount(int value);
 
@@ -55,6 +58,10 @@ protected:
 private:
 	void updateSceneRect();
 
+	double minHz = 1;
+	double maxHz = 30000;
+	double minDb = -100;
+	double maxDb = 100;
 	double zoomX;
 	double zoomY;
 	int bandCount = -1;

@@ -31,7 +31,11 @@ PreampFilterGUI::PreampFilterGUI(double dbGain)
 {
 	ui->setupUi(this);
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	ui->dial->setFixedSize(GUIHelper::scale(QSize(76, 54)));
+#else
 	ui->dial->setFixedSize(GUIHelper::scale(QSize(100, 66)));
+#endif
 	ui->doubleSpinBox->setValue(dbGain);
 }
 

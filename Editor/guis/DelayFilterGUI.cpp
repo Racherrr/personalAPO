@@ -31,7 +31,11 @@ DelayFilterGUI::DelayFilterGUI(double delay, bool isMs)
 {
 	ui->setupUi(this);
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	ui->delayDial->setFixedSize(GUIHelper::scale(QSize(76, 54)));
+#else
 	ui->delayDial->setFixedSize(GUIHelper::scale(QSize(100, 66)));
+#endif
 	ui->unitComboBox->setCurrentIndex(isMs ? 0 : 1);
 	ui->delaySpinBox->setValue(delay);
 }

@@ -7,6 +7,7 @@ class ResponsePlot : public QWidget
 {
 public:
     ResponsePlot(QJsonArray filters, QWidget* parent, bool graphic = false);
+    void setFilters(const QJsonArray& filters) { if (filters_ != filters) { filters_ = filters; update(); } }
     std::function<void(int, double, double)> pointMoved;
     std::function<void(double, double)> pointAdded;
     std::function<void(int)> pointDeleted;
@@ -26,6 +27,7 @@ private:
     QPointF location(double hz, double db) const;
     QJsonArray filters_;
     QPointF dragStart_;
+    QPointF dragLast_;
     QPointF original_;
     double range_{12};
     int selected_{-1};

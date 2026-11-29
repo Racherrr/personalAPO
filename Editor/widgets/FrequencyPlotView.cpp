@@ -75,8 +75,12 @@ void FrequencyPlotView::drawBackground(QPainter* painter, const QRectF& drawRect
 	double fromDb = floor(s->yToDb(rect.top() + rect.height()) / dbStep) * dbStep;
 	double toDb = ceil(s->yToDb(rect.top()) / dbStep) * dbStep;
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	painter->setPen(palette().color(QPalette::Mid));
+#else
 	bool dark = GUIHelper::isDarkMode();
 	painter->setPen(dark ? QColor(90, 90, 90) : QColor(200, 200, 200));
+#endif
 	for (double db = fromDb; db <= toDb; db += dbStep)
 	{
 		double y = floor(s->dbToY(db)) + 0.5;

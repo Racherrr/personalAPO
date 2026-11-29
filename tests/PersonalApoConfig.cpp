@@ -41,6 +41,18 @@ int main()
         "Device: {c6973f18-fa20-40a3-992a-ce955f33b0a2}\nPreamp: -20 dB\n"));
     require(!ui::prepareConfig(original, {}, endpoint + '\n', enabled, true).error.isEmpty());
     require(!ui::prepareConfig(original, {}, "{0.0.0.00000000}." + endpoint, enabled, true).error.isEmpty());
+    QTemporaryDir impulseDirectory;
+    QFile impulse(impulseDirectory.filePath("speaker response.wav"));
+    require(impulse.open(QIODevice::WriteOnly));
+    impulse.close();
+    const auto convolution = ui::prepareConfig(original, {}, a,
+        {QJsonObject{{"kind", 7}, {"referencePath", impulse.fileName()}}}, true);
+    require(convolution.error.isEmpty() && convolution.bytes.contains("Convolution: ") &&
+        convolution.bytes.contains("speaker response.wav"));
+    require(!ui::prepareConfig(original, {}, a,
+        {QJsonObject{{"kind", 7}, {"referencePath", impulse.fileName() + "\nInclude: extra.txt"}}}, true).error.isEmpty());
+    require(!ui::prepareConfig(original, {}, a,
+        {QJsonObject{{"kind", 8}, {"text", "VSTPlugin: Library test.dll"}}}, true).error.isEmpty());
     const auto second = ui::prepareConfig(first.bytes, ui::configHash(first.bytes), b, enabled, true);
     require(second.error.isEmpty() && second.bytes.startsWith(first.bytes));
     const auto disabled = ui::prepareConfig(second.bytes, ui::configHash(second.bytes), a, {}, false);

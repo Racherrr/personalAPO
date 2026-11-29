@@ -60,7 +60,7 @@ DLL 로드 또는 진입점 오류라면 일반 권한의 x64 Visual Studio 개�
 
 ## config.txt 저장 후에도 음량이 바뀌지 않을 때
 
-Windows에서 자체 설치 및 전역 등록, 노드 입력 동기화와 자동 저장을 확인했다. 해당 실기에서 음량 변화는 관측되지 않았다.
+Windows에서 자체 설치 및 전역 등록, 노드 입력 동기화와 자동 저장을 확인했다. 첫 시도에서는 음량 변화가 없었고 Windows 재부팅 후 실제 효과가 확인됐다. 재부팅 전 로드 지연의 정확한 원인은 확인되지 않았다.
 
 원본 DeviceFilterFactory::matchDevice는 중괄호가 있는 패턴을 장치 문자열 전체에서 대소문자 구분 없이 찾는다. DeviceAPOInfo::getDeviceString에는 장치 GUID가 포함된다. Manager와 APO Initialize 모두 PKEY_AudioEndpoint_GUID를 사용한다. 따라서 제공된 Device 구문은 유효하다. 전체 MMDevice Endpoint ID를 Device에 넣지 않는다. 실제 재생 경로가 같은 장치인지와 오디오 엔진이 해당 APO를 불러오는지는 별도로 확인한다.
 

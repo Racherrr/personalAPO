@@ -56,7 +56,11 @@ void GraphicEQFilterGUIView::drawBackground(QPainter* painter, const QRectF& rec
 			path.lineTo(x, y);
 		}
 	}
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	painter->setPen(palette().color(QPalette::Accent));
+#else
 	bool dark = GUIHelper::isDarkMode();
 	painter->setPen(dark ? Qt::white : Qt::black);
+#endif
 	painter->drawPath(path);
 }

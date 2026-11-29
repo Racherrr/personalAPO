@@ -8,6 +8,9 @@
 #include "Manager/UiMessage.h"
 
 #include <QApplication>
+#include <QFutureWatcher>
+#include <QPromise>
+#include <QThreadPool>
 #include <QRegularExpression>
 #include <QCheckBox>
 #include <QClipboard>
@@ -74,7 +77,7 @@ using namespace Qt::StringLiterals;
 namespace
 {
 const QStringList kinds{u"프리앰프"_s, u"파라메트릭 EQ"_s, u"그래픽 EQ"_s, u"개별 필터"_s,
-    u"채널 선택"_s, u"채널 복사 및 믹싱"_s, u"지연"_s, u"컨볼루션"_s, u"VST 플러그인"_s,
+    u"채널 선택"_s, u"채널 복사 및 믹싱"_s, u"시간 지연"_s, u"임펄스 응답 (컨볼루션)"_s, u"VST 플러그인"_s,
     u"Include"_s, u"주석"_s, u"사용자 정의 APO 명령어"_s};
 
 QString dataDirectory()
@@ -300,8 +303,9 @@ public:
         programs_ = new ui::Programs(data_, [this] { save(); });
         pages_->addWidget(programs_);
         createSettingsPage();
+        qApp->installEventFilter(this);
         applyTimer_.setSingleShot(true);
-        applyTimer_.setInterval(450);
+        applyTimer_.setInterval(0);
         connect(&applyTimer_, &QTimer::timeout, this, [this] { applyPending(); });
         setCentralWidget(central);
         statusBar()->setSizeGripEnabled(false);
@@ -317,9 +321,13 @@ public:
         connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, onSnapshot);
         connect(&watcher_, &QFileSystemWatcher::fileChanged, this, onSnapshot);
         connect(qApp, &QApplication::focusChanged, this, [this] {
-            if (pendingRefresh_)
+            if (pendingRefresh_ || !pendingApplies_.isEmpty())
                 QTimer::singleShot(0, this, [this] {
-                    if (pendingRefresh_ && !QApplication::activeModalWidget()) refreshDevices();
+                    if (!QApplication::activeModalWidget())
+                    {
+                        if (pendingRefresh_) refreshDevices();
+                        if (!pendingApplies_.isEmpty()) applyTimer_.start();
+                    }
                 });
         });
         refreshDevices();
@@ -344,14 +352,26 @@ public:
     }
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::MouseButtonPress) gestureUndo_ = false;
+        return QMainWindow::eventFilter(watched, event);
+    }
+
     void closeEvent(QCloseEvent* event) override
     {
-        if (data_.value("confirmClose").toBool() &&
+        if (!closeAfterApply_ && data_.value("confirmClose").toBool() &&
             QMessageBox::question(this, "personalAPO", u"편집 창을 닫을까요? Manager는 계속 실행됩니다."_s) != QMessageBox::Yes)
             event->ignore();
         else
         {
             applyPending();
+            if (applyInFlight_ || !pendingApplies_.isEmpty())
+            {
+                closeAfterApply_ = true;
+                event->ignore();
+                return;
+            }
             data_["geometry"] = QString::fromLatin1(saveGeometry().toBase64());
             if (writable_) save();
             event->accept();
@@ -469,6 +489,7 @@ private:
             menu->addAction(kinds[i], this, [this, i] {
                 auto next = nodes_;
                 QJsonObject node{{"kind", i}, {"name", kinds[i]}, {"enabled", true}};
+                if (i == 8 || i == 9 || i == 11) node["enabled"] = false;
                 if (i == 2) node["points"] = QJsonArray{};
                 if (i == 4) node["channels"] = QJsonArray{};
                 if (i == 5) node["matrix"] = QJsonObject{};
@@ -706,22 +727,23 @@ private:
 
     void queueApply()
     {
-        if (!powered(key_)) return;
-        pendingApplies_.insert(key_);
-        applyTimer_.start();
+        if (key_.isEmpty() || (!powered(key_) && writingDevice_ != key_) ||
+            (writingDevice_ == key_ && !writingEnabled_)) return;
+        if (!pendingApplies_.contains(key_)) pendingApplies_.insert(key_, {true, true});
+        if (!applyInFlight_) applyTimer_.start();
     }
 
     void applyPending()
     {
-        if (QApplication::activeModalWidget())
-        {
-            if (!pendingApplies_.isEmpty()) applyTimer_.start();
-            return;
-        }
-        applyTimer_.stop();
-        const auto devices = std::exchange(pendingApplies_, {});
-        for (const auto& id : devices)
-            if (powered(id)) applyLive(true, id, true);
+        if (applyInFlight_ || pendingApplies_.isEmpty()) return;
+        if (QApplication::activeModalWidget()) return;
+        auto first = pendingApplies_.begin();
+        const auto id = first.key();
+        const auto request = first.value();
+        pendingApplies_.erase(first);
+        applyLive(request.first, id, request.second);
+        if (!applyInFlight_ && !pendingApplies_.isEmpty()) applyTimer_.start();
+        else if (!applyInFlight_ && closeAfterApply_) QTimer::singleShot(0, this, [this] { close(); });
     }
 
     void updateLiveControls()
@@ -767,6 +789,11 @@ private:
 
     void applyLive(bool enabled, const QString& id, bool automatic = false)
     {
+        if (applyInFlight_)
+        {
+            pendingApplies_.insert(id, {enabled, automatic});
+            return;
+        }
         const auto fail = [this, automatic, id](const QString& reason) {
             if (automatic) liveErrors_.insert(id, reason);
             updateLiveControls();
@@ -782,7 +809,7 @@ private:
                 u"설치된 로컬 설정 경로를 확인할 수 없거나 이전 설정 경로와 다릅니다."_s);
             return;
         }
-        const auto available = [&](const ManagerSnapshot& snapshot, const QString& id) {
+        const auto available = [enabled](const ManagerSnapshot& snapshot, const QString& id) {
             if (enabled && !snapshot.registrationReady) return QString{};
             const auto selected = std::find_if(snapshot.devices.cbegin(), snapshot.devices.cend(),
                 [&](const Endpoint& device) { return device.key == id; });
@@ -805,36 +832,60 @@ private:
             fail(u"활성 장치의 APO 슬롯 또는 Endpoint GUID를 확인하지 못했습니다."_s);
             return;
         }
-        const auto current = ui::readConfig(path);
-        if (!current.error.isEmpty()) { fail(current.error); return; }
         auto applied = live.value("devices").toObject();
         if (!enabled && !applied.contains(id)) { updateLiveControls(); return; }
-        const auto result = ui::prepareConfig(current.bytes, live.value("hash").toString().toLatin1(), guid, entry.value("nodes").toArray(), enabled);
-        if (!result.error.isEmpty()) { fail(result.error); return; }
-        if (!automatic && enabled && !applied.contains(id) && QMessageBox::question(this, "personalAPO",
-                u"원본을 백업하고 이 장치의 personalAPO 설정을 %1할까요?\n%2"_s
-                    .arg(enabled ? u"적용"_s : u"해제"_s, QDir::toNativeSeparators(path)),
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
-        {
-            updateLiveControls();
-            return;
-        }
-        if (ui::installedConfigPath() != path || available(readManager(snapshotPath_), id) != guid)
-        {
-            fail(u"설정 경로 또는 장치 상태가 변경되었습니다."_s);
-            return;
-        }
-        const auto error = ui::replaceConfig(path, QFileInfo(documentPath_).absolutePath() + "/config-backups",
-            current.bytes, result.bytes);
-        if (!error.isEmpty()) { fail(error); return; }
+        const auto backup = backupDirectory();
+        const auto expected = live.value("hash").toString().toLatin1();
+        const auto nodes = entry.value("nodes").toArray();
+        const auto snapshotPath = snapshotPath_;
+        struct WriteResult { QString error; QByteArray before, after; };
+        auto* worker = new QFutureWatcher<WriteResult>(this);
+        applyInFlight_ = true;
+        writingDevice_ = id;
+        writingEnabled_ = enabled;
+        connect(worker, &QFutureWatcher<WriteResult>::finished, this,
+            [this, worker, fail, path, live, applied, enabled, id, entry]() mutable {
+                const auto result = worker->result();
+                worker->deleteLater();
+                if (!result.error.isEmpty()) fail(result.error);
+                else finishApply(path, live, applied, enabled, id, entry, result.before, result.after, fail);
+                applyInFlight_ = false;
+                writingDevice_.clear();
+                if (!pendingApplies_.isEmpty()) applyTimer_.start();
+                else if (closeAfterApply_) QTimer::singleShot(0, this, [this] { close(); });
+            });
+        const auto write = [path, backup, expected, nodes, id, guid, enabled, snapshotPath, available] {
+            const auto current = ui::readConfig(path);
+            if (!current.error.isEmpty()) return WriteResult{current.error, {}, {}};
+            const auto result = ui::prepareConfig(current.bytes, expected, guid, nodes, enabled);
+            if (!result.error.isEmpty()) return WriteResult{result.error, {}, {}};
+            if (ui::installedConfigPath() != path || available(readManager(snapshotPath), id) != guid)
+                return WriteResult{u"설정 경로 또는 장치 상태가 변경되었습니다."_s, {}, {}};
+            const auto error = current.bytes == result.bytes ? QString{} :
+                ui::replaceConfig(path, backup, current.bytes, result.bytes);
+            return WriteResult{error, current.bytes, result.bytes};
+        };
+        QPromise<WriteResult> promise;
+        worker->setFuture(promise.future());
+        QThreadPool::globalInstance()->start([write, promise = std::move(promise)]() mutable {
+            promise.start();
+            promise.addResult(write());
+            promise.finish();
+        });
+    }
+
+    void finishApply(const QString& path, const QJsonObject& live, QJsonObject applied, bool enabled,
+        const QString& id, const QJsonObject& entry, const QByteArray& before, const QByteArray& after,
+        const std::function<void(const QString&)>& fail)
+    {
         if (enabled) applied[id] = entry.value("preset").toString();
-        else { applied.remove(id); pendingApplies_.remove(id); }
-        data_["liveConfig"] = QJsonObject{{"path", path}, {"hash", QString::fromLatin1(ui::configHash(result.bytes))},
+        else applied.remove(id);
+        data_["liveConfig"] = QJsonObject{{"path", path}, {"hash", QString::fromLatin1(ui::configHash(after))},
             {"devices", applied}, {"originalHash", live.isEmpty()
-                ? QString::fromLatin1(ui::configHash(current.bytes)) : live.value("originalHash").toString()}};
-        if (!save())
+                ? QString::fromLatin1(ui::configHash(before)) : live.value("originalHash").toString()}};
+        if (data_.value("liveConfig").toObject() != live && !save())
         {
-            const auto rollback = ui::replaceConfig(path, backupDirectory(), result.bytes, current.bytes);
+            const auto rollback = after == before ? QString{} : ui::replaceConfig(path, backupDirectory(), after, before);
             if (live.isEmpty()) data_.remove("liveConfig");
             else data_["liveConfig"] = live;
             fail(rollback.isEmpty() ? u"관리 정보 저장 실패로 이전 설정을 복원했습니다."_s :
@@ -890,11 +941,16 @@ private:
         if (save() && (field == "nodes" || field == "preset")) queueApply();
     }
 
-    void change(const QJsonArray& next, bool rebuild = true)
+    void change(const QJsonArray& next, bool rebuild = true, bool continuous = false)
     {
         if (key_.isEmpty() || next == nodes_) return;
-        if (undo_.size() == 50) undo_.removeFirst();
-        undo_.append(nodes_);
+        const bool gesture = continuous && QApplication::mouseButtons().testFlag(Qt::LeftButton);
+        if (!gesture || !gestureUndo_)
+        {
+            if (undo_.size() == 50) undo_.removeFirst();
+            undo_.append(nodes_);
+        }
+        gestureUndo_ = gesture;
         redo_.clear();
         nodes_ = next;
         updateDraft("nodes", nodes_);
@@ -1053,9 +1109,12 @@ private:
             [this, index, summary, owner = layout->parentWidget()](const QJsonObject& edited) {
                 if (owner->isHidden() || index >= nodes_.size()) return;
                 auto next = nodes_;
-                next.replace(index, edited);
-                change(next, false);
-                summary->setText(ui::nodeSummary(edited));
+                auto latest = next.at(index).toObject();
+                latest["editorParameters"] = edited.value("editorParameters");
+                if (latest.contains("text")) latest["legacyText"] = latest.take("text");
+                next.replace(index, latest);
+                change(next, false, true);
+                summary->setText(ui::nodeSummary(latest));
             }))
         {
             layout->addWidget(editor);
@@ -1094,81 +1153,59 @@ private:
         }
         else if (kind == 5)
         {
-            auto* edit = new QPushButton(u"채널 믹싱 매트릭스"_s);
-            layout->addWidget(edit);
-            connect(edit, &QPushButton::clicked, this, [this, index, node] {
-                QDialog dialog(this);
-                dialog.resize(790, 470);
-                dialog.setWindowTitle(u"채널 믹싱 매트릭스"_s);
-                auto* rows = new QVBoxLayout(&dialog);
-                rows->addWidget(new QLabel(u"행은 대상, 열은 입력입니다. 모두 0인 행은 변경하지 않습니다."_s));
-                const auto& channels = ui::standardChannels();
-                const int count = static_cast<int>(channels.size());
-                auto* matrix = new QTableWidget(count, count);
-                matrix->setHorizontalHeaderLabels(channels);
-                matrix->setVerticalHeaderLabels(channels);
-                rows->addWidget(matrix);
-                const auto current = node.value("matrix").toObject();
-                for (int row = 0; row < count; ++row)
-                    for (int col = 0; col < count; ++col)
-                    {
-                        const auto values = current.value(channels.at(row)).toObject();
-                        auto* coefficient = number(-100, 100, values.value(channels.at(col)).toDouble());
-                        coefficient->setDecimals(6);
-                        coefficient->setValue(values.value(channels.at(col)).toDouble());
-                        coefficient->setSingleStep(0.01);
-                        matrix->setCellWidget(row, col, coefficient);
-                    }
-                auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-                rows->addWidget(buttons);
-                connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-                connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-                if (dialog.exec() != QDialog::Accepted) return;
-                QJsonObject next;
-                for (int row = 0; row < count; ++row)
+            layout->addWidget(new QLabel(u"행은 대상, 열은 입력입니다. 모두 0인 행은 변경하지 않습니다."_s));
+            const auto& channels = ui::standardChannels();
+            const int count = static_cast<int>(channels.size());
+            auto* matrix = new QTableWidget(count, count);
+            matrix->setHorizontalHeaderLabels(channels);
+            matrix->setVerticalHeaderLabels(channels);
+            matrix->horizontalHeader()->setDefaultSectionSize(88);
+            matrix->setMinimumHeight(220);
+            layout->addWidget(matrix);
+            const auto current = node.value("matrix").toObject();
+            for (int row = 0; row < count; ++row)
+                for (int column = 0; column < count; ++column)
                 {
-                    QJsonObject values;
-                    for (int col = 0; col < count; ++col)
-                    {
-                        const auto value = static_cast<QDoubleSpinBox*>(matrix->cellWidget(row, col))->value();
-                        if (value != 0) values[channels.at(col)] = value;
-                    }
-                    if (!values.isEmpty()) next[channels.at(row)] = values;
+                    const auto target = channels.at(row);
+                    const auto source = channels.at(column);
+                    const auto value = current.value(target).toObject().value(source).toDouble();
+                    auto* coefficient = number(-100, 100, value);
+                    coefficient->setDecimals(6);
+                    coefficient->setValue(value);
+                    coefficient->setSingleStep(0.01);
+                    coefficient->setKeyboardTracking(true);
+                    matrix->setCellWidget(row, column, coefficient);
+                    connect(coefficient, &QDoubleSpinBox::valueChanged, this, [this, index, target, source](double gain) {
+                        auto next = nodes_;
+                        auto updated = next.at(index).toObject();
+                        auto routing = updated.value("matrix").toObject();
+                        auto inputs = routing.value(target).toObject();
+                        if (gain != 0) inputs[source] = gain;
+                        else inputs.remove(source);
+                        if (inputs.isEmpty()) routing.remove(target);
+                        else routing[target] = inputs;
+                        updated["matrix"] = routing;
+                        if (updated.contains("text")) updated["legacyText"] = updated.take("text");
+                        next.replace(index, updated);
+                        change(next, false, true);
+                    });
                 }
-                auto updated = node;
-                updated["matrix"] = next;
-                if (updated.contains("text")) updated["legacyText"] = updated.take("text");
-                replace(index, updated);
-            });
         }
         else if ((kind == 1 || kind == 3) && !node.contains("text"))
         {
             const auto filters = node.value("filters").toArray();
-            const auto editList = [this, index](auto edit, bool rebuild = true) {
+            const auto editList = [this, index](auto edit, bool rebuild = true, bool continuous = false) {
                 auto next = nodes_;
                 auto latest = next.at(index).toObject();
                 auto filters = latest.value("filters").toArray();
                 edit(filters);
                 latest["filters"] = filters;
                 next.replace(index, latest);
-                change(next, rebuild);
+                change(next, rebuild, continuous);
             };
-            const bool native = std::any_of(filters.begin(), filters.end(),
-                [](const QJsonValue& filter) { return filter.toObject().contains("editorParameters"); });
-            ResponsePlot* plot = nullptr;
-            if (!native)
-            {
-                plot = new ResponsePlot(node.value("enabled").toBool(true) ? filters : QJsonArray{}, nodePanel_);
-                layout->addWidget(plot);
-                plot->pointMoved = [editList](int row, double hz, double gain) {
-                    editList([&](QJsonArray& next) {
-                        auto filter = next.at(row).toObject();
-                        filter["hz"] = hz;
-                        filter["gain"] = std::clamp(gain, -24.0, 24.0);
-                        next.replace(row, filter);
-                    });
-                };
-            }
+            auto* plot = new ResponsePlot(node.value("enabled").toBool(true) ? filters : QJsonArray{}, layout->parentWidget());
+            layout->addWidget(plot);
+            QList<QWidget*> editors;
             const auto add = [editList](double hz, double gain) {
                 editList([&](QJsonArray& next) {
                     next.append(QJsonObject{{"enabled", true}, {"type", 5}, {"hz", hz},
@@ -1208,19 +1245,32 @@ private:
                 tool(actions, u"삭제"_s, [editList, row] { editList([&](QJsonArray& next) { next.removeAt(row); }); });
                 actions->addStretch();
                 layout->addLayout(actions);
-                auto* editor = ui::inlineFilter(filter, [editList, row, plot, owner = layout->parentWidget()](const QJsonObject& edited) {
+                auto* editor = ui::inlineFilter(filter, [editList, row, plot, active = node.value("enabled").toBool(true), owner = layout->parentWidget()](const QJsonObject& edited) {
                     if (owner->isHidden()) return;
-                    if (plot) plot->hide();
-                    editList([&](QJsonArray& next) { next.replace(row, edited); }, false);
+                    editList([&](QJsonArray& next) {
+                        auto merged = next.at(row).toObject();
+                        for (auto field = edited.begin(); field != edited.end(); ++field)
+                            if (field.key() != "enabled") merged[field.key()] = field.value();
+                        next.replace(row, merged);
+                        if (active) plot->setFilters(next);
+                    }, false, true);
                 });
                 layout->addWidget(editor);
+                editors.append(editor);
             }
+            plot->pointMoved = [editors](int row, double hz, double gain) {
+                if (row < 0 || row >= editors.size()) return;
+                auto* editor = editors.at(row);
+                editor->findChild<QDoubleSpinBox*>("freqSpinBox")->setValue(hz);
+                auto* gainControl = editor->findChild<QDoubleSpinBox*>("gainSpinBox");
+                if (gainControl->isEnabled() && !gainControl->isHidden()) gainControl->setValue(gain);
+            };
         }
         else
         {
             if (kind == 7 || kind == 8 || kind == 9)
             {
-                auto* selectFile = new QPushButton(u"참조 파일 선택 (초안)"_s);
+                auto* selectFile = new QPushButton(kind == 7 ? u"임펄스 응답 파일 선택"_s : u"참조 파일 선택 (초안)"_s);
                 layout->addWidget(selectFile);
                 connect(selectFile, &QPushButton::clicked, this, [this, index, node, kind] {
                     const auto path = QFileDialog::getOpenFileName(this, u"참조 파일"_s, {},
@@ -1473,6 +1523,11 @@ private:
 
     void restoreOriginal()
     {
+        if (applyInFlight_ || !pendingApplies_.isEmpty())
+        {
+            QMessageBox::warning(this, "personalAPO", u"설정 적용이 끝난 뒤 다시 복원하세요."_s);
+            return;
+        }
         const auto live = data_.value("liveConfig").toObject();
         const auto path = ui::installedConfigPath();
         const auto originalHash = live.value("originalHash").toString().toLatin1();
@@ -1622,7 +1677,11 @@ private:
     QLabel* liveStatus_{};
     QCheckBox* dryRun_{};
     QTimer applyTimer_;
-    QSet<QString> pendingApplies_;
+    bool gestureUndo_{};
+    QHash<QString, QPair<bool, bool>> pendingApplies_;
+    bool applyInFlight_{}, closeAfterApply_{};
+    QString writingDevice_;
+    bool writingEnabled_{};
     QHash<QString, QString> liveErrors_;
     QHash<QString, QToolButton*> powerButtons_;
     QVBoxLayout* details_{};

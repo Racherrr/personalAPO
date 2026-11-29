@@ -45,11 +45,42 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         }
         const auto type = filter.value("type").toInt(BiQuad::PEAKING);
         if (type < BiQuad::LOW_PASS || type > BiQuad::HIGH_SHELF) continue;
+        const auto command = filter.value("editorParameters").toString();
+        const bool shelf = type == BiQuad::LOW_SHELF || type == BiQuad::HIGH_SHELF;
+        auto width = filter.value("q").toDouble(1);
+        bool isBandwidthOrSlope = false;
+        bool corner = false;
+        if (!command.isEmpty())
+        {
+            const auto mode = command.section(' ', 1, 1);
+            isBandwidthOrSlope = command.contains(" BW Oct ");
+            if (shelf)
+            {
+                const bool explicitQ = command.contains(" Q ");
+                const bool explicitSlope = command.section(" Fc ", 0, 0).endsWith(" dB");
+                isBandwidthOrSlope = !explicitQ;
+                if (explicitSlope) width /= 12.0;
+                else if (!explicitQ) width = 0.9;
+                corner = (explicitQ || explicitSlope) && !mode.endsWith('C');
+            }
+            else if (!isBandwidthOrSlope && !command.contains(" Q "))
+                width = type == BiQuad::NOTCH ? 30.0 : std::sqrt(0.5);
+        }
+        auto frequency = filter.value("hz").toDouble(1000);
+        const auto gain = filter.value("gain").toDouble();
+        // The native shelf labels can describe the corner rather than the BiQuad center.
+        if (corner && width > 0)
+        {
+            const auto a = std::pow(10.0, gain / 40);
+            const auto slope = isBandwidthOrSlope ? width :
+                1.0 / ((1.0 / (width * width) - 2.0) / (a + 1.0 / a) + 1.0);
+            const auto adjustment = std::pow(10.0, std::abs(gain) / 80.0 / slope);
+            frequency = type == BiQuad::LOW_SHELF ? frequency * adjustment : frequency / adjustment;
+        }
+        if (frequency <= 0 || frequency >= sampleRate / 2 || width <= 0) continue;
         if (row == selected_) selectedSection = static_cast<int>(sections.size());
         sections.emplace_back(static_cast<BiQuad::Type>(type),
-            std::clamp(filter.value("gain").toDouble(), -24.0, 24.0),
-            std::clamp(filter.value("hz").toDouble(1000), 20.0, 20000.0), sampleRate,
-            std::clamp(filter.value("q").toDouble(1), 0.1, 30.0), false);
+            gain, frequency, sampleRate, width, isBandwidthOrSlope);
     }
 
     QPainter painter(this);
@@ -166,7 +197,7 @@ void ResponsePlot::mousePressEvent(QMouseEvent* event)
     update();
     if (selected_ < 0 || !pointMoved) return;
     moving_ = selected_;
-    dragStart_ = event->position();
+    dragStart_ = dragLast_ = event->position();
     const auto filter = filters_.at(moving_).toObject();
     original_ = {filter.value("hz").toDouble(1000), filter.value("gain").toDouble()};
 }
@@ -183,6 +214,7 @@ void ResponsePlot::mouseMoveEvent(QMouseEvent* event)
         if (toolTip() != text) setToolTip(text);
         return;
     }
+    dragLast_ = event->position();
     const bool variableGain = graphic_ || filters_.at(moving_).toObject().value("type").toInt(5) >= 5;
     auto point = location(original_.x(), variableGain ? original_.y() : 0);
     const qreal factor = event->modifiers() & Qt::ShiftModifier ? 0.2 : 1;
@@ -193,6 +225,7 @@ void ResponsePlot::mouseMoveEvent(QMouseEvent* event)
     filter["hz"] = draft.x();
     filter["gain"] = draft.y();
     filters_.replace(moving_, filter);
+    if (pointMoved) pointMoved(moving_, draft.x(), draft.y());
     update();
 }
 
@@ -214,10 +247,9 @@ void ResponsePlot::mouseDoubleClickEvent(QMouseEvent* event)
 void ResponsePlot::mouseReleaseEvent(QMouseEvent* event)
 {
     if (moving_ < 0 || event->button() != Qt::LeftButton || !pointMoved) return;
-    const int index = std::exchange(moving_, -1);
-    if ((event->position() - dragStart_).manhattanLength() < 1) return;
-    const auto point = filters_.at(index).toObject();
-    pointMoved(index, point.value("hz").toDouble(), point.value("gain").toDouble());
+    if (event->position() != dragLast_) mouseMoveEvent(event);
+    moving_ = -1;
+    update();
 }
 
 void ResponsePlot::keyPressEvent(QKeyEvent* event)

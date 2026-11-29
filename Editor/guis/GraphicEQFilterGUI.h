@@ -50,6 +50,13 @@ public:
 	void loadPreferences(const QVariantMap& prefs) override;
 	void storePreferences(QVariantMap& prefs) override;
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+protected:
+	bool eventFilter(QObject* watched, QEvent* event) override;
+private:
+	void fitInlinePlot();
+#endif
+
 private slots:
 	void insertRow(int index, double hz, double db);
 	void removeRow(int index);

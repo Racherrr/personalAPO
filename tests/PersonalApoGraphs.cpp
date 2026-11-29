@@ -1,0 +1,57 @@
+#include "../PersonalUI/InlineEditor.h"
+#include "../PersonalUI/ResponsePlot.h"
+#include <QApplication>
+#include <QBoxLayout>
+#include <QGraphicsView>
+#include <QJsonArray>
+#include <QMouseEvent>
+#include <QScrollArea>
+#include <cmath>
+#include <cstdlib>
+
+int main(int argc, char** argv)
+{
+    QApplication app(argc, argv);
+    const auto require = [](bool condition) { if (!condition) std::abort(); };
+    int edits = 0;
+    QScrollArea area;
+    auto* graphic = ui::inlineEditor(QJsonObject{{"kind", 2}, {"editorParameters", "20 -18; 1000 0; 20000 18"}},
+        {}, [&](const QJsonObject&) { ++edits; });
+    require(graphic != nullptr);
+    area.setWidgetResizable(true);
+    area.setWidget(graphic);
+    area.resize(490, 520);
+    area.show();
+    for (const int width : {490, 780, 490})
+    {
+        area.resize(width, 520);
+        app.processEvents();
+        app.processEvents();
+        auto* view = graphic->findChild<QGraphicsView*>();
+        auto* layout = qobject_cast<QBoxLayout*>(graphic->layout());
+        require(view && view->isVisible() && view->viewport()->width() > 100 && layout);
+        require(layout->direction() == (width < 640 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight));
+        require(view->sceneRect().width() <= view->viewport()->width());
+    }
+    require(edits == 0);
+
+    ResponsePlot plot(QJsonArray{QJsonObject{{"type", 5}, {"hz", 1000}, {"gain", 0}, {"q", 1}}}, nullptr);
+    plot.resize(420, 190);
+    plot.show();
+    app.processEvents();
+    const QPointF start(42 + (420 - 42 - 24) * std::log10(50.0) / 3, (14 + (190 - 23)) / 2.0);
+    int dragUpdates = 0;
+    plot.pointMoved = [&](int row, double hz, double db) {
+        require(row == 0 && hz > 1000 && db > 0);
+        ++dragUpdates;
+    };
+    QMouseEvent press(QEvent::MouseButtonPress, start, start, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&plot, &press);
+    for (const int offset : {10, 20})
+    {
+        const auto point = start + QPointF(offset, -offset);
+        QMouseEvent move(QEvent::MouseMove, point, point, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&plot, &move);
+    }
+    require(dragUpdates == 2);
+}
