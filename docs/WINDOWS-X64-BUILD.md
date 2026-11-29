@@ -91,4 +91,4 @@ Editor는 qmake 프로젝트이며 현재 Editor.qrc가 참조하는 .qm을 저�
 | 표현식 파서 | muParserX 3.0.1, C++17 호환 패치, x64 Release Unicode /MD |
 | 추가 검증 도구 | Benchmark는 TCLAP 1.2.4. 개발 검증용 NSIS 패키징은 NSIS 3.10 및 원본 ANSI 플러그인 필요. 두 대상은 이번 성공 보고의 범위 밖이다. |
 
-이전 DeviceSelector 실패의 원인이었던 lrelease 누락은 번역 파일 생성 성공으로 해소되었다. muParserX의 이전 C4267 경고는 이력으로 남기며 이번 성공 실행의 C4819 경고와 구분한다. 깨끗한 빌드, PowerShell 5.1·7별 로그 검증, Benchmark, 수치 기준 측정, NSIS와 실제 장치 검증은 아직 실행 결과가 없다. [DSP 기준 측정 및 장치 검증 절차](WINDOWS-DSP-BASELINE.md)
+이전 DeviceSelector 실패의 원인이었던 lrelease 누락은 번역 파일 생성 성공으로 해소되었다. muParserX의 이전 C4267 경고는 이력으로 남기며 이번 성공 실행의 C4819 경고와 구분한다. 순정 DSP 수치 기준 측정은 후속 검증에서 완료했다. 깨끗한 빌드, PowerShell 5.1·7별 로그 검증, 원본 Benchmark 별도 실행, NSIS와 실제 장치 검증은 아직 실행 결과가 없다. [DSP 기준 측정 및 장치 검증 절차](WINDOWS-DSP-BASELINE.md)

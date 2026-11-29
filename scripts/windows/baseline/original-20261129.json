@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "provenance": "user-reported medians; raw CSV and metadata unavailable",
+  "date": "2026-11-29",
+  "measurementCommit": "0a2b470f68378237cffbbf51d73170b326332d1c",
+  "recordedOriginalBuildCommit": "26825868e0d25f51bd56c87a9aa0f0792513c3fe",
+  "gitStatus": "",
+  "cpu": "AMD Ryzen 5 7500F",
+  "windowsVersion": "10.0.26300.0",
+  "powerScheme": "High performance",
+  "toolset": "14.44.35207",
+  "sdk": "10.0.26100.0",
+  "sampleRate": 48000,
+  "channels": 2,
+  "blockFrames": 256,
+  "frames": 240128,
+  "warmupTrialsPerScenario": 1,
+  "trials": 5,
+  "passedRunsIncludingWarmup": 30,
+  "exitCode": 0,
+  "measurements": {
+    "bypass":        { "initMs": 0.0918, "processingMs": 0.0332, "maxAbsError": 0, "rmsError": 0 },
+    "preamp":        { "initMs": 0.1210, "processingMs": 0.2335, "maxAbsError": 7.24176182909e-09, "rmsError": 2.2324381014e-09 },
+    "parametric-eq": { "initMs": 0.1480, "processingMs": 0.7480, "maxAbsError": 7.52038897822e-09, "rmsError": 3.35005801068e-09 },
+    "multi-filter":  { "initMs": 0.1921, "processingMs": 1.5912, "maxAbsError": 1.4417373434e-08, "rmsError": 4.48512798494e-09 },
+    "convolution":   { "initMs": 0.2728, "processingMs": 2.5928, "maxAbsError": 4.00468707085e-08, "rmsError": 8.28909350291e-09 }
+  }
+}

@@ -1,6 +1,6 @@
 # Windows DSP 기준 측정 및 장치 검증
 
-원본 빌드의 소스 커밋과 도구 버전은 [Windows 빌드 문서](WINDOWS-X64-BUILD.md)에 기록했다. 이 문서의 성능 측정, 패키징, 장치 검증 및 복구는 준비된 절차이며 아직 실행한 결과가 없다.
+원본 빌드의 소스 커밋과 도구 버전은 [Windows 빌드 문서](WINDOWS-X64-BUILD.md)에 기록했다. 2026-11-29 순정 DSP 측정이 Windows에서 완료됐다. 원본 Benchmark 별도 실행, NSIS 패키징, 장치 검증 및 복구 연습은 미실행 상태다. [순정 DSP 기준 측정 기록](WINDOWS-DSP-BASELINE-20261129.md)
 
 ## Benchmark와 고정 입력 테스트
 
@@ -43,16 +43,17 @@ try {
 | 다중 필터 | −6 dB Preamp와 두 피크 필터의 순차 처리 참조 |
 | Convolution | 같은 샘플레이트의 모노 3탭 float WAV와 채널별 직접 FIR 참조 |
 
-입력은 채널별 주파수가 다른 두 사인 성분과 첫 프레임의 임펄스로 생성한다. 전체 프레임은 블록의 배수로 올림한다. 각 시나리오의 첫 실행(trial 0)은 워밍업으로 별도 기록한다. 나머지 trial들의 처리 시간 중앙값을 비교하고, 초기화 시간은 별도로 본다. 정확도는 모든 출력 샘플의 최대 절대 오차와 RMS 오차를 기록하며 최대 절대 오차 2e-5를 초기 허용값으로 사용한다. NaN 또는 무한대와 기준 초과는 실패로 보고한다. 이 허용값과 테스트 방식은 아직 Windows 측정으로 보정하지 않았다.
+입력은 채널별 주파수가 다른 두 사인 성분과 첫 프레임의 임펄스로 생성한다. 전체 프레임은 블록의 배수로 올림한다. 각 시나리오의 첫 실행(trial 0)은 워밍업으로 별도 기록한다. 나머지 trial들의 처리 시간 중앙값을 비교하고, 초기화 시간은 별도로 본다. 정확도는 모든 출력 샘플의 최대 절대 오차와 RMS 오차를 기록하며 최대 절대 오차 2e-5를 초기 허용값으로 사용한다. NaN 또는 무한대와 기준 초과는 실패로 보고한다. 순정 기준에서 워밍업을 포함한 30회가 이 허용값을 모두 통과했다.
 
 measurements.csv에는 샘플레이트, 채널 수, 블록·전체 프레임, 초기화·처리 시간, 단일 코어 실시간 사용률 환산치 및 정확도 결과가 남는다. metadata.json에는 소스 커밋과 작업트리 상태, CPU, 전원 구성, Windows 및 도구 버전과 관련 파일 해시가 남는다. 실행 명령 및 진단은 build-windows-logs에 기록된다. 같은 PC, 전원 구성, 샘플레이트, 채널 수, 블록, 시간과 반복 횟수를 유지한다. 예를 들어 44.1 kHz 모노·128 프레임과 96 kHz 스테레오·512 프레임을 별도 실행할 수 있다. 이 수치는 오프라인 처리 비용이며 오디오 장치의 전체 시스템 지연이나 CPU 사용량은 장치 검증에서 별도로 기록한다.
 
 ## NSIS 패키징 및 장치 검증
 
-1. 개발 검증용 설치 파일이 필요하면 [빌드 문서](WINDOWS-X64-BUILD.md)의 ANSI 플러그인을 설치 환경에 준비한 뒤 아래 명령으로 파일만 생성한다. 산출물은 Setup/EqualizerAPO-x64-1.4.2.exe다. 원본 NSIS 스크립트는 Benchmark를 포함하므로 이 파일은 내부 기준 검증에만 사용한다. 최종 사용자용 배포에는 Benchmark와 별도 기준 도구를 제외해야 한다.
+1. 원본 Setup64.nsi가 x64 Release 산출물, Editor 및 Setup/lib64를 참조하는 것을 확인했다. Setup.nsi는 ANSI 모드이며 NSISpcre·AccessControl·nsArray 및 NSISpcre.nsh·nsArray.nsh가 필요하다. [빌드 문서](WINDOWS-X64-BUILD.md)의 경로에 준비한 뒤 개발 검증용 파일만 생성한다. 산출물은 Setup/EqualizerAPO-x64-1.4.2.exe다. 원본 NSIS 스크립트는 Benchmark를 포함하므로 이 파일은 내부 기준 검증에만 사용한다. 최종 사용자용 배포에는 Benchmark와 별도 기준 도구를 제외해야 한다.
 
    ~~~powershell
    .\scripts\windows\Install-BuildDependencies.ps1 -Approved -IncludeInstaller
+   .\scripts\windows\Test-BuildEnvironment.ps1 -Target Installer -SdkVersion 10.0.26100.0
    .\scripts\windows\Build-OriginalX64.ps1 -Target Installer -SdkVersion 10.0.26100.0
    Get-FileHash .\Setup\EqualizerAPO-x64-1.4.2.exe -Algorithm SHA256
    ~~~
