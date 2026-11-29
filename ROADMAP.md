@@ -55,12 +55,15 @@
 - [x] Phase 3-1 독립 Win32 Manager, 단일 인스턴스, 트레이 및 숨겨진 메시지 창 구현
 - [x] Core Audio 알림 병합, 출력 목록, 읽기 전용 APO 상태 및 제한 로그 구현
 - [x] Manager 빌드 대상 및 Windows 검증 절차 작성
-- [ ] Manager Windows x64 빌드·트레이·단일 인스턴스·COM 종료 검증
+- [x] 초기 Manager Windows x64 빌드·실행·트레이 상태 조회 확인 (출력 20개, 장치 이름 조회 오류 발견)
+- [x] SDK 장치 이름 키, 활성 출력 한정 및 기본 출력 우선 표시 수정
+- [ ] 수정본 Windows 빌드·이름 표시·활성 출력 목록 비교, 단일 인스턴스 및 COM 정상 종료 검증
 - [ ] 자동 실행
 - [ ] Windows에서 장치 변경 감지 및 APO 읽기 전용 표시 확인
 - [ ] 설정 유지 및 복구
 - [ ] Windows에서 이벤트 병합 및 제한 로그 확인
-- [ ] 백그라운드 리소스 최적화
+- [x] 초기 Windows 메모리 스냅샷 기록 (Working Set 19.95 MiB, Private Bytes 2.84 MiB)
+- [ ] 수정본 유휴 CPU와 장시간 메모리 실측 및 백그라운드 리소스 최적화
 
 ## Phase 4. 사용자 인터페이스
 

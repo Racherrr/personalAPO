@@ -292,9 +292,11 @@ private:
 
     void refreshStatus(std::wstring reason)
     {
-        status_ = manager::readAudioStatus(enumerator_.Get());
+        auto snapshot = manager::readAudioStatus(enumerator_.Get());
+        status_ = std::move(snapshot.text);
         if (!notifications_) status_ += L"\n장치 알림 미수신 상태. 메뉴에서 새로 고침할 수 있습니다.";
         log(std::move(reason));
+        for (auto& diagnostic : snapshot.diagnostics) log(std::move(diagnostic));
     }
 
     void log(std::wstring text)

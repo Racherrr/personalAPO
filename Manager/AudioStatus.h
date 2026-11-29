@@ -3,8 +3,14 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <string>
+#include <vector>
 
 namespace manager
 {
-std::wstring readAudioStatus(IMMDeviceEnumerator* enumerator);
+struct AudioStatus
+{
+    std::wstring text;
+    std::vector<std::wstring> diagnostics;
+};
+AudioStatus readAudioStatus(IMMDeviceEnumerator* enumerator);
 }
