@@ -19,6 +19,11 @@
 
 #include "ResizingLineEdit.h"
 
+#include <QFontMetrics>
+#include <QMargins>
+#include <QStyle>
+#include <QStyleOptionFrame>
+
 ResizingLineEdit::ResizingLineEdit(QWidget* parent)
 	: EscapableLineEdit(parent)
 {

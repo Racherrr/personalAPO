@@ -19,6 +19,8 @@
 
 #include "VSTPluginFilterGUIDialog.h"
 
+#include <functional>
+
 #include <QPushButton>
 
 #include "ui_VSTPluginFilterGUIDialog.h"

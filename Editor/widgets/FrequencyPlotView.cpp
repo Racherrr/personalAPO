@@ -19,6 +19,12 @@
 
 #include "FrequencyPlotView.h"
 
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPalette>
+#include <QResizeEvent>
+#include <cmath>
+
 #include <QScrollBar>
 #include <QWheelEvent>
 #include <algorithm>

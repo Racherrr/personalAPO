@@ -19,6 +19,9 @@
 
 #include "GraphicEQFilterGUIScene.h"
 
+#include <QPainterPath>
+#include <cmath>
+
 #include <QGraphicsSceneMouseEvent>
 #include <QKeyEvent>
 #include <algorithm>

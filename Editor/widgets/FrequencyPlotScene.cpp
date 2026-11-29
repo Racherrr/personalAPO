@@ -19,6 +19,8 @@
 
 #include "FrequencyPlotScene.h"
 
+#include <cmath>
+
 #include "Editor/helpers/GUIHelper.h"
 #include "FrequencyPlotView.h"
 

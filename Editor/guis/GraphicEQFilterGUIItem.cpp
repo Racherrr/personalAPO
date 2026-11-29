@@ -18,6 +18,9 @@
 */
 
 #include "GraphicEQFilterGUIItem.h"
+
+#include <QPainterPath>
+
 #ifdef PERSONAL_APO_INLINE_EDITOR
 #include <QApplication>
 #include <QPalette>

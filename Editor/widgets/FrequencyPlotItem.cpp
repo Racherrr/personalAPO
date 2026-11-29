@@ -19,6 +19,8 @@
 
 #include "FrequencyPlotItem.h"
 
+#include <cmath>
+
 #include <QGraphicsScene>
 
 #include "FrequencyPlotScene.h"

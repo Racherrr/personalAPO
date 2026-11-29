@@ -18,6 +18,17 @@
 */
 
 #include "GraphicEQFilterGUI.h"
+
+#include <QEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QItemSelectionModel>
+#include <QSet>
+#include <QTableWidgetItem>
+#include <algorithm>
+#include <cfloat>
+
 #ifdef PERSONAL_APO_INLINE_EDITOR
 #include <QTimer>
 #endif

@@ -19,6 +19,8 @@
 
 #include "DelayFilterGUI.h"
 
+#include <cmath>
+
 #include "Editor/helpers/GUIHelper.h"
 #include "ui_DelayFilterGUI.h"
 

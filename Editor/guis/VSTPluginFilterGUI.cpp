@@ -18,10 +18,20 @@
 */
 
 #include <QAbstractEventDispatcher>
+#include <QColor>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QDir>
+#include <QLocale>
 #include <QMenu>
+#include <QPalette>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QStringList>
+
+#include <functional>
+
 #ifdef PERSONAL_APO_INLINE_EDITOR
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -29,8 +39,6 @@
 #include <QVBoxLayout>
 #include <cmath>
 #endif
-#include <QSettings>
-#include <QStringList>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -41,7 +49,6 @@
 #else
 #include "Editor/MainWindow.h"
 #endif
-#include "helpers/aeffectx.h"
 #include "helpers/StringHelper.h"
 #include "ui_VSTPluginFilterGUI.h"
 #include "VSTPluginFilterGUI.h"

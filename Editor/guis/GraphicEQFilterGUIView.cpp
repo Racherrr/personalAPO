@@ -19,6 +19,10 @@
 
 #include "GraphicEQFilterGUIView.h"
 
+#include <QPainter>
+#include <QPainterPath>
+#include <cmath>
+
 #include "Editor/helpers/GUIHelper.h"
 #include "GraphicEQFilterGUIScene.h"
 

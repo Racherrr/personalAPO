@@ -19,6 +19,10 @@
 
 #include "FrequencyPlotHRuler.h"
 
+#include <QPainterPath>
+#include <QWheelEvent>
+#include <cmath>
+
 #include <QMouseEvent>
 #include <QPainter>
 #include <algorithm>
