@@ -26,6 +26,7 @@
 - [x] 승인 후 TCLAP을 준비하는 설치 스크립트 작성
 - [x] x64 Release·Benchmark·NSIS 빌드 스크립트와 한국어 문서 작성
 - [ ] Windows 빌드 환경 구성 및 실환경 점검
+- [x] VS Build Tools·Qt·외부 라이브러리 설치 자동화 스크립트 확장
 - [ ] 의존성 설치 자동화 Windows 실행 검증
 - [ ] 빌드 자동화 Windows 실행 검증
 - [ ] 원본 프로그램 빌드

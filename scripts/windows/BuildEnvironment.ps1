@@ -1,6 +1,14 @@
 ﻿$PersonalApoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$TclapRevision = 'c7cbdcbc4d56560f73efc387d1f8cef07912f893'
-$TclapDirectory = Join-Path $PersonalApoRoot 'build-windows-deps\tclap-1.2.4'
+$DependencyRoot = Join-Path $PersonalApoRoot 'build-windows-deps'
+$TclapDirectory = Join-Path $DependencyRoot 'tclap-1.2.4'
+$NativeDependencies = @(
+    @{ Id='sndfile'; Name='libsndfile x64 (자동 준비 버전 1.2.2)'; Directory='libsndfile'; Legacy='libsndfile'
+       Files=@('include\sndfile.h','lib\sndfile.lib','include\sndfile.hh'); Headers='include'; Libraries='lib' }
+    @{ Id='fftw'; Name='FFTW 3 단정밀도 x64 (자동 준비 헤더 3.3.10)'; Directory='fftw'; Legacy='fftw'
+       Files=@('include\fftw3.h','lib\fftw3f.lib'); Headers='include'; Libraries='lib' }
+    @{ Id='muparserx'; Name='muParserX 3.0.1 x64 Release'; Directory='muparserx-3.0.1'; Legacy='muparserx_v3_0_1'
+       Files=@('parser\mpParser.h','lib64\muparserx.lib'); Headers='parser'; Libraries='lib64' }
+)
 
 function Assert-Windows {
     if ($env:OS -ne 'Windows_NT' -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
@@ -63,14 +71,14 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     $toolset = $null
     if ($vswhere) {
         $vsArgs = @('-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.Component.MSBuild',
-            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath')
+            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64','Microsoft.VisualStudio.Component.VC.ATL','-property','installationPath')
         $vs = & $vswhere @vsArgs | Select-Object -First 1
         if ($vs) {
             $devCmd = Find-File @("$vs\Common7\Tools\VsDevCmd.bat")
             $msbuild = Find-File @("$vs\MSBuild\Current\Bin\amd64\MSBuild.exe")
             $toolset = Get-ChildItem -LiteralPath "$vs\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -match '^14\.(3[0-9]|4[0-9])\.' -and
-                    (Test-Files $_.FullName @('bin\Hostx64\x64\cl.exe','bin\Hostx64\x64\link.exe')) } |
+                    (Test-Files $_.FullName @('bin\Hostx64\x64\cl.exe','bin\Hostx64\x64\link.exe', 'atlmfc\lib\x64\atls.lib')) } |
                 Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
         }
     }
@@ -85,23 +93,24 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
                 'um\x64\audiomediatypecrt.lib','um\x64\audioeng.lib','um\x64\wmcodecdspuuid.lib','ucrt\x64\ucrt.lib'))
         } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
 
-    # The original .vcxproj and .pro files name C:\Program Files explicitly.
-    $snd = 'C:\Program Files\libsndfile'
-    $fftw = 'C:\Program Files\fftw'
-    $mu = 'C:\Program Files\muparserx_v3_0_1'
     $tclap = $null
+    $vsReady = $msbuild -and $devCmd -and $toolset
     $rows = @(
-        [pscustomobject]@{ Name='Visual Studio 2022 / MSBuild'; Path=$msbuild; Mode='수동' }
-        [pscustomobject]@{ Name='VS 2022 개발 환경 (VsDevCmd)'; Path=$devCmd; Mode='수동' }
-        [pscustomobject]@{ Name='MSVC v143 x64'; Path=$toolset.FullName; Mode='수동' }
-        [pscustomobject]@{ Name="Windows SDK 10.0 x64 (APO 라이브러리 포함, 요청 버전: $SdkVersion)"; Path=$sdk.FullName; Mode='수동' }
-        [pscustomobject]@{ Name='libsndfile x64 (버전 미고정, sndfile.h / sndfile.lib)'; Path=$(if (Test-Files $snd @('include\sndfile.h','lib\sndfile.lib')) { $snd }); Mode='수동'; Expected=$snd }
-        [pscustomobject]@{ Name='FFTW 3 단정밀도 x64 (세부 버전 미고정, fftw3.h / fftw3f.lib)'; Path=$(if (Test-Files $fftw @('include\fftw3.h','lib\fftw3f.lib')) { $fftw }); Mode='수동'; Expected=$fftw }
-        [pscustomobject]@{ Name='muParserX 3.0.1 x64 Release (mpParser.h / muparserx.lib)'; Path=$(if (Test-Files $mu @('parser\mpParser.h','lib64\muparserx.lib')) { $mu }); Mode='수동'; Expected=$mu }
+        [pscustomobject]@{ Id='vs'; Name='VS 2022 Build Tools / MSBuild / VsDevCmd / MSVC v143 x64'; Path=$(if ($vsReady) { "$msbuild | $($toolset.Name)" }); Mode='승인 후 자동 (관리자 권한)' }
+        [pscustomobject]@{ Id='sdk'; Name="Windows SDK 10.0 x64 (APO 포함, 요청 버전: $SdkVersion)"; Path=$sdk.FullName; Mode='수동 (기존 SDK 재사용)' }
     )
+    $nativePaths = @{}
+    foreach ($dependency in $NativeDependencies) {
+        $local = Join-Path $DependencyRoot $dependency.Directory
+        $legacy = Join-Path 'C:\Program Files' $dependency.Legacy
+        $path = if (Test-Files $local $dependency.Files) { $local }
+                elseif (Test-Files $legacy $dependency.Files) { $legacy }
+        $nativePaths[$dependency.Id] = $path
+        $rows += [pscustomobject]@{ Id=$dependency.Id; Name=$dependency.Name; Path=$path; Mode='승인 후 자동'; Expected=$local }
+    }
     if ($Target -in 'Benchmark','Installer') {
         $tclap = Get-TclapHeader
-        $rows += [pscustomobject]@{ Name='TCLAP 1.2.4 헤더'; Path=$tclap; Mode='승인 후 자동 (Git 필요)' }
+        $rows += [pscustomobject]@{ Id='tclap'; Name='TCLAP 1.2.4 헤더'; Path=$tclap; Mode='승인 후 자동 (Git 필요)' }
     }
 
     $qt = $null
@@ -110,7 +119,7 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     if ($Target -ne 'Benchmark') {
         $qmakeOnPath = Get-Command qmake.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         $qtRoots = if ($QtRoot) { @($QtRoot) } else {
-            @($env:QT_ROOT, $env:QTDIR, 'C:\Qt\6.7.2\msvc2022_64',
+            @($env:QT_ROOT, $env:QTDIR, 'C:\Qt\6.7.2\msvc2022_64', (Join-Path $DependencyRoot 'qt-6.7.2-msvc2022_64'),
                 $(if ($qmakeOnPath) { Split-Path (Split-Path $qmakeOnPath.Source) }))
         }
         foreach ($candidate in $qtRoots) {
@@ -125,22 +134,22 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
             }
         }
         $integrationPaths = if ($QtMsBuild) { @($QtMsBuild) } else {
-            @($env:QtMsBuild, "$env:LOCALAPPDATA\QtMsBuild",
+            @($env:QtMsBuild, "$env:LOCALAPPDATA\QtMsBuild", (Join-Path $DependencyRoot 'qt-msbuild-3.3.1'),
                 (Join-Path $PersonalApoRoot 'DeviceSelector\QtMsBuild'),
                 (Join-Path $PersonalApoRoot 'UpdateChecker\QtMsBuild'))
         }
         foreach ($candidate in $integrationPaths) {
-            if (Test-Files $candidate @('qt.props','qt.targets','qt_defaults.props')) {
+            if (Test-Files $candidate @('Qt.props','qt.targets','qt_defaults.props','qt_tasks.targets')) {
                 $qtIntegration = (Resolve-Path -LiteralPath $candidate).Path
                 break
             }
         }
-        $jom = Find-File @($env:JOM_EXE, 'C:\Qt\Tools\QtCreator\bin\jom\jom.exe',
+        $jom = Find-File @($env:JOM_EXE, 'C:\Qt\Tools\QtCreator\bin\jom\jom.exe', (Join-Path $DependencyRoot 'jom-1.1.3\jom.exe'),
             (Get-Command jom.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)
         $rows += @(
-            [pscustomobject]@{ Name='Qt 6.7.2 MSVC x64 (Core / Gui / Widgets / Network)'; Path=$qt; Mode='수동' }
-            [pscustomobject]@{ Name='Qt/MSBuild (Qt VS Tools의 빌드 통합 파일)'; Path=$qtIntegration; Mode='수동' }
-            [pscustomobject]@{ Name='jom (버전 미고정)'; Path=$jom; Mode='수동' }
+            [pscustomobject]@{ Id='qt'; Name='Qt 6.7.2 MSVC x64 (Core / Gui / Widgets / Network)'; Path=$qt; Mode='승인 후 자동' }
+            [pscustomobject]@{ Id='qtmsbuild'; Name='Qt/MSBuild (Qt VS Tools의 빌드 통합 파일)'; Path=$qtIntegration; Mode='승인 후 자동' }
+            [pscustomobject]@{ Id='jom'; Name='jom (자동 준비 버전 1.1.3)'; Path=$jom; Mode='승인 후 자동' }
         )
     }
 
@@ -150,16 +159,16 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
             "$env:ProgramFiles\NSIS\makensis.exe",
             (Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)
         $nsisRoot = if ($nsis) { Split-Path $nsis }
-        $rows += [pscustomobject]@{ Name='NSIS makensis (버전 미고정)'; Path=$nsis; Mode='수동' }
+        $rows += [pscustomobject]@{ Id='nsis'; Name='NSIS makensis (자동 준비 버전 3.10)'; Path=$nsis; Mode='선택 자동 (관리자 권한)' }
         foreach ($plugin in 'NSISpcre','AccessControl','nsArray') {
             $pluginPath = if ($nsisRoot) { Find-File @("$nsisRoot\Plugins\x86-ansi\$plugin.dll") }
             if ($plugin -in 'NSISpcre','nsArray' -and
                 !(Test-Files $nsisRoot @("Include\$plugin.nsh"))) { $pluginPath = $null }
-            $rows += [pscustomobject]@{ Name="NSIS $plugin (x86 ANSI, 버전 미고정)"; Path=$pluginPath; Mode='수동' }
+            $rows += [pscustomobject]@{ Id=$plugin; Name="NSIS $plugin (x86 ANSI, 버전 미고정)"; Path=$pluginPath; Mode='선택 수동' }
         }
     }
     return [pscustomobject]@{
-        Checks=$rows; DevCmd=$devCmd; MSBuild=$msbuild; Toolset=$toolset.Name; Sdk=$sdk.Name
+        Checks=$rows; NativePaths=$nativePaths; DevCmd=$devCmd; MSBuild=$msbuild; Toolset=$toolset.Name; Sdk=$sdk.Name
         Qt=$qt; QtMsBuild=$qtIntegration; Jom=$jom; TclapHeader=$tclap; Nsis=$nsis
     }
 }

@@ -19,6 +19,14 @@ $before = [Environment]::GetEnvironmentVariables('Process')
 Push-Location $PersonalApoRoot
 try {
     Import-VisualStudioEnvironment $config $log
+    foreach ($dependency in $NativeDependencies) {
+        $path = $config.NativePaths[$dependency.Id]
+        $headers = Join-Path $path $dependency.Headers
+        $libraries = Join-Path $path $dependency.Libraries
+        # CL and LINK prepend these options for MSBuild and qmake/JOM.
+        $env:CL = ('/I"{0}" {1}' -f $headers, $env:CL)
+        $env:LINK = ('/LIBPATH:"{0}" {1}' -f $libraries, $env:LINK)
+    }
     $arguments = @('EqualizerAPO.sln','/m','/nr:false','/p:Configuration=Release','/p:Platform=x64',
         "/p:WindowsTargetPlatformVersion=$($config.Sdk)", "/p:VCToolsVersion=$($config.Toolset)")
     if ($config.TclapHeader) {
