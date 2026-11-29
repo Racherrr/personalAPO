@@ -32,8 +32,8 @@ MSBuild 산출물은 x64\Release, Editor는 build-Editor-Desktop_Qt_6_7_2_MSVC20
 | 항목 | 준비 방식 및 출처 |
 | --- | --- |
 | VS 2022 Build Tools | 이미 충분한 VS 2022 설치가 있으면 재사용한다. 필요 시 Microsoft의 서명된 17.x 부트스트래퍼로 MSBuild, C++ Core Build Tools, MSVC v143 x64/x86, ATL을 추가한다. 기존 Build Tools는 필요한 구성 요소만 추가하며 Windows SDK 설치 옵션은 전달하지 않는다. 17.x 서비스 채널의 서명과 실행 파일 SHA-256을 로그에 남긴다. [Microsoft Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) |
-| Qt 6.7.2 MSVC2022 x64 | Qt 공식 온라인 저장소의 Updates.xml에서 해당 키트의 QtBase 아카이브를 골라 공식 SHA-256과 비교한 뒤 Windows tar.exe로 푼다. qmake 버전과 타깃 아키텍처를 확인한다. Qt Creator와 Python 설치는 필요하지 않다. [Qt 공식 저장소](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/) |
-| Qt/MSBuild 3.3.1, jom 1.1.3 | 공식 ZIP과 SHA-256을 내려받아 저장소 안에 푼다. VSIX나 IDE는 설치하지 않는다. [Qt VS Tools](https://download.qt.io/official_releases/vsaddin/) · [jom](https://download.qt.io/official_releases/jom/) |
+| Qt 6.7.2 MSVC x64 | 6.7.2의 공식 x64 QtBase 패키지 이름은 win64_msvc2019_64다. 기존 조회는 win64_msvc2022_64만 찾았으므로 이 패키지를 선택할 수 없었다. 공식 6.7.2 아카이브 URL과 게시된 SHA-256을 고정하고, Windows tar.exe로 푼 뒤 qmake 버전과 아키텍처를 확인한다. personalAPO는 VS 2022의 v143으로 빌드하며 MSVC v142와 v143의 바이너리 호환성을 활용한다. [QtBase 파일 및 SHA-256](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtbase-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) · [Microsoft 바이너리 호환성](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017?view=msvc-170) |
+| Qt/MSBuild 3.3.1, jom 1.1.3 | 공식 ZIP의 URL과 게시된 SHA-256을 고정해 검증한 뒤 저장소 안에 푼다. [Qt/MSBuild 파일 및 SHA-256](https://download.qt.io/official_releases/vsaddin/3.3.1/qt-vsaddin-msbuild-3.3.1.zip.mirrorlist) · [jom 파일 및 SHA-256](https://download.qt.io/official_releases/jom/jom_1_1_3.zip.mirrorlist) |
 | libsndfile 1.2.2 | 공식 소스의 고정 커밋에서 sndfile.h와 sndfile.hh를 받는다. [libsndfile](https://github.com/libsndfile/libsndfile/tree/72f6af15e8f85157bd622ed45b979025828b7001) |
 | FFTW 3.3.10 헤더 | 공식 소스의 고정 커밋에서 단정밀도 API를 선언한 fftw3.h를 받는다. 번들 FFTW DLL의 내부 버전 문자열은 3.3.9-sse2-avx다. 아래 시험 링크로 사용하는 심볼을 확인한다. [FFTW](https://github.com/FFTW/fftw3/tree/7184fc796279cfa70e4ba62519ac2938054584e6) |
 | muParserX 3.0.1 | upstream 커밋의 버전 정의를 확인하고, 샘플과 테스트를 제외한 파서 소스를 v143 x64 Release, Unicode, /MD로 빌드해 정적 muparserx.lib를 준비한다. 원본 소스의 문장 구분자 동작을 유지하기 위해 3.0.1을 사용한다. [muParserX](https://github.com/beltoforion/muparserx/tree/06b928eedaaf0306b8dc010573436d4e62fa4875) |
@@ -44,17 +44,17 @@ MSBuild 산출물은 x64\Release, Editor는 build-Editor-Desktop_Qt_6_7_2_MSVC20
 
 ## 수동 설치와 오류 확인
 
-- Windows SDK 또는 Git이 누락된 환경에서는 공식 설치 관리자로 먼저 준비한다. Windows에 기본 tar.exe가 없거나 Qt 공식 SHA-256을 얻을 수 없는 환경에서는 Qt SDK와 도구를 공식 배포처에서 설치한다. 출처 검증에 실패한 아카이브는 자동 설치를 중단한다. [Windows SDK](https://developer.microsoft.com/windows/downloads/windows-sdk/) · [Git for Windows](https://git-scm.com/download/win) · [Qt 설치 관리자](https://www.qt.io/download-qt-installer-oss)
+- Windows SDK 또는 Git이 누락된 환경에서는 공식 설치 관리자로 먼저 준비한다. Windows에 기본 tar.exe가 없거나 공식 아카이브 서버에 접속할 수 없는 환경에서는 Qt SDK와 도구를 공식 배포처에서 설치한다. 출처 검증에 실패한 아카이브는 자동 설치를 중단한다. [Windows SDK](https://developer.microsoft.com/windows/downloads/windows-sdk/) · [Git for Windows](https://git-scm.com/download/win) · [Qt 설치 관리자](https://www.qt.io/download-qt-installer-oss)
 - **Installer 전용 수동 항목**은 NSISpcre, AccessControl, nsArray 플러그인이다. 원본 Setup.nsi가 ANSI 모드를 사용하므로 DLL은 NSIS의 Plugins\x86-ansi에, NSISpcre.nsh와 nsArray.nsh는 Include에 배치한다. 이 플러그인들의 배포 버전과 체크섬은 원본에서 고정되어 있지 않다. [NSISpcre](https://nsis.sourceforge.io/NSISpcre_plug-in) · [AccessControl](https://nsis.sourceforge.io/AccessControl_plug-in) · [nsArray](https://nsis.sourceforge.io/Arrays_in_NSIS)
-- 자동 준비 파일은 build-windows-deps에, 실행별 로그는 build-windows-logs에 남는다. 원본이 지정하는 C:\Program Files 아래 의존성 경로도 검사한다. 빌드 스크립트는 선택한 헤더·라이브러리 위치를 빌드 프로세스에 전달한다. Qt 또는 도구를 다른 곳에 설치했다면 QT_ROOT, QtMsBuild, JOM_EXE, MAKENSIS_EXE를 설정할 수 있다. 점검과 빌드에는 -QtRoot 및 -QtMsBuild 인자도 사용할 수 있다.
+- 자동 준비 파일은 build-windows-deps에, 실행별 로그는 build-windows-logs에 남는다. 다운로드 실패 시 URL, HTTP 상태와 오류 상세가 기록된다. 중단 후 같은 -Approved 명령을 재실행하면 준비된 구성 요소와 SHA-256이 일치하는 캐시를 재사용한다. 원본이 지정하는 C:\Program Files 아래 의존성 경로도 검사한다. 빌드 스크립트는 선택한 헤더·라이브러리 위치를 빌드 프로세스에 전달한다. Qt 또는 도구를 다른 곳에 설치했다면 QT_ROOT, QtMsBuild, JOM_EXE, MAKENSIS_EXE를 설정할 수 있다. 점검과 빌드에는 -QtRoot 및 -QtMsBuild 인자도 사용할 수 있다.
 - Windows용 PowerShell 실행 정책은 스크립트가 변경하지 않는다. 스크립트를 다운로드받아 실행이 차단된 경우 먼저 파일 출처를 확인한다. Build Tools 오류는 설치 로그와 Windows TEMP의 dd_setup 로그를 함께 확인한다. 같은 저장소에서 설치나 빌드를 동시에 실행하지 않는다.
 
 ## 라이선스와 참고 범위
 
 Equalizer APO의 GPL 및 기존 저작권 표시를 보존한다. libsndfile은 LGPL-2.1-or-later, FFTW는 GPL-2.0-or-later 또는 상용 라이선스, 이 버전의 muParserX는 BSD-2-Clause, TCLAP은 MIT다. Qt는 모듈별 LGPLv3·GPL 및 상용 조건을 확인한다. Qt VS Tools는 GPL-3.0-only에 Qt GPL 예외를 적용하거나 상용 조건을 사용한다. jom은 LGPL 계열이며 실제 배포본의 COPYING을 확인한다. VS·SDK는 Microsoft 약관을, NSIS 본체와 플러그인은 각각의 배포 조건을 확인한다. [Qt 라이선스](https://doc.qt.io/qt-6/licensing.html) · [Qt VS Tools 소스](https://github.com/qt-labs/vstools/tree/v3.3.1) · [NSIS 라이선스](https://nsis.sourceforge.io/License)
 
-EqualizerAPO-XT에서 의존성 취득과 빌드를 분리하고, Qt 저장소 메타데이터와 검증된 자산으로 설치하는 방식을 참고했다. personalAPO는 원본 프로젝트 파일과 기존 배포 DLL에 맞춰 독립적으로 구현했다. [XT 로컬 의존성 문서](https://github.com/115dkk/EqualizerAPO-XT/blob/a778520f324158857d173bb60ca8278815a2e3a9/docs/LocalDependencySetup.md)
+EqualizerAPO-XT에서 의존성 취득과 빌드를 분리하고, Qt 저장소 메타데이터와 검증된 자산으로 설치하는 방식을 참고했다. aqtinstall의 패키지 이름과 아카이브 경로 구성 방식도 확인했다. 고정 버전 세 파일은 공식 SHA-256을 직접 고정할 수 있어 aqtinstall과 Python을 설치 의존성에 추가하지 않았다. [aqtinstall 아카이브 선택 구현](https://github.com/miurahr/aqtinstall/blob/4c759852b1108cc801d8e24979136b895b5155d4/aqt/archives.py) [XT 로컬 의존성 문서](https://github.com/115dkk/EqualizerAPO-XT/blob/a778520f324158857d173bb60ca8278815a2e3a9/docs/LocalDependencySetup.md)
 
 ## 검증 상태
 
-Windows 실환경에서 SDK 10.0.26100.0 x64를 탐지한 결과가 공유되었다. 확장 스크립트의 UAC 승인, Qt 아카이브 추출, MSVC 시험 링크와 muParserX 빌드, 재부팅 후 재개, 원본 프로그램 빌드 및 NSIS 패키징은 Windows에서 추가 검증이 필요하다.
+Windows 실환경에서 VS 2022 Build Tools 설치, MSVC v143 14.44.35207 동작, SDK 10.0.26100.0 재사용, libsndfile·FFTW 시험 링크, muParserX 3.0.1 x64 Release 빌드까지 완료되었다. 수정된 Qt 다운로드·추출, Qt/MSBuild·jom 설치, 재실행 후 최종 점검, 원본 프로그램 빌드 및 NSIS 패키징은 Windows에서 추가 검증이 필요하다.

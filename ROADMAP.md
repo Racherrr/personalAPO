@@ -27,7 +27,9 @@
 - [x] x64 Release·Benchmark·NSIS 빌드 스크립트와 한국어 문서 작성
 - [ ] Windows 빌드 환경 구성 및 실환경 점검
 - [x] VS Build Tools·Qt·외부 라이브러리 설치 자동화 스크립트 확장
-- [ ] 의존성 설치 자동화 Windows 실행 검증
+- [x] Windows에서 VS Build Tools·기존 SDK·libsndfile·FFTW·muParserX 준비 확인
+- [x] QtBase·Qt/MSBuild·jom 공식 배포 경로 및 SHA-256 확인
+- [ ] 수정된 Qt·Qt/MSBuild·jom 설치와 재개 흐름의 Windows 실행 검증
 - [ ] 빌드 자동화 Windows 실행 검증
 - [ ] 원본 프로그램 빌드
 - [ ] 원본 음향 처리 및 장치 관리 검증
