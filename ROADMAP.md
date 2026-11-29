@@ -59,13 +59,17 @@
 - [x] SDK 장치 이름 키, 활성 출력 한정 및 기본 출력 우선 표시 수정
 - [x] c3d9627 Windows x64 Release 빌드 (경고·오류 0, 2.36초), 이름·활성 출력 2개·기본 장치 순서·APO 미설치 표시 확인
 - [x] Phase 3-2 활성 입력·출력 목록 및 Endpoint ID 기반 상태 추적 구현
-- [ ] Phase 3-2 Windows 빌드·입출력 갱신·장치별 APO 표시, 단일 인스턴스 및 COM 정상 종료 검증
+- [x] Phase 3-2 Windows 빌드·실행, 활성 출력 2개·입력 1개, 기본 장치 우선 및 장치별 APO 슬롯·전역 미설치 표시 확인
+- [x] Phase 3-2 Windows 60초 유휴 측정 (한 코어 기준 CPU 0%, Working Set 19.27 → 19.23 MiB, Private Bytes 2.65 → 2.59 MiB)
+- [x] Phase 3-3 Endpoint ID 기반 적용 대상 저장 및 읽기 전용 Dry-run 판단 구현
+- [ ] Phase 3-3 Windows 빌드·설정 재로드·재연결·설치 환경 Dry-run 확인
+- [ ] Windows 단일 인스턴스 및 COM 정상 종료 검증
 - [ ] 자동 실행
 - [ ] Windows에서 장치 변경 감지 및 APO 읽기 전용 표시 확인
 - [ ] 설정 유지 및 복구
 - [ ] Windows에서 이벤트 병합 및 제한 로그 확인
 - [x] 초기 Windows 메모리 스냅샷 기록 (Working Set 19.95 MiB, Private Bytes 2.84 MiB)
-- [ ] 수정본 유휴 CPU와 장시간 메모리 실측 및 백그라운드 리소스 최적화
+- [ ] 후속 수정본 유휴 CPU와 장시간 메모리 실측 및 백그라운드 리소스 최적화
 
 ## Phase 4. 사용자 인터페이스
 

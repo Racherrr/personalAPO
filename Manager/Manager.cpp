@@ -1,11 +1,14 @@
 #include "AudioStatus.h"
+#include "TargetSettings.h"
 
 #include <objbase.h>
 #include <shellapi.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <atomic>
 #include <cwchar>
 #include <deque>
+#include <iterator>
 #include <new>
 #include <utility>
 
@@ -19,6 +22,8 @@ constexpr UINT AudioMessage = WM_APP + 1;
 constexpr UINT TrayMessage = WM_APP + 2;
 constexpr UINT TrayId = 1;
 constexpr UINT_PTR AudioTimer = 1;
+constexpr UINT_PTR RecoveryTimer = 2;
+constexpr UINT FirstTargetCommand = 100;
 constexpr UINT MergeIntervalMs = 250;
 constexpr size_t LogLimit = 32;
 
@@ -74,6 +79,44 @@ private:
     std::atomic<unsigned> pending_{0};
 };
 
+const wchar_t* directionLabel(manager::Direction direction)
+{
+    return direction == manager::Direction::input ? L"입력" : L"출력";
+}
+
+const manager::EndpointList& devicesFor(const manager::AudioStatus& status, manager::Direction direction)
+{
+    return direction == manager::Direction::input ? status.inputs : status.outputs;
+}
+
+std::wstring describeDecision(manager::Decision decision)
+{
+    using namespace manager;
+    switch (decision.state)
+    {
+    case DryRunState::excluded: return L"적용 대상 아님";
+    case DryRunState::disconnected: return L"활성 연결 없음";
+    case DryRunState::notInstalled: return L"APO 전역 미설치";
+    case DryRunState::registrationPartial: return L"APO 전역 등록 불완전";
+    case DryRunState::unreadable: return L"조회 실패 또는 확인 불가";
+    case DryRunState::registered: return L"등록·장치 연결·설정 파일 존재 확인";
+    case DryRunState::recheck:
+    case DryRunState::candidate:
+        break;
+    }
+    std::wstring text = decision.state == DryRunState::candidate ? L"복구 필요 후보" : L"이상 감지 · 재확인 대기";
+    if (decision.faults & SlotMissing) text += L" / 장치 APO 슬롯 연결 없음";
+    if (decision.faults & ConfigMissing) text += L" / 설정 파일 없음";
+    return text;
+}
+
+struct TargetAssessment
+{
+    manager::Target target;
+    manager::RecoveryCheck check;
+    std::optional<manager::Decision> shown;
+};
+
 class Manager
 {
 public:
@@ -95,6 +138,7 @@ public:
             DestroyWindow(window_);
             return 1;
         }
+        if (!settings_.load(targets_)) log(L"적용 대상 설정을 읽을 수 없어 편집을 중지했습니다.");
         startNotifications();
         refreshStatus(L"초기 상태 확인");
 
@@ -147,6 +191,11 @@ private:
             {
                 KillTimer(window_, AudioTimer);
                 processChanges();
+            }
+            else if (wParam == RecoveryTimer)
+            {
+                KillTimer(window_, RecoveryTimer);
+                refreshStatus({});
             }
             return 0;
         case TrayMessage:
@@ -218,6 +267,7 @@ private:
         AppendMenuW(menu, MF_STRING, ShowStatus, L"장치 및 APO 상태");
         AppendMenuW(menu, MF_STRING, Refresh, L"상태 새로 고침");
         AppendMenuW(menu, MF_STRING, ShowLog, L"최근 이벤트");
+        const auto choices = appendTargetMenu(menu);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, Quit, L"종료");
         POINT point{};
@@ -243,6 +293,67 @@ private:
             MessageBoxW(window_, text.c_str(), L"personalAPO Manager - 최근 이벤트", MB_OK);
         }
         else if (command == Quit) PostMessageW(window_, WM_CLOSE, 0, 0);
+        else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
+            toggleTarget(choices[command - FirstTargetCommand]);
+    }
+
+    std::vector<manager::Target> appendTargetMenu(HMENU menu) const
+    {
+        using namespace manager;
+        std::vector<Target> choices;
+        if (!settings_.loaded())
+        {
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"APO 적용 대상 (설정 읽기 실패)");
+            return choices;
+        }
+        const HMENU submenu = CreatePopupMenu();
+        if (!submenu) return choices;
+        auto add = [&](const Target& target, const std::wstring& name)
+        {
+            const auto id = target.id.size() > 38 ? target.id.substr(target.id.size() - 38) : target.id;
+            const auto caption = std::wstring(directionLabel(target.direction)) + L" " + name + L" [" + id + L"]";
+            std::wstring escaped;
+            for (wchar_t ch : caption)
+            {
+                if (ch == L'&') escaped += L'&';
+                escaped += ch == L'\t' || ch == L'\n' || ch == L'\r' ? L' ' : ch;
+            }
+            const bool selected = std::find(targets_.begin(), targets_.end(), target) != targets_.end();
+            if (AppendMenuW(submenu, MF_STRING | (selected ? MF_CHECKED : MF_UNCHECKED),
+                    FirstTargetCommand + choices.size(), escaped.c_str()))
+                choices.push_back(target);
+        };
+        for (const auto direction : {Direction::output, Direction::input})
+            for (const auto& device : devicesFor(latest_, direction).active)
+                add({direction, device.id}, device.name.empty() ? L"이름 미확인" : device.name);
+        for (const auto& target : targets_)
+            if (std::find(choices.begin(), choices.end(), target) == choices.end())
+                add(target, L"활성 목록에 없음");
+        if (choices.empty()) AppendMenuW(submenu, MF_STRING | MF_GRAYED, 0, L"선택할 장치 없음");
+        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), L"APO 적용 대상 (Dry-run)"))
+        {
+            DestroyMenu(submenu);
+            choices.clear();
+        }
+        return choices;
+    }
+
+    void toggleTarget(const manager::Target& target)
+    {
+        auto next = targets_;
+        const auto existing = std::find(next.begin(), next.end(), target);
+        const bool enabling = existing == next.end();
+        if (enabling) next.push_back(target);
+        else next.erase(existing);
+        if (next.size() > manager::TargetLimit || !settings_.save(next))
+        {
+            log(L"적용 대상 저장 실패 또는 대상 수 제한 초과");
+            MessageBoxW(window_, L"적용 대상을 저장하지 못했습니다. 최근 이벤트와 설정 파일을 확인하십시오.",
+                AppName, MB_OK | MB_ICONWARNING);
+            return;
+        }
+        targets_ = std::move(next);
+        refreshStatus(enabling ? L"APO 적용 의도 저장" : L"APO 적용 의도 해제");
     }
 
     void startNotifications()
@@ -267,6 +378,7 @@ private:
     void stopNotifications()
     {
         KillTimer(window_, AudioTimer);
+        KillTimer(window_, RecoveryTimer);
         if (notifications_)
         {
             notifications_.Get()->detach();
@@ -288,6 +400,7 @@ private:
     {
         auto snapshot = manager::readAudioStatus(enumerator_.Get());
         status_ = manager::formatAudioStatus(snapshot);
+        updateRecovery(snapshot);
         if (!notifications_) status_ += L"\n장치 알림 미수신 상태. 메뉴에서 새로 고침할 수 있습니다.";
         if (!reason.empty()) log(std::move(reason));
 
@@ -327,6 +440,53 @@ private:
             for (const auto& diagnostic : snapshot.diagnostics) log(diagnostic);
             lastDiagnostics_ = std::move(snapshot.diagnostics);
         }
+        latest_ = std::move(snapshot);
+    }
+
+    void updateRecovery(const manager::AudioStatus& snapshot)
+    {
+        using namespace manager;
+        assessments_.erase(std::remove_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
+            return std::find(targets_.begin(), targets_.end(), entry.target) == targets_.end();
+        }), assessments_.end());
+
+        status_ += L"\n\nAPO 적용 대상 · Dry-run";
+        if (!settings_.loaded()) status_ += L"\n  적용 대상 설정을 읽을 수 없어 판단 및 편집 중지";
+        else if (targets_.empty()) status_ += L"\n  지정된 대상 없음 (모든 장치 판단 제외)";
+        const auto now = GetTickCount64();
+        unsigned nextDelay = 0;
+        for (const auto& target : targets_)
+        {
+            auto assessment = std::find_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
+                return entry.target == target;
+            });
+            if (assessment == assessments_.end())
+            {
+                assessments_.push_back({target, {}, {}});
+                assessment = std::prev(assessments_.end());
+            }
+            const auto& list = devicesFor(snapshot, target.direction);
+            const auto device = std::find_if(list.active.begin(), list.active.end(), [&](const auto& entry) {
+                return entry.id == target.id;
+            });
+            const bool active = device != list.active.end();
+            const auto connection = active ? Presence::found : (list.complete ? Presence::missing : Presence::unknown);
+            const auto slot = active ? device->apoBinding : Presence::unknown;
+            const auto decision = assessment->check.observe(assessRecovery(true, connection,
+                snapshot.registration, slot, snapshot.config), now);
+            const std::wstring name = active && !device->name.empty() ? device->name : target.id;
+            const auto line = std::wstring(directionLabel(target.direction)) + L" " + name + L": " + describeDecision(decision);
+            status_ += L"\n  " + line;
+            if (!assessment->shown || !(*assessment->shown == decision)) log(L"Dry-run " + line);
+            assessment->shown = decision;
+
+            const auto delay = assessment->check.remainingMs(now);
+            if (delay && (!nextDelay || delay < nextDelay)) nextDelay = delay;
+        }
+        if (!targets_.empty()) status_ += L"\n  목록에 없는 장치는 판단 제외";
+        KillTimer(window_, RecoveryTimer);
+        if (nextDelay && !SetTimer(window_, RecoveryTimer, nextDelay, nullptr))
+            log(L"Dry-run 재확인 타이머를 설정하지 못했습니다.");
     }
 
     void log(std::wstring text)
@@ -350,6 +510,10 @@ private:
     std::wstring registrationAndConfig_;
     std::vector<std::wstring> lastDiagnostics_;
     std::deque<std::wstring> log_;
+    manager::TargetSettings settings_;
+    std::vector<manager::Target> targets_;
+    std::vector<TargetAssessment> assessments_;
+    manager::AudioStatus latest_;
 };
 }
 

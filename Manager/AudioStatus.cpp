@@ -136,15 +136,15 @@ Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow)
     return unknown ? Presence::unknown : Presence::missing;
 }
 
-std::wstring configStatus()
+std::wstring configStatus(Presence& state)
 {
     wchar_t path[32768]{};
     DWORD size = sizeof(path);
     const auto result = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\EqualizerAPO", L"ConfigPath",
         RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, path, &size);
-    if (result != ERROR_SUCCESS) return label(presence(result));
+    if (result != ERROR_SUCCESS) { state = presence(result); return label(state); }
     std::wstring file(path);
-    if (file.empty()) return L"경로 없음";
+    if (file.empty()) { state = Presence::missing; return L"경로 없음"; }
     // Keep automatic file checks on local drives.
     if (file.size() < 3 || file[1] != L':' || (file[2] != L'\\' && file[2] != L'/')) return L"경로 확인 제한";
     const auto drive = GetDriveTypeW(file.substr(0, 3).c_str());
@@ -152,8 +152,9 @@ std::wstring configStatus()
     if (file.back() != L'\\' && file.back() != L'/') file += L'\\';
     file += L"config.txt";
     const DWORD attributes = GetFileAttributesW(file.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES) return label(presence(GetLastError()));
-    return attributes & FILE_ATTRIBUTE_DIRECTORY ? L"파일 없음" : L"파일 존재 (내용 미검증)";
+    if (attributes == INVALID_FILE_ATTRIBUTES) { state = presence(GetLastError()); return label(state); }
+    state = attributes & FILE_ATTRIBUTE_DIRECTORY ? Presence::missing : Presence::found;
+    return state == Presence::missing ? L"파일 없음" : L"파일 존재 (내용 미검증)";
 }
 
 template<class Note>
@@ -274,10 +275,10 @@ manager::AudioStatus manager::readAudioStatus(IMMDeviceEnumerator* enumerator)
     appendRegistration(L"Post-mix", EQUALIZERAPO_POST_MIX_GUID);
     text += L"\nAPO 등록 상태: ";
     if (registrationUnknown) text += L"조회 실패 또는 접근 제한";
-    else if (registrations == 0) text += L"미설치 (등록 키 없음)";
-    else if (registrations == 4) text += L"등록 키 확인됨";
-    else text += L"일부 등록 키만 확인됨";
-    text += L"\nconfig.txt: " + configStatus();
+    else if (registrations == 0) { snapshot.registration = Registration::absent; text += L"미설치 (등록 키 없음)"; }
+    else if (registrations == 4) { snapshot.registration = Registration::present; text += L"등록 키 확인됨"; }
+    else { snapshot.registration = Registration::partial; text += L"일부 등록 키만 확인됨"; }
+    text += L"\nconfig.txt: " + configStatus(snapshot.config);
     text += L"\n\n실제 음향 처리 상태: 미검증";
     if (omittedDiagnostics)
         snapshot.diagnostics.push_back(L"이 상태 조회에서 추가 오류 " + std::to_wstring(omittedDiagnostics) + L"건 생략");

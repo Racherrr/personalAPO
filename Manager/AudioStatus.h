@@ -2,7 +2,7 @@
 
 #include <windows.h>
 #include <mmdeviceapi.h>
-#include "DeviceState.h"
+#include "Recovery.h"
 
 namespace manager
 {
@@ -11,6 +11,8 @@ struct AudioStatus
     EndpointList outputs;
     EndpointList inputs;
     std::wstring registrationAndConfig;
+    Registration registration{Registration::unknown};
+    Presence config{Presence::unknown};
     std::vector<std::wstring> diagnostics;
 };
 AudioStatus readAudioStatus(IMMDeviceEnumerator* enumerator);
