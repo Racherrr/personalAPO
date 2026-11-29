@@ -1,0 +1,224 @@
+#include "ApoConfig.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <cmath>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+using namespace Qt::StringLiterals;
+
+namespace
+{
+constexpr int FileLimit = 1024 * 1024;
+const QByteArray marker = "# personalAPO managed blocks v1\n";
+
+bool validNumber(double number, double low, double high)
+{
+    return std::isfinite(number) && number >= low && number <= high;
+}
+
+QByteArray number(double value)
+{
+    return QByteArray::number(value, 'f', 6);
+}
+
+bool appendFilter(QByteArray& bytes, const QJsonObject& filter)
+{
+    if (filter.contains("enabled") && !filter.value("enabled").isBool()) return false;
+    if (!filter.value("enabled").toBool(true)) return true;
+    const int type = filter.value("type").toInt(-1);
+    const double hz = filter.value("hz").toDouble(-1);
+    const double gain = filter.value("gain").toDouble(0);
+    const double q = filter.value("q").toDouble(-1);
+    if (type < 0 || type > 7 || !validNumber(hz, 20, 20000) || !validNumber(gain, -24, 24) ||
+        !validNumber(q, 0.1, 30)) return false;
+    const char* types[]{"LPQ","HPQ","BP","NO","AP","PK","LS","HS"};
+    bytes += QByteArray("Filter: ON ") + types[type] + " Fc " + number(hz) + " Hz";
+    if (type >= 5) bytes += " Gain " + number(gain) + " dB";
+    bytes += " Q " + number(q) + '\n';
+    return true;
+}
+
+bool commentOnly(const QByteArray& bytes)
+{
+    auto contents = bytes;
+    if (contents.startsWith("\xef\xbb\xbf")) contents.remove(0, 3);
+    if (contents.contains('\0') || contents.contains(marker)) return false;
+    for (auto line : contents.split('\n'))
+    {
+        line = line.trimmed();
+        if (!line.isEmpty() && !line.startsWith('#')) return false;
+    }
+    return true;
+}
+}
+
+namespace
+{
+QString installedFile(const wchar_t* value, const QString& name)
+{
+#ifdef Q_OS_WIN
+    wchar_t path[32768]{};
+    DWORD size = sizeof(path);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\EqualizerAPO", value,
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, path, &size) != ERROR_SUCCESS) return {};
+    const QString directory = QDir::fromNativeSeparators(QString::fromWCharArray(path));
+    if (!QRegularExpression("^[a-zA-Z]:/").match(directory).hasMatch()) return {};
+    const auto drive = directory.left(3).toStdWString();
+    if (GetDriveTypeW(drive.c_str()) != DRIVE_FIXED) return {};
+    const QFileInfo info(QDir(directory).filePath(name));
+    if (!info.isFile() || info.isSymLink()) return {};
+    const auto canonical = info.canonicalFilePath();
+    if (!QRegularExpression("^[a-zA-Z]:/").match(canonical).hasMatch()) return {};
+    const auto canonicalDrive = canonical.left(3).toStdWString();
+    return GetDriveTypeW(canonicalDrive.c_str()) == DRIVE_FIXED ? canonical : QString{};
+#else
+    Q_UNUSED(value);
+    Q_UNUSED(name);
+    return {};
+#endif
+}
+}
+
+QString ui::installedConfigPath()
+{
+    return installedFile(L"ConfigPath", "config.txt");
+}
+
+QString ui::installedSelectorPath()
+{
+    return installedFile(L"InstallPath", "DeviceSelector.exe");
+}
+
+ui::ConfigResult ui::readConfig(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > FileLimit)
+        return {u"설정 파일을 읽을 수 없거나 크기 제한을 초과했습니다."_s, {}};
+    auto bytes = file.read(FileLimit + 1);
+    if (file.error() != QFile::NoError || bytes.size() > FileLimit)
+        return {u"설정 파일을 읽지 못했습니다."_s, {}};
+    return {{}, bytes};
+}
+
+QByteArray ui::configHash(const QByteArray& bytes)
+{
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+}
+
+ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& expectedHash,
+    const QString& guid, const QJsonArray& nodes, bool enabled)
+{
+    static const QRegularExpression guidPattern(
+        "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$");
+    if (!guidPattern.match(guid).hasMatch()) return {u"장치 GUID를 확인할 수 없습니다."_s, {}};
+    if (!expectedHash.isEmpty() && configHash(current) != expectedHash)
+        return {u"설정이 외부에서 변경되어 적용을 중단했습니다."_s, {}};
+    if (expectedHash.isEmpty() && !commentOnly(current))
+        return {u"기존 APO 명령이 있습니다. 명령 범위와 Include를 보존하기 위해 원본을 변경하지 않습니다."_s, {}};
+
+    const QByteArray key = guid.toLower().toLatin1();
+    const QByteArray begin = "# begin personalAPO " + key + '\n';
+    const QByteArray end = "# end personalAPO " + key + '\n';
+    QByteArray block;
+    if (enabled)
+    {
+        block = begin + "Device: " + key + '\n';
+        for (const auto& value : nodes)
+        {
+            const auto node = value.toObject();
+            if (node.contains("enabled") && !node.value("enabled").isBool())
+                return {u"노드의 활성 상태를 확인할 수 없습니다."_s, {}};
+            if (!node.value("enabled").toBool(true)) continue;
+            const auto kind = node.value("kind").toInt(-1);
+            if (kind == 0 && (!node.contains("gain") || node.value("gain").isDouble()) && validNumber(node.value("gain").toDouble(0), -100, 30))
+                block += "Preamp: " + number(node.value("gain").toDouble()) + " dB\n";
+            else if ((kind == 1 || kind == 3) && !node.contains("text") && (!node.contains("filters") || node.value("filters").isArray()))
+            {
+                for (const auto& filter : node.value("filters").toArray())
+                    if (!filter.isObject() || !appendFilter(block, filter.toObject()))
+                        return {u"유효하지 않은 EQ 필터가 있습니다."_s, {}};
+            }
+            else if (kind == 2 && node.value("points").isArray() && !node.contains("text"))
+            {
+                QByteArray points;
+                double previous = 0;
+                for (const auto& pointValue : node.value("points").toArray())
+                {
+                    const auto point = pointValue.toObject();
+                    const double hz = point.value("hz").toDouble(-1);
+                    const double gain = point.value("gain").toDouble(100);
+                    if (!validNumber(hz, 20, 20000) || hz <= previous || !validNumber(gain, -24, 24))
+                        return {u"그래픽 EQ 주파수는 중복 없이 오름차순이어야 합니다."_s, {}};
+                    if (!points.isEmpty()) points += "; ";
+                    points += number(hz) + ' ' + number(gain);
+                    previous = hz;
+                }
+                if (!points.isEmpty()) block += "GraphicEQ: " + points + '\n';
+            }
+            else if (kind == 6 && node.value("delayMs").isDouble() &&
+                validNumber(node.value("delayMs").toDouble(), 0, 1000) && !node.contains("text"))
+                block += "Delay: " + number(node.value("delayMs").toDouble()) + " ms\n";
+            else if (kind == 10)
+            {
+                for (const auto& line : node.value("text").toString().toUtf8().split('\n'))
+                    block += "# " + QByteArray(line).replace('\r', ' ').replace('\0', ' ') + '\n';
+            }
+            else return {u"라이브 변환을 지원하지 않는 활성 노드가 있습니다. 초안과 원본은 유지됩니다."_s, {}};
+        }
+        block += end;
+    }
+
+    auto next = current;
+    if (expectedHash.isEmpty())
+    {
+        if (!next.isEmpty() && !next.endsWith('\n')) next += '\n';
+        next += marker;
+    }
+    else if (!next.contains(marker)) return {u"관리 설정 표식을 확인할 수 없습니다."_s, {}};
+
+    const auto boundary = next.indexOf('\n' + begin, next.indexOf(marker) + marker.size() - 1);
+    const auto start = boundary < 0 ? -1 : boundary + 1;
+    if (start >= 0)
+    {
+        const auto closing = next.indexOf('\n' + end, start + begin.size() - 1);
+        const auto finish = closing < 0 ? -1 : closing + 1;
+        if (finish < 0) return {u"기존 장치 블록이 손상되었습니다."_s, {}};
+        next.replace(start, finish + end.size() - start, block);
+    }
+    else next += block;
+    if (next.size() > FileLimit) return {u"생성한 설정이 크기 제한을 초과했습니다."_s, {}};
+    return {{}, next};
+}
+
+QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
+    const QByteArray& current, const QByteArray& next)
+{
+    QLockFile lock(backupDirectory + "/live-config.lock");
+    if (!QDir().mkpath(backupDirectory) || !lock.tryLock(0)) return u"백업 폴더 또는 설정 잠금을 확보하지 못했습니다."_s;
+    const auto unchanged = [&] {
+        const auto actual = readConfig(path);
+        return actual.error.isEmpty() && actual.bytes == current;
+    };
+    if (!unchanged()) return u"설정이 외부에서 변경되어 적용을 중단했습니다."_s;
+    if (current == next) return {};
+    QSaveFile backup(backupDirectory + '/' + QString::fromLatin1(configHash(current)) + ".txt");
+    if (!backup.open(QIODevice::WriteOnly) || backup.write(current) != current.size() || !backup.commit())
+        return u"원본 백업에 실패했습니다. 설정 파일은 교체하지 않았습니다."_s;
+
+    QSaveFile target(path);
+    if (!target.open(QIODevice::WriteOnly) || target.write(next) != next.size())
+        return u"임시 설정 파일 작성에 실패했습니다. 원본을 확인하십시오."_s;
+    if (!unchanged()) return u"설정이 외부에서 변경되어 적용을 중단했습니다."_s;
+    if (!target.commit()) return u"원자적 파일 교체에 실패했습니다. 백업을 확인하십시오."_s;
+    return {};
+}

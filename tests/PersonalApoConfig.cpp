@@ -1,0 +1,56 @@
+#include "../PersonalUI/ApoConfig.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <cstdlib>
+
+namespace
+{
+void require(bool condition)
+{
+    if (!condition) std::abort();
+}
+}
+
+int main()
+{
+    const QString a = "{00000000-0000-0000-0000-000000000001}";
+    const QString b = "{00000000-0000-0000-0000-000000000002}";
+    const QByteArray original = "# original comments\r\n";
+    const QJsonArray enabled{
+        QJsonObject{{"kind", 0}, {"gain", -4.5}}, QJsonObject{{"kind", 10}, {"text", "Device: all"}},
+        QJsonObject{{"kind", 6}, {"delayMs", 10}},
+        QJsonObject{{"kind", 11}, {"text", "Include: foreign.txt"}, {"enabled", false}},
+        QJsonObject{{"kind", 1}, {"filters", QJsonArray{QJsonObject{{"type", 5}, {"hz", 1000}, {"q", 1}, {"gain", 3}}}}}
+    };
+    const auto first = ui::prepareConfig(original, {}, a, enabled, true);
+    require(first.error.isEmpty() && first.bytes.startsWith(original) && first.bytes.contains("Preamp: -4.500000 dB"));
+    require(first.bytes.contains("# Device: all") && !first.bytes.contains("Include: foreign.txt"));
+    require(first.bytes.indexOf("Preamp:") < first.bytes.indexOf("Delay:") &&
+        first.bytes.indexOf("Delay:") < first.bytes.indexOf("Filter:"));
+    const auto second = ui::prepareConfig(first.bytes, ui::configHash(first.bytes), b, enabled, true);
+    require(second.error.isEmpty() && second.bytes.startsWith(first.bytes));
+    const auto disabled = ui::prepareConfig(second.bytes, ui::configHash(second.bytes), a, {}, false);
+    require(disabled.error.isEmpty() && !disabled.bytes.contains(a.toLatin1()) && disabled.bytes.contains(b.toLatin1()));
+    require(!ui::prepareConfig(second.bytes + "# modified", ui::configHash(second.bytes), a, {}, true).error.isEmpty());
+    require(!ui::prepareConfig("Include: chain.txt", {}, a, enabled, true).error.isEmpty());
+    require(!ui::prepareConfig(original, {}, "all", enabled, true).error.isEmpty());
+    require(!ui::prepareConfig(original, {}, a, {QJsonObject{{"kind", 11}, {"text", "Device: all"}}}, true).error.isEmpty());
+
+    QTemporaryDir temporary;
+    require(temporary.isValid());
+    const auto path = temporary.filePath("config.txt");
+    const auto backups = temporary.filePath("backups");
+    QFile file(path);
+    require(file.open(QIODevice::WriteOnly) && file.write(original) == original.size());
+    file.close();
+    require(!ui::replaceConfig(path, backups, "wrong", first.bytes).isEmpty());
+    require(ui::readConfig(path).bytes == original);
+    require(ui::replaceConfig(path, backups, original, first.bytes).isEmpty());
+    require(ui::readConfig(path).bytes == first.bytes);
+    require(ui::readConfig(backups + '/' + QString::fromLatin1(ui::configHash(original)) + ".txt").bytes == original);
+    require(ui::replaceConfig(path, backups, first.bytes, original).isEmpty());
+    require(ui::readConfig(path).bytes == original);
+}
