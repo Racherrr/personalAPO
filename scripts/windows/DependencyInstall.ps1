@@ -1,27 +1,32 @@
-﻿function Get-OfficialArchive([string[]]$Urls) {
-    $lastError = $null
-    foreach ($url in $Urls) {
-        try {
-            $response = Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256"
-            $content = if ($response.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($response.Content) } else { [string]$response.Content }
-            $checksum = [regex]::Match($content, '(?im)^\s*([a-f0-9]{64})(?:\s|$)').Groups[1].Value
-            if (!$checksum) { throw "공식 SHA-256을 읽을 수 없습니다: $url.sha256" }
-            break
-        } catch { $lastError = $_ }
+﻿function Receive-DependencyFile($Url, $Destination) {
+    Write-BuildLog $log "다운로드: $Url"
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -ErrorAction Stop
+    } catch {
+        $failure = $_
+        $response = $failure.Exception.Response
+        $status = if ($null -ne $response -and $null -ne $response.StatusCode) {
+            "HTTP $([int]$response.StatusCode) ($($response.StatusCode))"
+        } else {
+            'HTTP 응답 없음'
+        }
+        $detail = $failure.Exception.Message
+        if ($failure.ErrorDetails.Message) { $detail += " | 응답: $($failure.ErrorDetails.Message)" }
+        Write-BuildLog $log "[다운로드 실패] $status | $Url | $detail"
+        throw
     }
-    if (!$checksum) { throw "공식 SHA-256을 확인하지 못했습니다. $lastError" }
-
-    Get-VerifiedFile $url $checksum
 }
 
 function Get-VerifiedFile($url, $checksum) {
+    if ($checksum -notmatch '^[0-9a-fA-F]{64}$') { throw "유효한 고정 SHA-256이 없습니다: $url" }
     $extension = [IO.Path]::GetExtension(([uri]$url).AbsolutePath)
     $file = Join-Path $cache "$checksum$extension"
     if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file).Hash -ne $checksum) {
         $partial = "$file.$PID.partial"
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $partial
-            if ((Get-FileHash -LiteralPath $partial).Hash -ne $checksum) { throw "SHA-256 불일치: $url" }
+            Receive-DependencyFile $url $partial
+            $actual = (Get-FileHash -LiteralPath $partial).Hash
+            if ($actual -ne $checksum) { throw "SHA-256 불일치: $url | 예상 $checksum | 실제 $actual" }
             Move-Item -LiteralPath $partial -Destination $file -Force
         } finally {
             if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
@@ -70,19 +75,8 @@ function Find-ArchiveRoot($Directory, $File, $Parents) {
 
 function Install-QtBuildTools {
     if ('qt' -in $missing) {
-        $updatesUrl = "$($manifest.QtRepository)/Updates.xml"
-        $response = Invoke-WebRequest -UseBasicParsing -Uri $updatesUrl
-        [xml]$updates = if ($response.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($response.Content) } else { [string]$response.Content }
-        $package = @($updates.Updates.PackageUpdate | Where-Object { $_.Name -eq $manifest.QtPackage })
-        if ($package.Count -ne 1 -or $package[0].Version -notmatch '^6\.7\.2(?:-[0-9]+)+$') {
-            throw "Qt 6.7.2 MSVC2022 x64 메타데이터를 찾지 못했습니다: $updatesUrl"
-        }
-        $pkg = $package[0]
-        $archives = @($pkg.DownloadableArchives -split '\s*,\s*' | Where-Object { $_ -match '^qtbase(?:-[a-zA-Z0-9_.-]+)?\.7z$' })
-        if ($archives.Count -ne 1) { throw "QtBase 아카이브가 하나여야 합니다: $updatesUrl" }
-        $url = "$($manifest.QtRepository)/$($pkg.Name)/$($pkg.Version)$($archives[0])"
         $destination = Join-Path $stage 'qt-extract'
-        Expand-DependencyArchive (Get-OfficialArchive @($url)) $destination
+        Expand-DependencyArchive (Get-VerifiedFile $manifest.QtBase.Url $manifest.QtBase.Sha256) $destination
         $qt = Find-ArchiveRoot $destination 'qmake.exe' 2
         Set-Content -LiteralPath (Join-Path $qt 'bin\qt.conf') -Encoding Ascii -Value @('[Paths]','Prefix=..')
         $reported = & (Join-Path $qt 'bin\qmake.exe') -query QT_VERSION
@@ -90,17 +84,17 @@ function Install-QtBuildTools {
             !(Select-String -LiteralPath (Join-Path $qt 'mkspecs\qconfig.pri') -Pattern '^QT_ARCH\s*=\s*x86_64\s*$' -Quiet)) {
             throw '추출한 Qt의 버전 또는 아키텍처가 일치하지 않습니다.'
         }
-        Publish-Dependency $qt 'qt-6.7.2-msvc2022_64' @('bin\qmake.exe','lib\Qt6Core.lib','lib\Qt6Gui.lib','lib\Qt6Widgets.lib','lib\Qt6Network.lib')
+        Publish-Dependency $qt 'qt-6.7.2-msvc2019_64' @('bin\qmake.exe','lib\Qt6Core.lib','lib\Qt6Gui.lib','lib\Qt6Widgets.lib','lib\Qt6Network.lib')
     }
     if ('qtmsbuild' -in $missing) {
         $destination = Join-Path $stage 'qt-msbuild'
-        Expand-DependencyArchive (Get-OfficialArchive $manifest.QtMSBuild) $destination
+        Expand-DependencyArchive (Get-VerifiedFile $manifest.QtMSBuild.Url $manifest.QtMSBuild.Sha256) $destination
         $path = Find-ArchiveRoot $destination 'qt_defaults.props' 1
         Publish-Dependency $path 'qt-msbuild-3.3.1' @('Qt.props','qt.targets','qt_defaults.props','qt_tasks.targets')
     }
     if ('jom' -in $missing) {
         $destination = Join-Path $stage 'jom'
-        Expand-DependencyArchive (Get-OfficialArchive @($manifest.Jom)) $destination
+        Expand-DependencyArchive (Get-VerifiedFile $manifest.Jom.Url $manifest.Jom.Sha256) $destination
         $path = Find-ArchiveRoot $destination 'jom.exe' 1
         Publish-Dependency $path 'jom-1.1.3' @('jom.exe')
     }
@@ -208,7 +202,7 @@ function Install-VisualStudioBuildTools {
     } else {
         $exe = Join-Path $stage 'vs_BuildTools.exe'
         Write-BuildLog $log "Visual Studio 2022 Build Tools: $($manifest.BuildTools)"
-        Invoke-WebRequest -UseBasicParsing -Uri $manifest.BuildTools -OutFile $exe
+        Receive-DependencyFile $manifest.BuildTools $exe
     }
     Assert-MicrosoftExecutable $exe
     foreach ($id in $manifest.Components) { $setupArgs += @('--add',$id) }

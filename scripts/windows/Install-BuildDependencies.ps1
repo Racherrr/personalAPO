@@ -17,7 +17,7 @@ $checks = $config.Checks
 if ($IncludeBenchmark -and !$IncludeInstaller) {
     $checks += [pscustomobject]@{Id='tclap'; Name='TCLAP 1.2.4'; Path=(Get-TclapHeader); Mode='승인 후 자동'}
 }
-$missing = @($checks | Where-Object { !$_.Path } | ForEach-Object Id)
+$missing = @($checks | Where-Object { !$_.Path } | ForEach-Object { $_.Id })
 foreach ($check in $checks) {
     if ($check.Path) { Write-Host "[재사용] $($check.Name): $($check.Path)" }
     else { Write-Host "[준비 필요] $($check.Name) — $($check.Mode)" }

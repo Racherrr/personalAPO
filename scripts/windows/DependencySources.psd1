@@ -2,13 +2,19 @@
     BuildTools = 'https://aka.ms/vs/17/release/vs_BuildTools.exe'
     Components = @('Microsoft.Component.MSBuild', 'Microsoft.VisualStudio.Component.VC.CoreBuildTools',
         'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', 'Microsoft.VisualStudio.Component.VC.ATL')
-    QtRepository = 'https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672'
-    QtPackage = 'qt.qt6.672.win64_msvc2022_64'
-    QtMSBuild = @(
-        'https://download.qt.io/official_releases/vsaddin/3.3.1/qt-vsaddin-msbuild-3.3.1.zip',
-        'https://download.qt.io/official_releases/vsaddin/3.3.1.0/qt-vsaddin-msbuild-3.3.1.zip'
-    )
-    Jom = 'https://download.qt.io/official_releases/jom/jom_1_1_3.zip'
+    # SHA-256 values published in the official .mirrorlist for each URL.
+    QtBase = @{
+        Url='https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtbase-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z'
+        Sha256='84f0eb50d49e9b0941087ead435be9ec7beff74b0c4301261cadc44547100e01'
+    }
+    QtMSBuild = @{
+        Url='https://download.qt.io/official_releases/vsaddin/3.3.1/qt-vsaddin-msbuild-3.3.1.zip'
+        Sha256='fb3c9396dadba1bfcf69a5c0001935049c9a62f6a468e75e87844497bb358338'
+    }
+    Jom = @{
+        Url='https://download.qt.io/official_releases/jom/jom_1_1_3.zip'
+        Sha256='128fdd846fe24f8594eed37d1d8929a0ea78df563537c0c1b1861a635013fff8'
+    }
     NSIS = @{ Version='3.10'; Url='https://prdownloads.sourceforge.net/nsis/nsis-3.10-setup.exe?download'
         Sha256='4313D352E0DAFD1F22B6517126A655CAE3B444FA758D2845EDDFBE72F24F7BDD' }
     Sources = @{

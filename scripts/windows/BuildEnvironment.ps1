@@ -119,7 +119,8 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     if ($Target -ne 'Benchmark') {
         $qmakeOnPath = Get-Command qmake.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         $qtRoots = if ($QtRoot) { @($QtRoot) } else {
-            @($env:QT_ROOT, $env:QTDIR, 'C:\Qt\6.7.2\msvc2022_64', (Join-Path $DependencyRoot 'qt-6.7.2-msvc2022_64'),
+            @($env:QT_ROOT, $env:QTDIR, 'C:\Qt\6.7.2\msvc2022_64', 'C:\Qt\6.7.2\msvc2019_64',
+                (Join-Path $DependencyRoot 'qt-6.7.2-msvc2022_64'), (Join-Path $DependencyRoot 'qt-6.7.2-msvc2019_64'),
                 $(if ($qmakeOnPath) { Split-Path (Split-Path $qmakeOnPath.Source) }))
         }
         foreach ($candidate in $qtRoots) {
