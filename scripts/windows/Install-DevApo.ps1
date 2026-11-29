@@ -2,7 +2,8 @@
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ManifestSha256
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ManifestSha256,
+    [switch]$RegistrationDiagnostics
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\DevApoLifecycle.ps1"
@@ -96,17 +97,26 @@ try {
     New-ItemProperty -LiteralPath $AudioKey -Name DisableProtectedAudioDG -PropertyType DWord -Value 1 -Force | Out-Null
     $audioChanged = $true
     $registrationAttempted = $true
-    Invoke-DevRegistration $false
+    Invoke-DevRegistration $false -Diagnostic:$RegistrationDiagnostics
     if (!(Test-DevRegistration)) { throw 'The new APO registration could not be verified.' }
     if ($configCreated) { Set-DevAcl $Config $true }
     Write-Output "Registered development APO at $Bin. Select devices separately. Audio playback remains unverified."
 } catch {
     $failure = $_
     try {
-        if ($registrationAttempted -and @(Get-DevRegistrationPaths | Where-Object { Test-Path -LiteralPath $_ }).Count) {
-            Invoke-DevRegistration $true
-            foreach ($key in Get-DevRegistrationPaths) {
-                if (Test-Path -LiteralPath $key) { throw "Registration still present: $key" }
+        if ($registrationAttempted) {
+            $remaining = @(Get-DevRegistrationPaths | Where-Object { Test-Path -LiteralPath $_ })
+            if ($remaining.Count) {
+                Write-Host "Rollback: invoking DLL unregistration for recorded registration keys: $($remaining -join ', ')"
+                try {
+                    Invoke-DevRegistration $true -Diagnostic:$RegistrationDiagnostics
+                } finally {
+                    $remaining = @(Get-DevRegistrationPaths | Where-Object { Test-Path -LiteralPath $_ })
+                    if ($remaining.Count) { Write-Warning "Remaining registration keys: $($remaining -join ', ')" }
+                }
+                if ($remaining.Count) { throw 'DLL unregistration left registration keys.' }
+            } else {
+                Write-Host 'Rollback: no APO or COM registration keys were found.'
             }
         }
         if ($audioChanged) { Restore-DevAudioProtection $oldExisted $oldValue }
@@ -121,6 +131,7 @@ try {
             Remove-Item -LiteralPath $Root
         }
     } catch { throw "Install failed: $failure. Rollback stopped: $_. Protected files were retained where still present." }
+    Write-Host 'Rollback: completed cleanup of changes tracked by this attempt.'
     throw $failure
 } finally {
     $lock.ReleaseMutex()

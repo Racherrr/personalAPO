@@ -41,3 +41,19 @@
     .\scripts\windows\Compare-DspBaseline.ps1
 
 개발용 설치·장치 변경·제거와 실제 음향은 Windows 검증 대기 상태다.
+
+## DLL 등록 실패 진단
+
+초기 Windows 실기에서 빌드, 패키지 생성과 매니페스트 확인을 통과한 뒤 등록이 종료 코드 1로 실패했다. 이전 스크립트는 단일 옵션을 문자열로 받아 `/s"C:\Program Files\…\EqualizerAPO.dll"`처럼 전달했다. 수정된 기본 등록은 원본 NSIS와 같이 `/s "DLL 경로"`를 사용한다. 네이티브 64비트 PowerShell의 시스템 디렉터리에 있는 regsvr32.exe를 실행하며 작업 디렉터리는 설치된 bin 폴더다.
+
+원본 NSIS는 런타임을 먼저 배치하고 InstallPath, ConfigPath 및 DisableProtectedAudioDG를 설정한 뒤 DLL을 등록한다. 이 순서는 개발용 설치에도 반영되어 있다. 원본의 UCRT 로드 검사는 Windows 10 이전 환경에만 적용된다. 원본 DLL은 두 RegisterAPO 호출의 실패 HRESULT를 반환하며, 이후 COM 키 작성에 실패하면 E_FAIL을 반환한다. 실제 Windows 재등록 결과는 검증 대기다.
+
+같은 관리자 전용 폴더에서 최신 스크립트와 이전에 승인된 패키지·해시를 사용한다. 진단 모드는 등록 시 /s를 생략한다. RegSvr32 대화상자의 전체 문구와 HRESULT가 있다면 기록하고 창을 닫는다. 실패 후 출력되는 롤백 결과와 남은 키도 함께 기록한다. 롤백이 중단됐다면 남은 파일이나 등록을 수동으로 삭제하기 전에 상태를 보존한다.
+
+    .\Install-DevApo.ps1 -PackageDirectory 'C:\staging\build-dev-apo' -ManifestSha256 '<승인된 SHA-256>' -RegistrationDiagnostics
+
+DLL 로드 또는 진입점 오류라면 일반 권한의 x64 Visual Studio 개발자 PowerShell에서 실제 패키지의 PE 헤더, export, DLL 의존성을 확인한다. exports에 DllRegisterServer와 DllUnregisterServer가 있어야 한다. dependents에 나오는 비시스템 DLL은 패키지에 있는지 확인한다. API-set 이름은 Windows가 해석한다. 대상 DLL 내부의 누락된 진입점은 /imports로 비교할 수 있다.
+
+    $dll = 'C:\staging\build-dev-apo\EqualizerAPO.dll'
+    dumpbin /headers /exports /dependents $dll
+    dumpbin /imports $dll

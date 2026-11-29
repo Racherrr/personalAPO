@@ -87,13 +87,37 @@ function Test-DevRegistration {
     return $true
 }
 
-function Invoke-DevRegistration([bool]$Remove) {
+function Invoke-DevRegistration([bool]$Remove, [switch]$Diagnostic) {
     $dll = Join-Path $Bin 'EqualizerAPO.dll'
     Assert-DevProtected $Bin
     Assert-DevProtected $dll
-    $arguments = if ($Remove) { @('/u','/s') } else { @('/s') }
-    $process = Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'regsvr32.exe') -ArgumentList ($arguments + ('"' + $dll + '"')) -WorkingDirectory $Bin -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "regsvr32 failed ($($process.ExitCode))." }
+    Assert-DevAmd64 $dll
+
+    $system = [Environment]::SystemDirectory
+    $exe = Join-Path $system 'regsvr32.exe'
+    $arguments = @()
+    if ($Remove) { $arguments += '/u' }
+    if (!$Diagnostic) { $arguments += '/s' }
+    $arguments += '"' + $dll + '"'
+    $commandLine = $arguments -join ' '
+    $operation = if ($Remove) { 'DllUnregisterServer' } else { 'DllRegisterServer' }
+    $details = "Command: `"$exe`" $commandLine. Working directory: `"$Bin`"."
+    if ($Diagnostic) {
+        Write-Host "$operation (AMD64 DLL). $details"
+        Write-Host ('System UCRT (ucrtbase.dll) present: ' +
+            (Test-Path -LiteralPath (Join-Path $system 'ucrtbase.dll') -PathType Leaf))
+        Write-Host 'Record the RegSvr32 dialog text and any HRESULT before dismissing it.'
+    }
+    try {
+        $process = Start-Process -FilePath $exe -ArgumentList $commandLine -WorkingDirectory $Bin -Wait -PassThru
+    } catch {
+        throw "Could not start regsvr32 for ${operation}: $_. $details"
+    }
+    if ($process.ExitCode -ne 0) {
+        $hint = if ($Diagnostic) { 'See the RegSvr32 dialog for the load, export, or HRESULT error.' }
+            else { 'Use -RegistrationDiagnostics on the installer to see the RegSvr32 dialog.' }
+        throw "regsvr32 failed ($($process.ExitCode)) while requesting $operation. $details $hint"
+    }
 }
 
 function Assert-NoDevSlots {
