@@ -183,6 +183,29 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
                 }
                 block += "Channel: " + (chosen.isEmpty() ? QByteArray("all") : chosen.join(' ').toLatin1()) + '\n';
             }
+            else if (kind == 5 && node.value("matrix").isObject() && !node.contains("text"))
+            {
+                const auto matrix = node.value("matrix").toObject();
+                QByteArray assignments;
+                for (auto row = matrix.begin(); row != matrix.end(); ++row)
+                {
+                    if (!standardChannels().contains(row.key()) || !row.value().isObject())
+                        return {u"지원하지 않는 믹싱 대상 채널입니다."_s, {}};
+                    const auto factors = row.value().toObject();
+                    QByteArray terms;
+                    for (auto input = factors.begin(); input != factors.end(); ++input)
+                    {
+                        const auto coefficient = input.value().toDouble(1000);
+                        if (!standardChannels().contains(input.key()) || !validNumber(coefficient, -100, 100))
+                            return {u"지원하지 않는 믹싱 소스 또는 계수입니다."_s, {}};
+                        if (coefficient == 0) continue;
+                        if (!terms.isEmpty()) terms += '+';
+                        terms += number(coefficient) + '*' + input.key().toLatin1();
+                    }
+                    if (!terms.isEmpty()) assignments += ' ' + row.key().toLatin1() + '=' + terms;
+                }
+                if (!assignments.isEmpty()) block += "Copy:" + assignments + '\n';
+            }
             else if (kind == 6 && node.value("delayMs").isDouble() &&
                 validNumber(node.value("delayMs").toDouble(), 0, 1000) && !node.contains("text"))
                 block += "Delay: " + number(node.value("delayMs").toDouble()) + " ms\n";
