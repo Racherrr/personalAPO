@@ -31,7 +31,10 @@
 - [x] QtBase·Qt/MSBuild·jom 공식 배포 경로 및 SHA-256 확인
 - [x] 수정된 Qt·Qt/MSBuild·jom 및 필수 의존성의 Windows 탐지 확인
 - [x] muParserX C++17 준비와 UTF-8 빌드 로그 처리 구현
-- [ ] 수정 후 Windows C++17 시험 링크와 PowerShell 5.1·7 콘솔 및 로그 검증
+- [x] Windows에서 muParserX C++17, Common.lib, EqualizerAPO.dll 및 콘솔 한국어·영어 출력 확인
+- [x] Qt Linguist 공식 배포 확인 및 자동 준비·실행 점검 구현
+- [ ] Windows에서 Qt Linguist 설치 및 DeviceSelector·UpdateChecker 번역 리소스 생성 검증
+- [ ] PowerShell 5.1·7별 로그 인코딩 및 전체 빌드 확인
 - [ ] 빌드 자동화 Windows 실행 검증
 - [ ] 원본 프로그램 빌드
 - [ ] 원본 음향 처리 및 장치 관리 검증

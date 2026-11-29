@@ -7,6 +7,14 @@
         Url='https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtbase-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z'
         Sha256='84f0eb50d49e9b0941087ead435be9ec7beff74b0c4301261cadc44547100e01'
     }
+    QtTools = @{
+        Url='https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qttools-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z'
+        Sha256='77f4f5bdfaa764a65622a01425b0ae9f1c5a3f3b8699ac4cbe74223f451cea14'
+    }
+    QtDeclarative = @{
+        Url='https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtdeclarative-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z'
+        Sha256='0b2488aa01798d6f224498acf0139527f5ae11c632ffdbb8c14dcb8659ac2fa0'
+    }
     QtMSBuild = @{
         Url='https://download.qt.io/official_releases/vsaddin/3.3.1/qt-vsaddin-msbuild-3.3.1.zip'
         Sha256='fb3c9396dadba1bfcf69a5c0001935049c9a62f6a468e75e87844497bb358338'

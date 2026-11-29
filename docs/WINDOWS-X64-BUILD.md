@@ -33,6 +33,7 @@ MSBuild 산출물은 x64\Release, Editor는 build-Editor-Desktop_Qt_6_7_2_MSVC20
 | --- | --- |
 | VS 2022 Build Tools | 이미 충분한 VS 2022 설치가 있으면 재사용한다. 필요 시 Microsoft의 서명된 17.x 부트스트래퍼로 MSBuild, C++ Core Build Tools, MSVC v143 x64/x86, ATL을 추가한다. 기존 Build Tools는 필요한 구성 요소만 추가하며 Windows SDK 설치 옵션은 전달하지 않는다. 17.x 서비스 채널의 서명과 실행 파일 SHA-256을 로그에 남긴다. [Microsoft Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) |
 | Qt 6.7.2 MSVC x64 | 6.7.2의 공식 x64 QtBase 패키지 이름은 win64_msvc2019_64다. 기존 조회는 win64_msvc2022_64만 찾았으므로 이 패키지를 선택할 수 없었다. 공식 6.7.2 아카이브 URL과 게시된 SHA-256을 고정하고, Windows tar.exe로 푼 뒤 qmake 버전과 아키텍처를 확인한다. personalAPO는 VS 2022의 v143으로 빌드하며 MSVC v142와 v143의 바이너리 호환성을 활용한다. [QtBase 파일 및 SHA-256](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtbase-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) · [Microsoft 바이너리 호환성](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017?view=msvc-170) |
+| Qt Linguist 6.7.2 | 같은 키트의 Qt Tools 아카이브에서 lrelease.exe와 lupdate.exe를 준비한다. 누락된 QML DLL이 실행 파일의 의존성으로 확인될 때만 Qt Declarative를 받는다. 두 아카이브는 공식 SHA-256으로 확인한다. [Qt Tools](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qttools-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) · [Qt Declarative](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtdeclarative-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) |
 | Qt/MSBuild 3.3.1, jom 1.1.3 | 공식 ZIP의 URL과 게시된 SHA-256을 고정해 검증한 뒤 저장소 안에 푼다. [Qt/MSBuild 파일 및 SHA-256](https://download.qt.io/official_releases/vsaddin/3.3.1/qt-vsaddin-msbuild-3.3.1.zip.mirrorlist) · [jom 파일 및 SHA-256](https://download.qt.io/official_releases/jom/jom_1_1_3.zip.mirrorlist) |
 | libsndfile 1.2.2 | 공식 소스의 고정 커밋에서 sndfile.h와 sndfile.hh를 받는다. [libsndfile](https://github.com/libsndfile/libsndfile/tree/72f6af15e8f85157bd622ed45b979025828b7001) |
 | FFTW 3.3.10 헤더 | 공식 소스의 고정 커밋에서 단정밀도 API를 선언한 fftw3.h를 받는다. 번들 FFTW DLL의 내부 버전 문자열은 3.3.9-sse2-avx다. 아래 시험 링크로 사용하는 심볼을 확인한다. [FFTW](https://github.com/FFTW/fftw3/tree/7184fc796279cfa70e4ba62519ac2938054584e6) |
@@ -53,7 +54,7 @@ MSBuild 산출물은 x64\Release, Editor는 build-Editor-Desktop_Qt_6_7_2_MSVC20
 
 Equalizer APO의 GPL 및 기존 저작권 표시를 보존한다. libsndfile은 LGPL-2.1-or-later, FFTW는 GPL-2.0-or-later 또는 상용 라이선스, 이 버전의 muParserX는 BSD-2-Clause, TCLAP은 MIT다. Qt는 모듈별 LGPLv3·GPL 및 상용 조건을 확인한다. Qt VS Tools는 GPL-3.0-only에 Qt GPL 예외를 적용하거나 상용 조건을 사용한다. jom은 LGPL 계열이며 실제 배포본의 COPYING을 확인한다. VS·SDK는 Microsoft 약관을, NSIS 본체와 플러그인은 각각의 배포 조건을 확인한다. [Qt 라이선스](https://doc.qt.io/qt-6/licensing.html) · [Qt VS Tools 소스](https://github.com/qt-labs/vstools/tree/v3.3.1) · [NSIS 라이선스](https://nsis.sourceforge.io/License)
 
-EqualizerAPO-XT에서 의존성 취득과 빌드를 분리하고, Qt 저장소 메타데이터와 검증된 자산으로 설치하는 방식을 참고했다. aqtinstall의 패키지 이름과 아카이브 경로 구성 방식도 확인했다. 고정 버전 세 파일은 공식 SHA-256을 직접 고정할 수 있어 aqtinstall과 Python을 설치 의존성에 추가하지 않았다. [aqtinstall 아카이브 선택 구현](https://github.com/miurahr/aqtinstall/blob/4c759852b1108cc801d8e24979136b895b5155d4/aqt/archives.py) [XT 로컬 의존성 문서](https://github.com/115dkk/EqualizerAPO-XT/blob/a778520f324158857d173bb60ca8278815a2e3a9/docs/LocalDependencySetup.md)
+EqualizerAPO-XT에서 의존성 취득과 빌드를 분리하고, Qt 저장소 메타데이터와 검증된 자산으로 설치하는 방식을 참고했다. aqtinstall의 패키지 이름과 아카이브 경로 구성 방식도 확인했다. 고정 버전 아카이브는 공식 SHA-256을 직접 고정할 수 있어 aqtinstall과 Python을 설치 의존성에 추가하지 않았다. [aqtinstall 아카이브 선택 구현](https://github.com/miurahr/aqtinstall/blob/4c759852b1108cc801d8e24979136b895b5155d4/aqt/archives.py) [XT 로컬 의존성 문서](https://github.com/115dkk/EqualizerAPO-XT/blob/a778520f324158857d173bb60ca8278815a2e3a9/docs/LocalDependencySetup.md)
 
 ## muParserX C++17 전환 및 재개
 
@@ -69,6 +70,16 @@ Windows PowerShell 5.1과 PowerShell 7은 네이티브 파이프에서 외부 �
 
 cmd의 환경 변수 출력은 /u로 UTF-16LE를 사용한다. 그 외 출력은 유효한 UTF-8을 우선 읽고, 실패하면 MSBuild와 Windows PowerShell은 시스템 OEM 코드 페이지, cl·qmake·jom은 시스템 ANSI 코드 페이지를 사용한다. MSBuild·MSVC에는 자식 프로세스 범위의 영어 진단 언어를 요청해 혼합 인코딩 가능성을 줄인다. 도구가 모두 같은 인코딩을 사용한다고 가정하지 않으며 시스템 언어와 코드 페이지는 변경하지 않는다.
 
+## Qt 번역 도구
+
+QtBase만 설치하면 lrelease와 lupdate가 빠져 있다. DeviceSelector와 UpdateChecker는 프로젝트의 QtTranslation 설정으로 lrelease를 호출하고, 생성된 .qm을 RCC에 전달한다. Qt/MSBuild 3.3.1의 QtWorkPrepare는 QtTranslation을 Qt 리소스 작업보다 먼저 호출한다. DeviceSelector에서는 lrelease가 없어 이 단계가 건너뛰어졌고, 그 결과 RCC가 DeviceSelector_de.qm을 열지 못했다. MSB4181은 RCC 작업 실패에 따른 후속 오류다.
+
+기존 Qt 6.7.2가 있는 저장소에서는 동일한 Install-BuildDependencies.ps1 -Approved 명령을 실행한다. QtBase는 재사용하며, 선택된 Qt 경로의 bin에서 두 도구를 찾아 -version의 종료 코드와 6.7.2 버전을 확인한다. 빠진 경우 Qt Tools에서 실행 파일을 준비하고, dumpbin으로 DLL 의존성을 확인한 뒤 기존 파일과 겹치지 않는 항목만 추가한다. 추가 전 임시 폴더와 설치 후 환경 점검에서 실행을 확인한다. 다른 버전의 파일과 충돌하는 경우 자동으로 덮어쓰지 않는다. 외부 Qt를 사용한다면 해당 Qt의 bin에 파일을 추가할 쓰기 권한이 필요하다.
+
+Editor는 qmake 프로젝트이며 현재 Editor.qrc가 참조하는 .qm을 저장소에 포함하고 있다. 향후 번역 변경에는 같은 lupdate·lrelease를 사용할 수 있다. 현재 Editor, DeviceSelector 및 UpdateChecker 소스에서 QML·Qt Quick 모듈 링크 요구는 확인되지 않았다. Qt Declarative는 lupdate의 바이너리 의존성이 필요할 때만 사용한다. Common, EqualizerAPO.dll 및 Benchmark에는 Qt 번역 도구가 필요하지 않다. [Qt Linguist lrelease](https://doc.qt.io/qt-6/linguist-lrelease.html) · [Qt Linguist lupdate](https://doc.qt.io/qt-6/linguist-lupdate.html)
+
 ## 검증 상태
 
-Windows에서 VS 2022 Build Tools, MSVC v143 14.44.35207, SDK 10.0.26100.0, libsndfile·FFTW, Qt 6.7.2, Qt/MSBuild 3.3.1 및 jom 1.1.3 탐지가 확인되었다. 기존 muParserX 정적 라이브러리의 C++14 빌드까지 완료되었고, 이후 Common C++17에서 헤더 오류가 보고되었다. 이번 변경으로 추가한 Windows C++17 시험 링크, 원본 x64 빌드, PowerShell 5.1·7의 한국어 콘솔과 로그, NSIS 패키징은 실환경 확인이 필요하다.
+Windows에서 모든 기존 필수 의존성 탐지, muParserX C++17 호환성, Common.lib 및 EqualizerAPO.dll 빌드, 콘솔 한국어와 영어 표시가 확인되었다. DeviceSelector 단계에서 번역 도구 누락으로 중단되었다. muParserX mpMatrix.h(99,15)의 C4267 경고는 추적 대상으로 기록했다.
+
+이번 변경의 Qt Tools 설치, DLL 로드, lrelease·lupdate 실행, DeviceSelector·UpdateChecker 번역 리소스 생성, Editor와 전체 x64 빌드 및 NSIS 패키징은 Windows에서 추가 검증이 필요하다.

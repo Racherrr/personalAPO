@@ -73,7 +73,82 @@ function Find-ArchiveRoot($Directory, $File, $Parents) {
     return $path
 }
 
+function Install-QtLinguistTools($QtRoot) {
+    $qtBin = Join-Path $QtRoot 'bin'
+    $toolsArchive = Join-Path $stage 'qttools-extract'
+    Expand-DependencyArchive (Get-VerifiedFile $manifest.QtTools.Url $manifest.QtTools.Sha256) $toolsArchive
+    $toolsBin = Find-ArchiveRoot $toolsArchive 'lrelease.exe' 1
+    $stagingBin = (New-Item -ItemType Directory -Path (Join-Path $stage 'linguist-bin')).FullName
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $newFiles = [Collections.Generic.List[string]]::new()
+    foreach ($name in 'lrelease.exe','lupdate.exe') {
+        $installed = Join-Path $qtBin $name
+        if (Test-Path -LiteralPath $installed -PathType Leaf) {
+            Copy-Item -LiteralPath $installed -Destination $stagingBin
+        } else {
+            Copy-Item -LiteralPath (Join-Path $toolsBin $name) -Destination $stagingBin
+            $newFiles.Add($name)
+        }
+        $pending.Enqueue((Join-Path $stagingBin $name))
+    }
+
+    $dumpbin = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\dumpbin.exe'
+    $declarativeBin = $null
+    $seen = @{}
+    while ($pending.Count -gt 0) {
+        $binary = $pending.Dequeue()
+        $result = Invoke-NativeCapture $dumpbin ("/nologo /dependents " + (ConvertTo-NativeArgument $binary))
+        if ($result.ExitCode -ne 0) {
+            throw "Qt 도구 DLL 검사 실패: $binary | $($result.ExitCode) | $($result.StdOut) $($result.StdErr)"
+        }
+        foreach ($line in ($result.StdOut -split '\r?\n')) {
+            if ($line -notmatch '^\s+([\w.-]+\.dll)\s*$') { continue }
+            $dll = $Matches[1]
+            if ($seen.ContainsKey($dll)) { continue }
+            $seen[$dll] = $true
+            if (Test-Files $qtBin @($dll)) {
+                if ($dll -match '^Qt6') { $pending.Enqueue((Join-Path $qtBin $dll)) }
+                continue
+            }
+            $source = Find-File @((Join-Path $toolsBin $dll))
+            if (!$source -and $dll -match '^Qt6Qml') {
+                if (!$declarativeBin) {
+                    $declarativeArchive = Join-Path $stage 'qtdeclarative-extract'
+                    Expand-DependencyArchive (Get-VerifiedFile $manifest.QtDeclarative.Url $manifest.QtDeclarative.Sha256) $declarativeArchive
+                    $declarativeBin = Find-ArchiveRoot $declarativeArchive 'Qt6Qml.dll' 1
+                }
+                $source = Find-File @((Join-Path $declarativeBin $dll))
+            }
+            if (!$source) {
+                if ($dll -match '^Qt6') { throw "Qt Linguist의 Qt DLL을 찾지 못했습니다: $dll" }
+                continue # Windows and VC runtime dependencies are checked by actually launching the tools.
+            }
+            Write-BuildLog $log "Qt Linguist 의존 DLL 추가: $dll"
+            Copy-Item -LiteralPath $source -Destination $stagingBin
+            $newFiles.Insert(0, $dll)
+            $pending.Enqueue((Join-Path $stagingBin $dll))
+        }
+    }
+
+    # The staged programs can resolve already-installed Qt Base DLLs without replacing them.
+    $oldPath = $env:PATH
+    try {
+        $env:PATH = "$qtBin;$oldPath"
+        foreach ($tool in 'lrelease','lupdate') {
+            $probe = Test-QtLinguistTool $stagingBin $tool
+            Write-BuildLog $log "Qt Linguist 실행 점검: $($probe.Detail)"
+            if (!$probe.Path) { throw "Qt Linguist 실행 실패: $tool. 기존 Qt 파일과 VC 런타임을 확인하십시오." }
+        }
+    } finally { $env:PATH = $oldPath }
+
+    foreach ($name in $newFiles) {
+        [IO.File]::Copy((Join-Path $stagingBin $name), (Join-Path $qtBin $name), $false)
+        Write-BuildLog $log "Qt Linguist 파일 추가: $(Join-Path $qtBin $name)"
+    }
+}
+
 function Install-QtBuildTools {
+    $qtRoot = $config.Qt
     if ('qt' -in $missing) {
         $destination = Join-Path $stage 'qt-extract'
         Expand-DependencyArchive (Get-VerifiedFile $manifest.QtBase.Url $manifest.QtBase.Sha256) $destination
@@ -85,6 +160,10 @@ function Install-QtBuildTools {
             throw '추출한 Qt의 버전 또는 아키텍처가 일치하지 않습니다.'
         }
         Publish-Dependency $qt 'qt-6.7.2-msvc2019_64' @('bin\qmake.exe','lib\Qt6Core.lib','lib\Qt6Gui.lib','lib\Qt6Widgets.lib','lib\Qt6Network.lib')
+        $qtRoot = Join-Path $DependencyRoot 'qt-6.7.2-msvc2019_64'
+    }
+    if ('lrelease' -in $missing -or 'lupdate' -in $missing) {
+        Install-QtLinguistTools $qtRoot
     }
     if ('qtmsbuild' -in $missing) {
         $destination = Join-Path $stage 'qt-msbuild'

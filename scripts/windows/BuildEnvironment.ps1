@@ -122,6 +122,24 @@ function Invoke-BuildTool($Exe, [string[]]$Arguments, $Log) {
     }
 }
 
+function Test-QtLinguistTool($Directory, $Name) {
+    if (!$Directory) { return [pscustomobject]@{ Path=$null; Detail='Qt bin 디렉터리 없음' } }
+    $path = Join-Path $Directory "$Name.exe"
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
+        return [pscustomobject]@{ Path=$null; Detail="파일 없음: $path" }
+    }
+    try {
+        $result = Invoke-NativeCapture $path '-version'
+        $output = "$($result.StdOut) $($result.StdErr)".Trim()
+        if ($result.ExitCode -eq 0 -and $output -match '\b6\.7\.2\b') {
+            return [pscustomobject]@{ Path=$path; Detail=$output }
+        }
+        return [pscustomobject]@{ Path=$null; Detail="$path | 종료 코드 $($result.ExitCode) | $output" }
+    } catch {
+        return [pscustomobject]@{ Path=$null; Detail="$path | $($_.Exception.Message)" }
+    }
+}
+
 function Get-TclapHeader {
     Find-File @('C:\Program Files\tclap-1.2.4\include\tclap\CmdLine.h',
         "$TclapDirectory\include\tclap\CmdLine.h")
@@ -205,6 +223,12 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
                 $qt = (Resolve-Path -LiteralPath $candidate).Path
                 break
             }
+        }
+        $qtBin = if ($qt) { Join-Path $qt 'bin' }
+        foreach ($tool in 'lrelease','lupdate') {
+            $probe = Test-QtLinguistTool $qtBin $tool
+            $rows += [pscustomobject]@{ Id=$tool; Name="Qt Linguist $tool 6.7.2"; Path=$probe.Path
+                Mode='승인 후 자동'; Expected=$probe.Detail }
         }
         $integrationPaths = if ($QtMsBuild) { @($QtMsBuild) } else {
             @($env:QtMsBuild, "$env:LOCALAPPDATA\QtMsBuild", (Join-Path $DependencyRoot 'qt-msbuild-3.3.1'),
