@@ -54,9 +54,9 @@ public:
     HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return queue(Added); }
     HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return queue(Removed); }
     HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return queue(State); }
-    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole, LPCWSTR) override
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override
     {
-        return flow == eRender ? queue(Default) : S_OK;
+        return (flow == eRender || flow == eCapture) && role == eMultimedia ? queue(Default) : S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return queue(Property); }
 
@@ -281,22 +281,52 @@ private:
         if (!notifications_) return;
         const unsigned changes = notifications_.Get()->takeChanges();
         if (!changes) return;
-        std::wstring reason = L"장치 이벤트 병합:";
-        if (changes & Added) reason += L" 추가";
-        if (changes & Removed) reason += L" 제거";
-        if (changes & State) reason += L" 상태";
-        if (changes & Default) reason += L" 기본 출력";
-        if (changes & Property) reason += L" 속성";
-        refreshStatus(std::move(reason));
+        refreshStatus({});
     }
 
     void refreshStatus(std::wstring reason)
     {
         auto snapshot = manager::readAudioStatus(enumerator_.Get());
-        status_ = std::move(snapshot.text);
+        status_ = manager::formatAudioStatus(snapshot);
         if (!notifications_) status_ += L"\n장치 알림 미수신 상태. 메뉴에서 새로 고침할 수 있습니다.";
-        log(std::move(reason));
-        for (auto& diagnostic : snapshot.diagnostics) log(std::move(diagnostic));
+        if (!reason.empty()) log(std::move(reason));
+
+        const auto update = [&](manager::DeviceTracker& tracker, const manager::EndpointList& endpoints, const wchar_t* direction)
+        {
+            constexpr size_t DetailLimit = 8;
+            const auto changes = tracker.update(endpoints);
+            size_t index = 0;
+            for (const auto& change : changes)
+            {
+                if (index++ == DetailLimit)
+                {
+                    log(std::wstring(direction) + L" 추가 변경 " + std::to_wstring(changes.size() - DetailLimit) + L"건 생략");
+                    break;
+                }
+                using manager::ChangeKind;
+                std::wstring description;
+                switch (change.kind)
+                {
+                case ChangeKind::added: description = L"신규 활성 장치"; break;
+                case ChangeKind::reactivated: description = L"재연결 또는 재활성화"; break;
+                case ChangeKind::removed: description = manager::describeRemoval(enumerator_.Get(), change.id); break;
+                case ChangeKind::updated: description = L"장치 이름 또는 APO 슬롯 상태 변경"; break;
+                case ChangeKind::defaultChanged: description = change.id.empty() ? L"기본 장치 없음으로 변경" : L"기본 장치 변경"; break;
+                }
+                log(std::wstring(direction) + L" " + description + (change.name.empty() ? L"" : L": " + change.name));
+            }
+        };
+        update(outputTracker_, snapshot.outputs, L"출력");
+        update(inputTracker_, snapshot.inputs, L"입력");
+
+        if (!registrationAndConfig_.empty() && registrationAndConfig_ != snapshot.registrationAndConfig)
+            log(L"APO 등록 키 또는 설정 경로 확인 결과 변경");
+        registrationAndConfig_ = std::move(snapshot.registrationAndConfig);
+        if (lastDiagnostics_ != snapshot.diagnostics)
+        {
+            for (const auto& diagnostic : snapshot.diagnostics) log(diagnostic);
+            lastDiagnostics_ = std::move(snapshot.diagnostics);
+        }
     }
 
     void log(std::wstring text)
@@ -315,6 +345,10 @@ private:
     ComPtr<IMMDeviceEnumerator> enumerator_;
     ComPtr<Notifications> notifications_;
     std::wstring status_ = L"아직 상태를 확인하지 않았습니다.";
+    manager::DeviceTracker outputTracker_;
+    manager::DeviceTracker inputTracker_;
+    std::wstring registrationAndConfig_;
+    std::vector<std::wstring> lastDiagnostics_;
     std::deque<std::wstring> log_;
 };
 }

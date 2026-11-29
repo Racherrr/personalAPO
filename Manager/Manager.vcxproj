@@ -41,8 +41,10 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="AudioStatus.cpp" />
+    <ClCompile Include="DeviceState.cpp" />
     <ClCompile Include="Manager.cpp" />
     <ClInclude Include="AudioStatus.h" />
+    <ClInclude Include="DeviceState.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 #include <cwchar>
 #include <memory>
+#include <type_traits>
 #include <utility>
 #include <functiondiscoverykeys_devpkey.h>
 
@@ -16,7 +17,7 @@ namespace
 {
 using Microsoft::WRL::ComPtr;
 
-enum class Presence { found, missing, unknown };
+using manager::Presence;
 
 Presence presence(LSTATUS result)
 {
@@ -101,25 +102,28 @@ std::wstring deviceId(IMMDevice* device, HRESULT& result)
 }
 
 // DeviceAPOInfo.cpp uses the same endpoint GUID property and legacy/modern FX slots.
-Presence checkEndpointBinding(IMMDevice* device)
+Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow)
 {
-    if (!device) return Presence::unknown;
     const auto endpointText = readDeviceProperty(device, PKEY_AudioEndpoint_GUID);
     GUID endpointGuid{};
     if (endpointText.empty() || FAILED(IIDFromString(endpointText.c_str(), &endpointGuid))) return Presence::unknown;
-    const std::wstring path = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\"
-        + guidText(endpointGuid) + L"\\FxProperties";
+    const std::wstring path = std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\")
+        + (flow == eCapture ? L"Capture\\" : L"Render\\") + guidText(endpointGuid) + L"\\FxProperties";
+    HKEY handle{};
+    const auto opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &handle);
+    const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> key(handle, RegCloseKey);
+    if (opened != ERROR_SUCCESS) return presence(opened);
     constexpr int slots[]{1,2,5,6,7,13,14,15};
-    const auto pre = guidText(EQUALIZERAPO_PRE_MIX_GUID);
-    const auto post = guidText(EQUALIZERAPO_POST_MIX_GUID);
+    static const auto pre = guidText(EQUALIZERAPO_PRE_MIX_GUID);
+    static const auto post = guidText(EQUALIZERAPO_POST_MIX_GUID);
     bool unknown = false;
     for (int slot : slots)
     {
         const std::wstring name = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}," + std::to_wstring(slot);
         wchar_t buffer[1024]{};
         DWORD size = sizeof(buffer);
-        const auto result = RegGetValueW(HKEY_LOCAL_MACHINE, path.c_str(), name.c_str(),
-            RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, buffer, &size);
+        const auto result = RegGetValueW(key.get(), nullptr, name.c_str(),
+            RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, nullptr, buffer, &size);
         if (presence(result) == Presence::unknown) unknown = true;
         if (result != ERROR_SUCCESS) continue;
         const auto end = buffer + size / sizeof(wchar_t);
@@ -151,12 +155,95 @@ std::wstring configStatus()
     if (attributes == INVALID_FILE_ATTRIBUTES) return label(presence(GetLastError()));
     return attributes & FILE_ATTRIBUTE_DIRECTORY ? L"파일 없음" : L"파일 존재 (내용 미검증)";
 }
+
+template<class Note>
+manager::EndpointList readEndpoints(IMMDeviceEnumerator& enumerator, EDataFlow flow, Note note)
+{
+    manager::EndpointList list;
+    const std::wstring direction = flow == eCapture ? L"입력" : L"출력";
+    ComPtr<IMMDevice> defaultDevice;
+    const auto defaultResult = enumerator.GetDefaultAudioEndpoint(flow, eMultimedia, defaultDevice.GetAddressOf());
+    std::wstring defaultId;
+    if (SUCCEEDED(defaultResult))
+    {
+        HRESULT result{};
+        defaultId = deviceId(defaultDevice.Get(), result);
+        if (defaultId.empty()) note(direction + L" 기본 장치 GetId 실패 또는 빈 ID: " + hresultText(result));
+    }
+    else if (defaultResult == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) list.defaultId = L"";
+    else note(direction + L" GetDefaultAudioEndpoint 실패: " + hresultText(defaultResult));
+
+    ComPtr<IMMDeviceCollection> devices;
+    auto result = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, devices.GetAddressOf());
+    UINT count{};
+    if (SUCCEEDED(result)) result = devices->GetCount(&count);
+    if (FAILED(result))
+    {
+        note(direction + L" EnumAudioEndpoints 또는 GetCount 실패: " + hresultText(result));
+        return list;
+    }
+    list.complete = true;
+    for (UINT i = 0; i < count; ++i)
+    {
+        const auto context = L"활성 " + direction + L" #" + std::to_wstring(i + 1);
+        ComPtr<IMMDevice> device;
+        result = devices->Item(i, device.GetAddressOf());
+        if (FAILED(result))
+        {
+            note(context + L" Item 실패: " + hresultText(result));
+            list.complete = false;
+            continue;
+        }
+        DWORD state{};
+        result = device->GetState(&state);
+        if (FAILED(result))
+        {
+            note(context + L" GetState 실패: " + hresultText(result));
+            list.complete = false;
+            continue;
+        }
+        if (state != DEVICE_STATE_ACTIVE) continue;
+        auto id = deviceId(device.Get(), result);
+        if (id.empty())
+        {
+            note(context + L" GetId 실패 또는 빈 ID: " + hresultText(result));
+            list.complete = false;
+            continue;
+        }
+
+        std::wstring error;
+        auto name = readDeviceProperty(device.Get(), PKEY_Device_FriendlyName, &error);
+        if (name.empty()) note(context + L" PKEY_Device_FriendlyName: " + error);
+        if (!defaultId.empty() && id == defaultId) list.defaultId = id;
+        list.active.push_back({std::move(id), std::move(name), checkEndpointBinding(device.Get(), flow)});
+    }
+    return list;
+}
+
+void appendEndpoints(std::wstring& text, const manager::EndpointList& list, const wchar_t* direction)
+{
+    text += std::wstring(L"활성 ") + direction + L" 장치 (" + std::to_wstring(list.active.size()) + L")";
+    if (!list.complete) text += L" · 일부 또는 전체 조회 실패";
+    std::wstring otherEntries;
+    for (const auto& device : list.active)
+    {
+        const bool isDefault = list.defaultId && *list.defaultId == device.id;
+        const wchar_t* binding = device.apoBinding == Presence::found ? L"연결 확인" : label(device.apoBinding);
+        std::wstring row = L"\n  " + (device.name.empty() ? std::wstring(L"이름 미확인") : device.name)
+            + (isDefault ? L" (기본 · 멀티미디어)" : L"") + L" | APO 슬롯: " + binding;
+        if (isDefault) text += row;
+        else otherEntries += row;
+    }
+    text += otherEntries;
+    if (!list.defaultId) text += L"\n  기본 장치를 확인할 수 없음";
+    else if (list.defaultId->empty()) text += L"\n  기본 장치 없음";
+}
 }
 
 manager::AudioStatus manager::readAudioStatus(IMMDeviceEnumerator* enumerator)
 {
     AudioStatus snapshot;
-    auto& text = snapshot.text;
+    auto& text = snapshot.registrationAndConfig;
     unsigned omittedDiagnostics = 0;
     const auto note = [&](std::wstring message)
     {
@@ -164,77 +251,12 @@ manager::AudioStatus manager::readAudioStatus(IMMDeviceEnumerator* enumerator)
         if (snapshot.diagnostics.size() < DetailLimit) snapshot.diagnostics.push_back(std::move(message));
         else ++omittedDiagnostics;
     };
-
-    ComPtr<IMMDevice> activeDefault;
     if (enumerator)
     {
-        ComPtr<IMMDevice> defaultDevice;
-        const HRESULT defaultResult = enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, defaultDevice.GetAddressOf());
-        std::wstring defaultId;
-        if (SUCCEEDED(defaultResult))
-        {
-            HRESULT idResult{};
-            defaultId = deviceId(defaultDevice.Get(), idResult);
-            if (defaultId.empty())
-                note(L"기본 출력 GetId 실패 또는 빈 ID: " + hresultText(idResult));
-        }
-        else if (defaultResult != HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
-            note(L"GetDefaultAudioEndpoint 실패: " + hresultText(defaultResult));
-
-        ComPtr<IMMDeviceCollection> outputs;
-        HRESULT result = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, outputs.GetAddressOf());
-        UINT count{};
-        if (SUCCEEDED(result)) result = outputs->GetCount(&count);
-        if (SUCCEEDED(result))
-        {
-            std::wstring defaultEntry;
-            std::wstring otherEntries;
-            unsigned activeCount = 0;
-            for (UINT i = 0; i < count; ++i)
-            {
-                const auto context = L"활성 출력 #" + std::to_wstring(i + 1);
-                ComPtr<IMMDevice> device;
-                result = outputs->Item(i, device.GetAddressOf());
-                if (FAILED(result)) { note(context + L" Item 실패: " + hresultText(result)); continue; }
-
-                // State can change between enumeration and inspection.
-                DWORD state{};
-                result = device->GetState(&state);
-                if (FAILED(result)) { note(context + L" GetState 실패: " + hresultText(result)); continue; }
-                if (state != DEVICE_STATE_ACTIVE) continue;
-
-                HRESULT idResult{};
-                const auto id = defaultId.empty() ? std::wstring{} : deviceId(device.Get(), idResult);
-                if (id.empty() && !defaultId.empty())
-                    note(context + L" GetId 실패 또는 빈 ID: " + hresultText(idResult));
-                std::wstring error;
-                auto name = readDeviceProperty(device.Get(), PKEY_Device_FriendlyName, &error);
-                if (name.empty())
-                {
-                    note(context + L" PKEY_Device_FriendlyName: " + error);
-                    name = L"이름 미확인";
-                }
-                ++activeCount;
-                if (!defaultId.empty() && id == defaultId)
-                {
-                    defaultEntry = L"\n  " + name + L" (기본 출력 · 멀티미디어)";
-                    activeDefault = device;
-                }
-                else otherEntries += L"\n  " + name;
-            }
-            text = L"활성 출력 장치 (" + std::to_wstring(activeCount) + L")" + defaultEntry + otherEntries;
-            if (!activeDefault)
-                text += defaultResult == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
-                    ? L"\n기본 출력(멀티미디어): 없음"
-                    : L"\n기본 출력(멀티미디어): 활성 목록에서 확인할 수 없음";
-        }
-        else
-        {
-            text = L"활성 출력 장치 목록을 확인할 수 없음";
-            note(L"EnumAudioEndpoints 또는 GetCount 실패: " + hresultText(result));
-        }
+        snapshot.outputs = readEndpoints(*enumerator, eRender, note);
+        snapshot.inputs = readEndpoints(*enumerator, eCapture, note);
     }
-    else text = L"Core Audio 상태를 확인할 수 없음";
+    else note(L"Core Audio 상태를 확인할 수 없음");
 
     unsigned registrations = 0;
     bool registrationUnknown = false;
@@ -255,10 +277,30 @@ manager::AudioStatus manager::readAudioStatus(IMMDeviceEnumerator* enumerator)
     else if (registrations == 0) text += L"미설치 (등록 키 없음)";
     else if (registrations == 4) text += L"등록 키 확인됨";
     else text += L"일부 등록 키만 확인됨";
-    text += std::wstring(L"\n기본 출력의 APO 슬롯 연결: ") + label(checkEndpointBinding(activeDefault.Get()));
     text += L"\nconfig.txt: " + configStatus();
     text += L"\n\n실제 음향 처리 상태: 미검증";
     if (omittedDiagnostics)
         snapshot.diagnostics.push_back(L"이 상태 조회에서 추가 오류 " + std::to_wstring(omittedDiagnostics) + L"건 생략");
     return snapshot;
+}
+
+std::wstring manager::formatAudioStatus(const AudioStatus& status)
+{
+    std::wstring text;
+    appendEndpoints(text, status.outputs, L"출력");
+    text += L"\n\n";
+    appendEndpoints(text, status.inputs, L"입력");
+    return text + L"\n" + status.registrationAndConfig;
+}
+
+std::wstring manager::describeRemoval(IMMDeviceEnumerator* enumerator, const std::wstring& id)
+{
+    ComPtr<IMMDevice> device;
+    const HRESULT result = enumerator->GetDevice(id.c_str(), device.GetAddressOf());
+    if (result == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) return L"연결 해제 또는 제거";
+    DWORD state{};
+    if (FAILED(result) || FAILED(device->GetState(&state))) return L"활성 목록 제외 (이유 확인 불가)";
+    if (state == DEVICE_STATE_DISABLED) return L"사용 안 함으로 변경";
+    if (state == DEVICE_STATE_UNPLUGGED || state == DEVICE_STATE_NOTPRESENT) return L"연결 해제 또는 제거";
+    return L"활성 목록 제외 (상태 확인 대기)";
 }

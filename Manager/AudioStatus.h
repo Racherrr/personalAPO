@@ -2,15 +2,18 @@
 
 #include <windows.h>
 #include <mmdeviceapi.h>
-#include <string>
-#include <vector>
+#include "DeviceState.h"
 
 namespace manager
 {
 struct AudioStatus
 {
-    std::wstring text;
+    EndpointList outputs;
+    EndpointList inputs;
+    std::wstring registrationAndConfig;
     std::vector<std::wstring> diagnostics;
 };
 AudioStatus readAudioStatus(IMMDeviceEnumerator* enumerator);
+std::wstring formatAudioStatus(const AudioStatus& status);
+std::wstring describeRemoval(IMMDeviceEnumerator* enumerator, const std::wstring& id);
 }
