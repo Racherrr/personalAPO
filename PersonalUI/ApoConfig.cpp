@@ -91,7 +91,7 @@ QString installedFile(const wchar_t* value, const QString& name)
 
 const QStringList& ui::standardChannels()
 {
-    static const QStringList channels{"L", "R", "C", "SUB", "RL", "RR", "SL", "SR"};
+    static const QStringList channels{"L", "R", "C", "LFE", "RL", "RR", "RC", "SL", "SR"};
     return channels;
 }
 

@@ -21,14 +21,14 @@ int main()
     const QByteArray original = "# original comments\r\n";
     const QJsonArray enabled{
         QJsonObject{{"kind", 0}, {"gain", -4.5}}, QJsonObject{{"kind", 10}, {"text", "Device: all"}},
-        QJsonObject{{"kind", 4}, {"channels", QJsonArray{"L", "R"}}},
+        QJsonObject{{"kind", 4}, {"channels", QJsonArray{"L", "R", "LFE"}}},
         QJsonObject{{"kind", 6}, {"delayMs", 10}},
         QJsonObject{{"kind", 11}, {"text", "Include: foreign.txt"}, {"enabled", false}},
         QJsonObject{{"kind", 1}, {"filters", QJsonArray{QJsonObject{{"type", 5}, {"hz", 1000}, {"q", 1}, {"gain", 3}}}}}
     };
     const auto first = ui::prepareConfig(original, {}, a, enabled, true);
     require(first.error.isEmpty() && first.bytes.startsWith(original) && first.bytes.contains("Preamp: -4.500000 dB"));
-    require(first.bytes.contains("Channel: L R"));
+    require(first.bytes.contains("Channel: L R LFE"));
     require(first.bytes.contains("# Device: all") && !first.bytes.contains("Include: foreign.txt"));
     require(first.bytes.indexOf("Preamp:") < first.bytes.indexOf("Delay:") &&
         first.bytes.indexOf("Delay:") < first.bytes.indexOf("Filter:"));
