@@ -208,9 +208,6 @@ QTabBar::tab:focus { border-color: %8; }
 QCheckBox { outline: none; spacing: 7px; }
 QCheckBox::indicator { width: 18px; height: 18px; border: 1px solid %6; border-radius: 5px; }
 QCheckBox::indicator:checked { background: #37664E; image: url(:/theme/check.png); }
-QCheckBox[liveToggle=true]::indicator { width: 34px; height: 18px; border-radius: 10px; background: %4; }
-QCheckBox[liveToggle=true]::indicator:unchecked { image: url(:/theme/toggle-off.png); }
-QCheckBox[liveToggle=true]::indicator:checked { background: #37664E; image: url(:/theme/toggle-on.png); }
 QMenu { background: %3; border: 1px solid %4; border-radius: 10px; padding: 5px; }
 QMenu::item { border-radius: 8px; padding: 5px 16px; }
 QComboBox QAbstractItemView { background: %3; border: 1px solid %4; border-radius: 8px;

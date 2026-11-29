@@ -1,4 +1,4 @@
-# Windows x64 원본 빌드
+# Windows x64 빌드
 
 Equalizer APO 1.4.2 Release x64 빌드를 준비한다. 저장소 루트에서 64비트 Windows PowerShell 5.1 또는 PowerShell 7을 사용한다.
 
@@ -26,6 +26,21 @@ Equalizer APO 1.4.2 Release x64 빌드를 준비한다. 저장소 루트에서 6
    기본 빌드는 APO DLL, DeviceSelector, VoicemeeterClient, UpdateChecker와 Editor를 만든다. Benchmark는 Common과 Benchmark만 빌드한다. Installer는 원본 Setup64.nsi로 **개발 검증용** 설치 파일을 생성한다. 원본 패키지에는 Benchmark가 포함되고, 일반 배포에서는 개발 규정에 따라 제외한다.
 
 MSBuild 산출물은 x64\Release, Editor는 build-Editor-Desktop_Qt_6_7_2_MSVC2022_64bit\release, 원본 설치 프로그램은 Setup\EqualizerAPO-x64-1.4.2.exe에 생성된다. 패키징은 설치 프로그램 파일을 생성하는 단계이며, APO 등록과 오디오 서비스 조작은 포함하지 않는다.
+
+### Manager, RecoveryHelper 및 UI
+
+Manager와 RecoveryHelper는 별도 MSBuild 프로젝트를 사용한다. UI는 Qt 6.7.2 x64와 jom을 사용해 qmake로 빌드하고 windeployqt로 런타임을 배치한다. 별도 Qt 경로가 필요하면 UI 점검과 빌드에 같은 `-QtRoot`를 전달한다.
+
+~~~powershell
+.\scripts\windows\Test-BuildEnvironment.ps1 -Target Manager -SdkVersion 10.0.26100.0
+.\scripts\windows\Test-BuildEnvironment.ps1 -Target UI -SdkVersion 10.0.26100.0
+.\scripts\windows\Build-OriginalX64.ps1 -Target Manager -SdkVersion 10.0.26100.0
+.\scripts\windows\Build-OriginalX64.ps1 -Target UI -SdkVersion 10.0.26100.0
+Start-Process .\x64\Release\PersonalApoManager.exe
+Start-Process .\x64\Release\PersonalApoUI.exe
+~~~
+
+수동 복구 도우미가 필요한 격리 검증에서는 `Build-OriginalX64.ps1 -Target RecoveryHelper -SdkVersion 10.0.26100.0`도 실행한다. [Manager 검증](WINDOWS-MANAGER.md) · [UI 실장치 검증](WINDOWS-PERSONAL-UI.md#phase-4-4-원본-위젯과-장치-전원)
 
 ## 자동 준비 항목과 검증 방식
 

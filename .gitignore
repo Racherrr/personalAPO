@@ -60,8 +60,6 @@
 # /Setup/
 /Setup/*.exe
 /Setup/*.zip
-/Setup/EqualizerAPO32-0.5.exe
-/Setup/EqualizerAPO64-0.5.exe
 /Setup/Original
 
 # /UpdateChecker/
@@ -93,3 +91,12 @@
 /VoicemeeterClient/x64
 
 # /Wiki/
+
+# In-source qmake output for PersonalUI
+/PersonalUI/.qmake.stash
+/PersonalUI/Makefile
+/PersonalUI/Makefile.Debug
+/PersonalUI/Makefile.Release
+/PersonalUI/PersonalUI.pro.user*
+/PersonalUI/debug/
+/PersonalUI/release/

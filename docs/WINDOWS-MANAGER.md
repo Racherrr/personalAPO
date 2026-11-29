@@ -10,15 +10,11 @@ Manager는 별도 MSBuild 프로젝트와 일반 사용자 권한으로 실행�
 
 Core Audio 콜백은 이벤트 비트를 기록하고 메시지를 전달한다. 250ms 단발 타이머가 장치 추가·제거·상태·기본 출력·속성 변경을 모아 한 번 조회한다. 초기 확인, 수동 확인, 알림 처리 이후에는 메시지를 기다린다. 최근 32개 운영 로그는 메모리에만 보관한다. 종료 시 알림 등록을 해제하고 트레이 아이콘과 COM 리소스를 정리한다. 알림 등록 실패를 표시하고 수동 새로 고침에서 다시 등록을 시도할 수 있다.
 
-Core Audio에서 DEVICE_STATE_ACTIVE인 입력과 출력을 별도 열거하고, 조회 중 비활성화된 장치도 제외한다. 각 방향의 멀티미디어 기본 장치는 활성 목록에서 같은 Endpoint ID가 확인될 때 목록 맨 위에 표시한다. 비활성 장치가 재연결되거나 활성화될 때도 알림 구독은 유지되므로 다음 이벤트 병합에서 관리 목록을 다시 만든다. APO 상태는 Pre/Post-mix 등록 키, COM 서버 등록 키, 활성 장치별 Render 또는 Capture의 알려진 FX 슬롯, 로컬 ConfigPath의 config.txt 존재 여부를 각각 표시한다. 경로 접근 실패와 확인 범위 밖인 상태는 별도로 표시한다. 등록과 파일 존재가 확인돼도 실제 DSP 로드, 설정 내용, 음향 출력은 미검증이다. 원본 GUID는 기존 RegistryHelper 헤더를 사용한다. 자동 복구, 시작 프로그램 등록 및 설치 통합은 이후 단계다.
+Core Audio에서 DEVICE_STATE_ACTIVE인 입력과 출력을 별도 열거하고, 조회 중 비활성화된 장치도 제외한다. 각 방향의 멀티미디어 기본 장치는 활성 목록에서 같은 Endpoint ID가 확인될 때 목록 맨 위에 표시한다. 비활성 장치가 재연결되거나 활성화될 때도 알림 구독은 유지되므로 다음 이벤트 병합에서 관리 목록을 다시 만든다. APO 상태는 Pre/Post-mix 등록 키, COM 서버 등록 키, 활성 장치별 Render 또는 Capture의 알려진 FX 슬롯, 로컬 ConfigPath의 config.txt 존재 여부를 각각 표시한다. 경로 접근 실패와 확인 범위 밖인 상태는 별도로 표시한다. 등록과 파일 존재가 확인돼도 실제 DSP 로드, 설정 내용, 음향 출력은 미검증이다. 원본 GUID는 기존 RegistryHelper 헤더를 사용한다. 자동 복구의 실제 적용과 설치 통합은 후속 단계다. 사용자별 로그인 실행 설정은 UI에서 관리하며 Windows 검증이 남아 있다.
 
 ## Windows 빌드·실행
 
-~~~powershell
-.\scripts\windows\Test-BuildEnvironment.ps1 -Target Manager -SdkVersion 10.0.26100.0
-.\scripts\windows\Build-OriginalX64.ps1 -Target Manager -SdkVersion 10.0.26100.0
-Start-Process .\x64\Release\PersonalApoManager.exe
-~~~
+공통 빌드 절차에서 Manager를 빌드하고 실행한다. [Windows 빌드](WINDOWS-X64-BUILD.md#manager-recoveryhelper-및-ui)
 
 1. 일반 사용자 세션에서 트레이 메뉴를 열고 Windows의 기본 출력 장치와 비교한다. 같은 실행 파일을 다시 시작하고 작업 관리자에 Manager가 한 개만 남는지 확인한다. APO를 설치하지 않은 테스트 환경에서는 등록 키가 없거나 확인할 수 없다고 표시되는지 확인한다.
 2. 기존 설정을 바꿔도 되는 격리 환경에서 입력 및 출력 장치 각각에서 연결·해제, 기본 장치 변경, 사용 안 함과 재활성화를 한 번씩 수행한다. 트레이의 상태 및 최근 이벤트에서 갱신을 확인한다. 활성 장치가 나타나고 비활성 장치와 연결 해제 이력이 사라지는지 Windows 오디오 설정과 대조한다. 각 기본 장치가 해당 목록 첫 행인지 확인하고 장치 상태를 원래대로 복구한다. 250ms 이내 이벤트와 상태가 그대로인 중복 이벤트를 확인한다. 로그는 실제 상태 변경만 기록하고, 오래된 로그는 32개 이후 밀려나야 한다.
@@ -86,11 +82,7 @@ Helper는 Windows 레지스트리 트랜잭션에서 슬롯의 변경 전 상태
 
 ### 빌드와 모의 테스트
 
-~~~powershell
-.\scripts\windows\Build-OriginalX64.ps1 -Target Manager -SdkVersion 10.0.26100.0
-.\scripts\windows\Build-OriginalX64.ps1 -Target RecoveryHelper -SdkVersion 10.0.26100.0
-Start-Process .\x64\Release\PersonalApoManager.exe
-~~~
+공통 빌드 절차에서 Manager와 RecoveryHelper를 빌드한다. [Windows 빌드](WINDOWS-X64-BUILD.md#manager-recoveryhelper-및-ui)
 
 테스트용 C++17 환경에서 `tests/ManagerSlotRepair.cpp`를 컴파일해 실행한다. 정상 복구, 기존 슬롯 충돌, 부분 쓰기 실패, 검증·커밋 실패, 커밋 이후 원상복구와 원상복구 실패를 모의 레지스트리로 검증한다. 이 테스트는 실제 레지스트리에 접근하지 않는다.
 
