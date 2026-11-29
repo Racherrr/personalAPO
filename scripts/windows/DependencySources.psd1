@@ -25,6 +25,12 @@
     }
     NSIS = @{ Version='3.10'; Url='https://prdownloads.sourceforge.net/nsis/nsis-3.10-setup.exe?download'
         Sha256='4313D352E0DAFD1F22B6517126A655CAE3B444FA758D2845EDDFBE72F24F7BDD' }
+    # Official Wiki attachments. No independently verified SHA-256 is available here.
+    NSISPlugins = @{
+        NSISpcre = 'https://nsis.sourceforge.io/mediawiki/images/4/48/NSISpcre.zip'
+        AccessControl = 'https://nsis.sourceforge.io/mediawiki/images/4/4a/AccessControl.zip'
+        nsArray = 'https://nsis.sourceforge.io/mediawiki/images/9/97/NsArray.zip'
+    }
     Sources = @{
         sndfile = @{ Url='https://github.com/libsndfile/libsndfile.git'; Commit='72f6af15e8f85157bd622ed45b979025828b7001'
             Header='include\sndfile.h'; ExtraHeader='include\sndfile.hh'; License='COPYING'; Dll='sndfile.dll'

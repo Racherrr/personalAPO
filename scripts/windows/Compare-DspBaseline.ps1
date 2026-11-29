@@ -1,38 +1,13 @@
 ﻿#Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$RunDirectory,
+    [string]$RunDirectory,
     [ValidateRange(0,100)][double]$RelativeTolerancePercent = 10,
     [ValidateRange(0,1000)][double]$AbsoluteToleranceMs = 0.02,
     [switch]$Archive
 )
 $ErrorActionPreference = 'Stop'
 $baseline = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'baseline\original-20261129.json') -Raw | ConvertFrom-Json
-$csvPath = Join-Path $RunDirectory 'measurements.csv'
-$metadataPath = Join-Path $RunDirectory 'metadata.json'
-if (!(Test-Path -LiteralPath $csvPath -PathType Leaf) -or !(Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
-    throw '측정 폴더에 measurements.csv와 metadata.json이 필요합니다.'
-}
-if ($Archive) {
-    $archiveRoot = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 'build-dsp-baseline-archive'
-    $directory = New-Item -ItemType Directory -Path (Join-Path $archiveRoot ([guid]::NewGuid().ToString()))
-    Copy-Item -LiteralPath $csvPath,$metadataPath -Destination $directory.FullName
-    Write-Host "원본 바이트 보존 (로컬 전용, 메타데이터에 절대 경로 포함): $($directory.FullName)"
-}
-
-$metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
-foreach ($field in 'sdk','toolset','sampleRate','channels','blockFrames','trials','warmupTrialsPerScenario') {
-    if ($metadata.$field -ne $baseline.$field) { throw "기준과 측정 조건이 다릅니다: $field" }
-}
-if (@($metadata.cpu).Count -ne 1 -or $metadata.cpu[0].ToString().Trim() -ne $baseline.cpu -or
-    $metadata.windowsVersion -notmatch ('(?:^|\s)' + [regex]::Escape($baseline.windowsVersion) + '$') -or
-    $metadata.activePowerScheme -notmatch '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|High performance|고성능') {
-    throw 'CPU, Windows 버전 또는 전원 구성이 기준과 다르거나 확인할 수 없습니다.'
-}
-if ($null -eq $metadata.gitStatus -or $metadata.gitStatus -ne '' -or $metadata.sourceCommit -notmatch '^[0-9a-f]{40}$') {
-    throw '깨끗한 작업 트리의 커밋이 기록된 측정이 필요합니다.'
-}
-
 function Read-MeasurementNumber([string]$Value) {
     $parsed = [double]::NaN
     if (![double]::TryParse($Value,[Globalization.NumberStyles]::Float,
@@ -50,23 +25,97 @@ function Get-Median([double[]]$Values) {
     return ($ordered[$middle-1] + $ordered[$middle]) / 2
 }
 
-$rows = @(Import-Csv -LiteralPath $csvPath)
-$scenarios = @($baseline.measurements.PSObject.Properties.Name)
-if ($rows.Count -ne $scenarios.Count * ($baseline.trials + $baseline.warmupTrialsPerScenario)) {
-    throw '측정 행 수가 기준과 다릅니다.'
+function Read-BaselineRun($Directory) {
+    $csv = Join-Path $Directory 'measurements.csv'
+    $json = Join-Path $Directory 'metadata.json'
+    if (!(Test-Path -LiteralPath $csv -PathType Leaf) -or !(Test-Path -LiteralPath $json -PathType Leaf)) {
+        throw 'measurements.csv와 metadata.json이 필요합니다.'
+    }
+    $metadata = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
+    $issues = @(
+        foreach ($field in 'sdk','toolset','sampleRate','channels','blockFrames','trials','warmupTrialsPerScenario') {
+            if ($metadata.$field -ne $baseline.$field) { "$field | 기대: $($baseline.$field) | 실제: $($metadata.$field)" }
+        }
+        $cpu = @($metadata.cpu)
+        $normalizedCpu = ([string]$cpu[0]).Trim() -replace '\s+\d+-Core Processor$',''
+        if ($cpu.Count -ne 1 -or $normalizedCpu -ne $baseline.cpu) {
+            "CPU | 기대: $($baseline.cpu) | 실제: $($cpu -join ', ')"
+        }
+        $windows = ([string]$metadata.windowsVersion).Trim() -replace '^Microsoft Windows NT\s+',''
+        if ($windows -ne $baseline.windowsVersion) {
+            "Windows 버전 | 기대: $($baseline.windowsVersion) | 실제: $($metadata.windowsVersion)"
+        }
+        $power = ([string]$metadata.activePowerScheme).Trim()
+        $guid = [regex]::Match($power,'(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b').Value
+        if (($guid -and $guid -ne $baseline.powerSchemeGuid) -or
+            (!$guid -and $power -notin 'High performance','고성능')) {
+            "전원 구성 | 기대: $($baseline.powerSchemeGuid) (고성능) | 실제: $power"
+        }
+    )
+    if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
+    if ($null -eq $metadata.gitStatus -or $metadata.gitStatus -ne '' -or $metadata.sourceCommit -notmatch '^[0-9a-f]{40}$') {
+        throw '깨끗한 작업 트리의 커밋이 기록된 측정이 필요합니다.'
+    }
+
+    $rows = @(Import-Csv -LiteralPath $csv)
+    if ($rows.Count -ne $scenarios.Count * ($baseline.trials + $baseline.warmupTrialsPerScenario)) {
+        throw '측정 행 수가 기준과 다릅니다.'
+    }
+    foreach ($scenario in $scenarios) {
+        $case = @($rows | Where-Object { $_.scenario -ceq $scenario } | Sort-Object { [int]$_.trial })
+        if (($case.trial -join ',') -ne ((0..$baseline.trials) -join ',')) {
+            throw "측정 반복 번호가 올바르지 않습니다: $scenario"
+        }
+        foreach ($row in $case) {
+            foreach ($pair in @(@('sample_rate','sampleRate'), @('channels','channels'),
+                                @('block_frames','blockFrames'), @('frames','frames'))) {
+                if ($row.($pair[0]) -ne $baseline.($pair[1])) {
+                    throw "$scenario trial $($row.trial) $($pair[0]) | 기대: $($baseline.($pair[1])) | 실제: $($row.($pair[0]))"
+                }
+            }
+            $null = Read-MeasurementNumber $row.init_ms
+            $null = Read-MeasurementNumber $row.processing_ms
+            if ($row.passed -notin 'true','false') { throw "정확도 판정 누락: $scenario trial $($row.trial)" }
+            if ($row.passed -eq 'true') { $null = Read-MeasurementNumber $row.max_abs_error }
+        }
+    }
+    return $rows
 }
+
+$scenarios = @($baseline.measurements.PSObject.Properties.Name)
+if (!$RunDirectory) {
+    $root = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 'build-dsp-baseline'
+    if (!(Test-Path -LiteralPath $root -PathType Container)) { throw "측정 폴더가 없습니다: $root" }
+    # Run directory names start with the local measurement timestamp.
+    foreach ($candidate in (Get-ChildItem -LiteralPath $root -Directory | Sort-Object Name -Descending)) {
+        try {
+            $rows = @(Read-BaselineRun $candidate.FullName)
+            $RunDirectory = $candidate.FullName
+            break
+        } catch { Write-Warning "$($candidate.Name) 제외: $($_.Exception.Message)" }
+    }
+    if (!$RunDirectory) { throw '기준 조건과 일치하는 유효한 측정 결과가 없습니다.' }
+}
+Write-Host "비교 대상: $RunDirectory"
+$csvPath = Join-Path $RunDirectory 'measurements.csv'
+$metadataPath = Join-Path $RunDirectory 'metadata.json'
+if ($Archive) {
+    if (!(Test-Path -LiteralPath $csvPath -PathType Leaf) -or !(Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
+        throw '보관하려면 measurements.csv와 metadata.json이 모두 있어야 합니다.'
+    }
+    $archiveRoot = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 'build-dsp-baseline-archive'
+    $directory = New-Item -ItemType Directory -Path (Join-Path $archiveRoot ([guid]::NewGuid().ToString()))
+    Copy-Item -LiteralPath $csvPath,$metadataPath -Destination $directory.FullName
+    Write-Host "원본 바이트 보존 (로컬 전용, 메타데이터에 절대 경로 포함): $($directory.FullName)"
+}
+
+if (!$rows) { $rows = @(Read-BaselineRun $RunDirectory) }
+
 $accuracyFailed = $false
 $slowdown = $false
 $results = foreach ($scenario in $scenarios) {
     $case = @($rows | Where-Object { $_.scenario -ceq $scenario } | Sort-Object { [int]$_.trial })
-    if (($case.trial -join ',') -ne ((0..$baseline.trials) -join ',')) {
-        throw "측정 반복 번호가 올바르지 않습니다: $scenario"
-    }
     foreach ($row in $case) {
-        if ($row.sample_rate -ne $baseline.sampleRate -or $row.channels -ne $baseline.channels -or
-            $row.block_frames -ne $baseline.blockFrames -or $row.frames -ne $baseline.frames) {
-            throw "CSV 측정 조건이 기준과 다릅니다: $scenario / $($row.trial)"
-        }
         if ($row.passed -ne 'true' -or (Read-MeasurementNumber $row.max_abs_error) -gt 2e-5) {
             $accuracyFailed = $true
         }
@@ -83,13 +132,13 @@ $results = foreach ($scenario in $scenarios) {
         $regression = $delta -gt $margin
         if ($regression) { $slowdown = $true }
         [pscustomobject]@{
-            Scenario=$scenario; Metric=$metric[0]; BaselineMs=$reference; MedianMs=$median
-            DeltaMs=[Math]::Round($delta,8); MadMs=[Math]::Round($mad,8); MarginMs=[Math]::Round($margin,8)
-            Result=$(if ($regression) { 'RETEST' } else { 'WITHIN_MARGIN' })
+            Scenario=$scenario; Metric=$metric[0]; BaselineMs=('{0:F6}' -f $reference); MedianMs=('{0:F6}' -f $median)
+            DeltaMs=('{0:F6}' -f $delta); MadMs=('{0:F6}' -f $mad); MarginMs=('{0:F6}' -f $margin)
+            Result=$(if ($regression -and $reference -lt 0.1) { 'SHORT_RETEST' } elseif ($regression) { 'RETEST' } else { 'WITHIN_MARGIN' })
         }
     }
 }
-$results | Format-Table -AutoSize
+$results | Format-Table -AutoSize | Out-String -Width 160 | Write-Host
 if ($accuracyFailed) { Write-Warning '정확도 실패가 있습니다. 종료 코드 2.'; exit 2 }
 if ($slowdown) { Write-Warning '성능 저하 후보입니다. 같은 조건에서 다시 측정하십시오. 종료 코드 3.'; exit 3 }
 Write-Host '정확도 PASS, 성능 저하 후보 없음.'

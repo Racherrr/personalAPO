@@ -15,6 +15,24 @@ function Get-MuParserDirectory($Toolset) {
     if ($Toolset) { "muparserx-3.0.1-cpp17-r1-$Toolset" }
 }
 
+$NsisPluginRoot = Join-Path $DependencyRoot 'nsis-plugins'
+$NsisPluginNames = @('NSISpcre','AccessControl','nsArray')
+
+function Test-NsisX86Dll($Path) {
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        if ($reader.BaseStream.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D) { return $false }
+        $reader.BaseStream.Position = 60
+        $offset = $reader.ReadUInt32()
+        if ($offset -lt 64 -or ($offset + 26L) -gt $reader.BaseStream.Length) { return $false }
+        $reader.BaseStream.Position = $offset
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x14c) { return $false }
+        $reader.BaseStream.Position = $offset + 22
+        return (($reader.ReadUInt16() -band 0x2000) -ne 0) -and ($reader.ReadUInt16() -eq 0x10b)
+    } finally { $reader.Dispose() }
+}
+
 function Assert-Windows {
     if ($env:OS -ne 'Windows_NT' -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
         throw 'Windows x64의 64비트 PowerShell에서 실행하십시오.'
@@ -257,11 +275,20 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
             (Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)
         $nsisRoot = if ($nsis) { Split-Path $nsis }
         $rows += [pscustomobject]@{ Id='nsis'; Name='NSIS makensis (자동 준비 버전 3.10)'; Path=$nsis; Mode='선택 자동 (관리자 권한)' }
-        foreach ($plugin in 'NSISpcre','AccessControl','nsArray') {
-            $pluginPath = if ($nsisRoot) { Find-File @("$nsisRoot\Plugins\x86-ansi\$plugin.dll") }
-            if ($plugin -in 'NSISpcre','nsArray' -and
-                !(Test-Files $nsisRoot @("Include\$plugin.nsh"))) { $pluginPath = $null }
-            $rows += [pscustomobject]@{ Id=$plugin; Name="NSIS $plugin (x86 ANSI, 버전 미고정)"; Path=$pluginPath; Mode='선택 수동' }
+        foreach ($plugin in $NsisPluginNames) {
+            $pluginPath = $null
+            $requiresHeader = $plugin -in 'NSISpcre','nsArray'
+            foreach ($root in $nsisRoot,$NsisPluginRoot) {
+                if (!$root) { continue }
+                $dll = Join-Path $root "Plugins\x86-ansi\$plugin.dll"
+                if ((Test-NsisX86Dll $dll) -and
+                    (!$requiresHeader -or (Test-Files $root @("Include\$plugin.nsh")))) {
+                    $pluginPath = $dll
+                    break
+                }
+            }
+            $rows += [pscustomobject]@{ Id=$plugin; Name="NSIS $plugin (x86 ANSI)"; Path=$pluginPath
+                Mode='승인된 ZIP 버전·SHA-256 제공 시 자동 또는 수동'; Expected="Plugins\x86-ansi\$plugin.dll" }
         }
     }
     return [pscustomobject]@{

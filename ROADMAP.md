@@ -41,7 +41,9 @@
 - [x] DSP 성능·정확도 기준 측정 도구와 NSIS·장치 검증 및 백업 절차 작성
 - [x] Windows 순정 DSP 성능·정확도 기준 측정 및 중앙값 기록
 - [x] 동일 조건 측정 비교 및 원본 파일 보관 도구 작성
-- [ ] 순정 기준 원본 measurements.csv 및 metadata.json 보관 확인
+- [x] Windows 순정 기준 원본 파일 Archive 복사 확인 및 후속 측정 PASS 기록
+- [x] 비교 환경 정규화 및 NSIS 플러그인 고정 ZIP 설치 경로 구현
+- [ ] Windows에서 수정 비교 도구 및 NSIS 의존성 설치 검증
 - [ ] 원본 Benchmark 별도 실행
 - [ ] NSIS 원본 검증용 설치 파일 빌드 및 격리 환경 검증
 

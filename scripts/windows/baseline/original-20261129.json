@@ -8,6 +8,7 @@
   "cpu": "AMD Ryzen 5 7500F",
   "windowsVersion": "10.0.26300.0",
   "powerScheme": "High performance",
+  "powerSchemeGuid": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
   "toolset": "14.44.35207",
   "sdk": "10.0.26100.0",
   "sampleRate": 48000,

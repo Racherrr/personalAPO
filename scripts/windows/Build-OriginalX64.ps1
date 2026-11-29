@@ -60,7 +60,14 @@ try {
         if ($Target -eq 'Installer') {
             Push-Location Setup
             try {
-                Invoke-BuildTool $config.Nsis @('/V4','Setup64.nsi') $log
+                $nsisArgs = @('/V4')
+                if ($config.Checks | Where-Object { $_.Id -in $NsisPluginNames -and $_.Path.StartsWith("$NsisPluginRoot\") }) {
+                    $nsisArgs += ('/X!addplugindir /x86-ansi "{0}"' -f (Join-Path $NsisPluginRoot 'Plugins\x86-ansi'))
+                    if (Test-Path -LiteralPath (Join-Path $NsisPluginRoot 'Include') -PathType Container) {
+                        $nsisArgs += ('/X!addincludedir "{0}"' -f (Join-Path $NsisPluginRoot 'Include'))
+                    }
+                }
+                Invoke-BuildTool $config.Nsis ($nsisArgs + 'Setup64.nsi') $log
                 if (!(Test-Files '.' @('EqualizerAPO-x64-1.4.2.exe'))) { throw '원본 x64 설치 프로그램 산출물이 없습니다.' }
             } finally { Pop-Location }
         }

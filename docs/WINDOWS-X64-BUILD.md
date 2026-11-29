@@ -46,7 +46,7 @@ MSBuild 산출물은 x64\Release, Editor는 build-Editor-Desktop_Qt_6_7_2_MSVC20
 ## 수동 설치와 오류 확인
 
 - Windows SDK 또는 Git이 누락된 환경에서는 공식 설치 관리자로 먼저 준비한다. Windows에 기본 tar.exe가 없거나 공식 아카이브 서버에 접속할 수 없는 환경에서는 Qt SDK와 도구를 공식 배포처에서 설치한다. 출처 검증에 실패한 아카이브는 자동 설치를 중단한다. [Windows SDK](https://developer.microsoft.com/windows/downloads/windows-sdk/) · [Git for Windows](https://git-scm.com/download/win) · [Qt 설치 관리자](https://www.qt.io/download-qt-installer-oss)
-- **Installer 전용 수동 항목**은 NSISpcre, AccessControl, nsArray 플러그인이다. 원본 Setup.nsi가 ANSI 모드를 사용하므로 DLL은 NSIS의 Plugins\x86-ansi에, NSISpcre.nsh와 nsArray.nsh는 Include에 배치한다. 이 플러그인들의 배포 버전과 체크섬은 원본에서 고정되어 있지 않다. [NSISpcre](https://nsis.sourceforge.io/NSISpcre_plug-in) · [AccessControl](https://nsis.sourceforge.io/AccessControl_plug-in) · [nsArray](https://nsis.sourceforge.io/Arrays_in_NSIS)
+- **Installer 전용 플러그인**은 NSISpcre, AccessControl, nsArray다. 고정값 사용과 수동 준비는 아래 NSIS 플러그인 절차를 따른다. 원본 Setup.nsi가 ANSI 모드를 사용하므로 DLL은 NSIS의 Plugins\x86-ansi에, NSISpcre.nsh와 nsArray.nsh는 Include에 배치한다. 이 플러그인들의 배포 버전과 체크섬은 원본에서 고정되어 있지 않다. [NSISpcre](https://nsis.sourceforge.io/NSISpcre_plug-in) · [AccessControl](https://nsis.sourceforge.io/AccessControl_plug-in) · [nsArray](https://nsis.sourceforge.io/Arrays_in_NSIS)
 - 자동 준비 파일은 build-windows-deps에, 실행별 로그는 build-windows-logs에 남는다. 다운로드 실패 시 URL, HTTP 상태와 오류 상세가 기록된다. 중단 후 같은 -Approved 명령을 재실행하면 준비된 구성 요소와 SHA-256이 일치하는 캐시를 재사용한다. 원본이 지정하는 C:\Program Files 아래 의존성 경로도 검사한다. 빌드 스크립트는 선택한 헤더·라이브러리 위치를 빌드 프로세스에 전달한다. Qt 또는 도구를 다른 곳에 설치했다면 QT_ROOT, QtMsBuild, JOM_EXE, MAKENSIS_EXE를 설정할 수 있다. 점검과 빌드에는 -QtRoot 및 -QtMsBuild 인자도 사용할 수 있다.
 - Windows용 PowerShell 실행 정책은 스크립트가 변경하지 않는다. 스크립트를 다운로드받아 실행이 차단된 경우 먼저 파일 출처를 확인한다. Build Tools 오류는 설치 로그와 Windows TEMP의 dd_setup 로그를 함께 확인한다. 같은 저장소에서 설치나 빌드를 동시에 실행하지 않는다.
 
@@ -92,3 +92,30 @@ Editor는 qmake 프로젝트이며 현재 Editor.qrc가 참조하는 .qm을 저�
 | 추가 검증 도구 | Benchmark는 TCLAP 1.2.4. 개발 검증용 NSIS 패키징은 NSIS 3.10 및 원본 ANSI 플러그인 필요. 두 대상은 이번 성공 보고의 범위 밖이다. |
 
 이전 DeviceSelector 실패의 원인이었던 lrelease 누락은 번역 파일 생성 성공으로 해소되었다. muParserX의 이전 C4267 경고는 이력으로 남기며 이번 성공 실행의 C4819 경고와 구분한다. 순정 DSP 수치 기준 측정은 후속 검증에서 완료했다. 깨끗한 빌드, PowerShell 5.1·7별 로그 검증, 원본 Benchmark 별도 실행, NSIS와 실제 장치 검증은 아직 실행 결과가 없다. [DSP 기준 측정 및 장치 검증 절차](WINDOWS-DSP-BASELINE.md)
+
+## NSIS 플러그인 준비
+
+Install-BuildDependencies.ps1 -Approved -IncludeInstaller는 기존 TCLAP과 NSIS를 재사용한다. 누락 시 고정된 TCLAP 1.2.4 커밋과 SHA-256이 고정된 NSIS 3.10 설치 파일을 준비한다. 이 단계에서는 Equalizer APO 설치 프로그램을 실행하지 않는다.
+
+NSISpcre, AccessControl, nsArray의 공식 Wiki ZIP 주소는 확인했다. 현재 작업 환경에서 ZIP 다운로드가 HTTP 403으로 차단돼 실제 배포 바이트와 SHA-256을 독립 검증할 수 없었다. 기본 설치는 이 세 ZIP을 승인된 해시 없이 내려받아 사용하지 않는다. 신뢰할 수 있는 배포본의 버전, SHA-256, ANSI DLL의 ZIP 내부 경로를 확인할 수 있는 경우, 아래 구조의 로컬 JSON을 통해 동일한 설치 명령으로 준비할 수 있다. 다음 값은 형식 예시다.
+
+~~~json
+{
+  "NSISpcre": {
+    "version": "검증한 배포 버전",
+    "sha256": "독립적으로 확인한 64자리 SHA-256",
+    "dllEntry": "ZIP 내부의 x86 ANSI NSISpcre.dll 경로",
+    "includeEntry": "ZIP 내부의 NSISpcre.nsh 경로"
+  }
+}
+~~~
+
+AccessControl은 dllEntry만 지정한다. nsArray는 includeEntry에 nsArray.nsh의 실제 ZIP 경로를 지정한다. 각 항목은 공식 Wiki 주소에서 내려받으며 캐시는 SHA-256으로 재사용한다. 경로에 Unicode 또는 다른 아키텍처 표기가 있으면 거부하고 PE32 x86 DLL 헤더를 확인한다. ANSI ABI는 파일 헤더만으로 구분할 수 없으므로 배포자가 지정한 ANSI 변형을 선택해야 한다. 검증된 파일은 저장소의 무시 디렉터리에 추가하고, 환경 점검과 NSIS 컴파일러가 이 위치를 사용한다. 기존 파일과 충돌하면 중단한다.
+
+~~~powershell
+.\scripts\windows\Install-BuildDependencies.ps1 -Approved -IncludeInstaller -NsisPluginPins '.\local-nsis-pins.json'
+.\scripts\windows\Test-BuildEnvironment.ps1 -Target Installer
+.\scripts\windows\Build-OriginalX64.ps1 -Target Installer
+~~~
+
+독립적으로 확인한 해시가 없다면 배포자의 공식 ZIP에서 ANSI 변형을 확인해 NSIS의 Plugins\x86-ansi에 넣고, NSISpcre.nsh와 nsArray.nsh는 Include에 수동 배치한다. 이 경우 설치 옵션에서 -NsisPluginPins를 생략한다. [NSISpcre](https://nsis.sourceforge.io/NSISpcre_plug-in) · [AccessControl](https://nsis.sourceforge.io/AccessControl_plug-in) · [nsArray](https://nsis.sourceforge.io/Arrays_in_NSIS)

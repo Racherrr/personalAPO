@@ -4,6 +4,7 @@ param(
     [switch]$Approved,
     [switch]$IncludeBenchmark,
     [switch]$IncludeInstaller,
+    [string]$NsisPluginPins,
     [ValidatePattern('^10\.0\.\d+\.\d+$')][string]$SdkVersion = '10.0.26100.0'
 )
 $ErrorActionPreference = 'Stop'
@@ -102,6 +103,16 @@ try {
             exit 3010
         }
         if ($process.ExitCode -ne 0) { throw "NSIS 설치 실패 ($($process.ExitCode))." }
+    }
+
+    if ($IncludeInstaller) {
+        $installerConfig = Get-BuildEnvironment 'Installer' '' '' $SdkVersion
+        $pins = if ($NsisPluginPins) { Get-Content -LiteralPath $NsisPluginPins -Raw | ConvertFrom-Json }
+        foreach ($check in ($installerConfig.Checks | Where-Object { $_.Id -in $NsisPluginNames -and !$_.Path })) {
+            $pin = if ($pins) { $pins.($check.Id) }
+            if ($pin) { Install-NsisPlugin $check.Id $pin }
+            else { Write-BuildLog $log "$($check.Id): 검증된 ZIP 고정값이 없습니다. 문서의 수동 절차를 따르십시오." }
+        }
     }
 
     $powershell = (Get-Process -Id $PID).Path

@@ -329,3 +329,50 @@ function Install-VisualStudioBuildTools {
     Write-BuildLog $log "Visual Studio 설치 종료 코드: $($process.ExitCode)"
     return $process.ExitCode
 }
+
+function Install-NsisPlugin($Name, $Pin) {
+    if (!$Pin.version -or $Pin.sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "$Name ZIP의 버전과 신뢰할 수 있는 SHA-256을 지정하십시오."
+    }
+    $dllEntry = ([string]$Pin.dllEntry).Replace('\','/')
+    if (($dllEntry -split '/')[-1] -ine "$Name.dll" -or
+        $dllEntry -match '(?i)unicode|amd64|x64|arm64|i686-unicode') {
+        throw "$Name ZIP에서 배포자가 명시한 x86 ANSI DLL의 정확한 경로를 지정하십시오."
+    }
+
+    Write-BuildLog $log "NSIS $Name $($Pin.version): $($manifest.NSISPlugins[$Name])"
+    $archive = Get-VerifiedFile $manifest.NSISPlugins[$Name] $Pin.sha256
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $payload = Join-Path $stage "nsis-$Name"
+    $null = New-Item -ItemType Directory -Path $payload
+    $files = @(@{ Entry=$dllEntry; Name="$Name.dll"; Directory='Plugins\x86-ansi' })
+    if ($Name -in 'NSISpcre','nsArray') {
+        $include = ([string]$Pin.includeEntry).Replace('\','/')
+        if (($include -split '/')[-1] -ine "$Name.nsh") { throw "$Name.nsh의 정확한 ZIP 경로를 지정하십시오." }
+        $files += @{ Entry=$include; Name="$Name.nsh"; Directory='Include' }
+    }
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        foreach ($file in $files) {
+            $entries = @($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq $file.Entry })
+            if ($entries.Count -ne 1) { throw "ZIP에 지정한 항목이 하나 있어야 합니다: $($file.Entry)" }
+            $local = Join-Path $payload $file.Name
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],$local)
+        }
+    } finally { $zip.Dispose() }
+
+    if (!(Test-NsisX86Dll (Join-Path $payload "$Name.dll"))) { throw "$Name DLL이 x86 PE32 DLL이 아닙니다." }
+    foreach ($file in $files) {
+        $destination = (New-Item -ItemType Directory -Force -Path (Join-Path $NsisPluginRoot $file.Directory)).FullName
+        $targetFile = Join-Path $destination $file.Name
+        $local = Join-Path $payload $file.Name
+        if (Test-Path -LiteralPath $targetFile) {
+            if ((Get-FileHash -LiteralPath $targetFile).Hash -ne (Get-FileHash -LiteralPath $local).Hash) {
+                throw "기존 플러그인 파일과 충돌합니다: $targetFile"
+            }
+            continue
+        }
+        [IO.File]::Copy($local,$targetFile,$false)
+        Write-BuildLog $log "NSIS 파일 추가: $targetFile"
+    }
+}
