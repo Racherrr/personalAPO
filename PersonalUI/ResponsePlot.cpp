@@ -6,6 +6,11 @@
 #include <QJsonObject>
 #include <QPainter>
 #include <QMouseEvent>
+#include <QKeyEvent>
+#include <QContextMenuEvent>
+#include <QMenu>
+#include <QPointer>
+#include <array>
 #include <QPainterPath>
 #include <algorithm>
 #include <cmath>
@@ -16,6 +21,8 @@ ResponsePlot::ResponsePlot(QJsonArray filters, QWidget* parent, bool graphic)
     : QWidget(parent), filters_(std::move(filters)), graphic_(graphic)
 {
     setMinimumHeight(145);
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
     setAccessibleName(graphic ? QStringLiteral("그래픽 EQ 목표 응답") : QStringLiteral("노드 주파수 응답, 48 kHz 기준"));
 }
 
@@ -24,9 +31,10 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     constexpr double sampleRate = 48000;
     std::vector<BiQuad> sections;
     std::vector<FilterNode> points;
-    for (const auto& value : filters_)
+    int selectedSection = -1;
+    for (int row = 0; row < filters_.size(); ++row)
     {
-        const auto filter = value.toObject();
+        const auto filter = filters_.at(row).toObject();
         if (!filter.value("enabled").toBool(true)) continue;
         if (graphic_)
         {
@@ -37,6 +45,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         }
         const auto type = filter.value("type").toInt(BiQuad::PEAKING);
         if (type < BiQuad::LOW_PASS || type > BiQuad::HIGH_SHELF) continue;
+        if (row == selected_) selectedSection = static_cast<int>(sections.size());
         sections.emplace_back(static_cast<BiQuad::Type>(type),
             std::clamp(filter.value("gain").toDouble(), -24.0, 24.0),
             std::clamp(filter.value("hz").toDouble(1000), 20.0, 20000.0), sampleRate,
@@ -45,82 +54,190 @@ void ResponsePlot::paintEvent(QPaintEvent*)
 
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    const QRectF plot = rect().adjusted(42, 14, -24, -23);
+    const auto plot = axes();
     if (plot.width() <= 0 || plot.height() <= 0) return;
-    const auto x = [&](double hz) { return plot.left() + plot.width() * std::log10(hz / 20) / 3; };
-    const auto y = [&](double db) { return plot.center().y() - db * plot.height() / 48; };
-    const auto grid = palette().color(QPalette::Mid);
+    std::array<QPointF, 201> response{};
+    std::array<double, 201> individual{};
+    GainIterator graphicCurve(points);
+    double maximum = 12;
+    for (size_t i = 0; i < response.size(); ++i)
+    {
+        const double hz = 20 * std::pow(1000.0, i / 200.0);
+        double db = graphic_ ? graphicCurve.gainAt(hz) : 0;
+        for (auto& section : sections) db += section.gainAt(hz, sampleRate);
+        if (!std::isfinite(db)) db = 0;
+        response[i] = {hz, db};
+        maximum = qMax(maximum, std::fabs(db));
+        if (selectedSection >= 0)
+        {
+            const auto selected = sections[selectedSection].gainAt(hz, sampleRate);
+            individual[i] = std::isfinite(selected) ? selected : 0;
+            maximum = qMax(maximum, std::fabs(individual[i]));
+        }
+    }
+    for (const auto& entry : filters_)
+        maximum = qMax(maximum, std::fabs(entry.toObject().value("gain").toDouble()));
+    if (moving_ < 0) range_ = 12 * std::exp2(std::ceil(std::log2(maximum / 12)));
+    const auto x = [&](double hz) { return location(hz, 0).x(); };
+    const auto y = [&](double db) { return location(20, db).y(); };
     for (int hz : {20, 100, 1000, 10000, 20000})
     {
-        painter.setPen(grid);
+        painter.setPen(palette().color(QPalette::Mid));
         painter.drawLine(QPointF(x(hz), plot.top()), QPointF(x(hz), plot.bottom()));
         painter.setPen(palette().text().color());
         painter.drawText(QPointF(x(hz) - 13, plot.bottom() + 18),
             hz >= 1000 ? QString::number(hz / 1000) + "k" : QString::number(hz));
     }
-    for (int db : {-24, -12, 0, 12, 24})
+    for (double db : {-range_, -range_ / 2, 0.0, range_ / 2, range_})
     {
-        painter.setPen(grid);
+        painter.setPen(palette().color(db == 0 ? QPalette::Text : QPalette::Mid));
         painter.drawLine(QPointF(plot.left(), y(db)), QPointF(plot.right(), y(db)));
         painter.setPen(palette().text().color());
         painter.drawText(QPointF(4, y(db) + 4), QString::number(db));
     }
 
-    QPainterPath curve;
-    GainIterator graphicCurve(points);
-    for (int i = 0; i <= 200; ++i)
-    {
-        const double hz = 20 * std::pow(1000.0, i / 200.0);
-        double db = graphic_ ? graphicCurve.gainAt(hz) : 0;
-        for (auto& section : sections)
-            db += section.gainAt(hz, sampleRate);
-        const QPointF point(x(hz), y(std::isfinite(db) ? std::clamp(db, -24.0, 24.0) : 0));
-        if (i == 0) curve.moveTo(point);
-        else curve.lineTo(point);
-    }
+    QPainterPath curve(location(response[0].x(), response[0].y()));
+    for (size_t i = 1; i < response.size(); ++i) curve.lineTo(location(response[i].x(), response[i].y()));
     painter.setPen(QPen(palette().color(QPalette::Accent), 2));
     painter.drawPath(curve);
-    painter.setBrush(palette().base());
-    for (const auto& value : filters_)
+    if (selectedSection >= 0)
     {
-        const auto filter = value.toObject();
-        const int type = filter.value("type").toInt(5);
-        if (!filter.value("enabled").toBool(true) || (!graphic_ && (type < 5 || type > 7))) continue;
-        painter.drawEllipse(QPointF(x(std::clamp(filter.value("hz").toDouble(1000), 20.0, 20000.0)),
-            y(std::clamp(filter.value("gain").toDouble(), -24.0, 24.0))), 4, 4);
+        QPainterPath single(location(response[0].x(), individual[0]));
+        for (size_t i = 1; i < response.size(); ++i) single.lineTo(location(response[i].x(), individual[i]));
+        painter.setPen(QPen(palette().color(QPalette::Text), 1.2, Qt::DashLine));
+        painter.drawPath(single);
+        painter.setPen(QPen(palette().color(QPalette::Accent), 2));
     }
+    painter.setBrush(palette().base());
+    for (int row = 0; row < filters_.size(); ++row)
+    {
+        const auto filter = filters_.at(row).toObject();
+        const int type = filter.value("type").toInt(5);
+        if (!filter.value("enabled").toBool(true)) continue;
+        const bool variableGain = graphic_ || (type >= 5 && type <= 7);
+        painter.setBrush(row == selected_ ? palette().color(QPalette::Accent) : palette().color(QPalette::Base));
+        painter.drawEllipse(location(filter.value("hz").toDouble(1000),
+            variableGain ? filter.value("gain").toDouble() : 0), 4, 4);
+    }
+}
+
+QRectF ResponsePlot::axes() const
+{
+    return rect().adjusted(42, 14, -24, -23);
+}
+
+QPointF ResponsePlot::location(double hz, double db) const
+{
+    const auto plot = axes();
+    return {plot.left() + plot.width() * std::log10(std::clamp(hz, 20.0, 20000.0) / 20) / 3,
+        plot.center().y() - std::clamp(db, -range_, range_) * plot.height() / (2 * range_)};
+}
+
+QPointF ResponsePlot::values(QPointF at) const
+{
+    const auto plot = axes();
+    if (plot.width() <= 0 || plot.height() <= 0) return {20, 0};
+    const double x = std::clamp((at.x() - plot.left()) / plot.width(), 0.0, 1.0);
+    const double db = std::clamp(2 * range_ * (plot.center().y() - at.y()) / plot.height(), -range_, range_);
+    return {std::round(20 * std::pow(1000.0, x) * 100) / 100, std::round(db * 100) / 100};
+}
+
+int ResponsePlot::hit(QPointF at) const
+{
+    double closest = 12;
+    int result = -1;
+    for (int i = 0; i < filters_.size(); ++i)
+    {
+        const auto filter = filters_.at(i).toObject();
+        if (!filter.value("enabled").toBool(true)) continue;
+        const bool variableGain = graphic_ || filter.value("type").toInt(5) >= 5;
+        const auto point = location(filter.value("hz").toDouble(1000),
+            variableGain ? filter.value("gain").toDouble() : 0);
+        const auto distance = QLineF(point, at).length();
+        if (distance < closest) { closest = distance; result = i; }
+    }
+    return result;
 }
 
 void ResponsePlot::mousePressEvent(QMouseEvent* event)
 {
-    if (event->button() != Qt::LeftButton || !pointMoved) return;
-    const QRectF plot = rect().adjusted(42, 14, -24, -23);
-    double closest = 12;
-    for (int i = 0; i < filters_.size(); ++i)
+    if (event->button() != Qt::LeftButton) return;
+    selected_ = hit(event->position());
+    update();
+    if (selected_ < 0 || !pointMoved) return;
+    moving_ = selected_;
+    dragStart_ = event->position();
+    const auto filter = filters_.at(moving_).toObject();
+    original_ = {filter.value("hz").toDouble(1000), filter.value("gain").toDouble()};
+}
+
+void ResponsePlot::mouseMoveEvent(QMouseEvent* event)
+{
+    if (moving_ < 0)
     {
-        const auto filter = filters_.at(i).toObject();
-        const int type = filter.value("type").toInt(5);
-        if (!filter.value("enabled").toBool(true) || (!graphic_ && (type < 5 || type > 7))) continue;
-        const double hz = std::clamp(filter.value("hz").toDouble(1000), 20.0, 20000.0);
-        const double db = std::clamp(filter.value("gain").toDouble(), -24.0, 24.0);
-        const QPointF point(plot.left() + plot.width() * std::log10(hz / 20) / 3,
-            plot.center().y() - db * plot.height() / 48);
-        const auto distance = QLineF(point, event->position()).length();
-        if (distance < closest)
-        {
-            closest = distance;
-            moving_ = i;
-        }
+        const int row = hit(event->position());
+        const auto point = row < 0 ? QJsonObject{} : filters_.at(row).toObject();
+        const auto text = row < 0 ? QString{} :
+            QStringLiteral("%1 Hz · %2 dB").arg(point.value("hz").toDouble(), 0, 'f', 2)
+                .arg(point.value("gain").toDouble(), 0, 'f', 2);
+        if (toolTip() != text) setToolTip(text);
+        return;
+    }
+    const bool variableGain = graphic_ || filters_.at(moving_).toObject().value("type").toInt(5) >= 5;
+    auto point = location(original_.x(), variableGain ? original_.y() : 0);
+    const qreal factor = event->modifiers() & Qt::ShiftModifier ? 0.2 : 1;
+    point += (event->position() - dragStart_) * factor;
+    auto draft = values(point);
+    if (!variableGain) draft.setY(original_.y());
+    auto filter = filters_.at(moving_).toObject();
+    filter["hz"] = draft.x();
+    filter["gain"] = draft.y();
+    filters_.replace(moving_, filter);
+    update();
+}
+
+void ResponsePlot::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton || !axes().contains(event->position())) return;
+    const auto row = hit(event->position());
+    if (row >= 0)
+    {
+        if (pointEdited) pointEdited(row);
+    }
+    else if (pointAdded)
+    {
+        const auto point = values(event->position());
+        pointAdded(point.x(), point.y());
     }
 }
 
 void ResponsePlot::mouseReleaseEvent(QMouseEvent* event)
 {
-    const QRectF plot = rect().adjusted(42, 14, -24, -23);
-    if (moving_ < 0 || event->button() != Qt::LeftButton || !pointMoved ||
-        plot.width() <= 0 || plot.height() <= 0) return;
+    if (moving_ < 0 || event->button() != Qt::LeftButton || !pointMoved) return;
     const int index = std::exchange(moving_, -1);
-    const double x = std::clamp((event->position().x() - plot.left()) / plot.width(), 0.0, 1.0);
-    const double gain = std::clamp(48 * (plot.center().y() - event->position().y()) / plot.height(), -24.0, 24.0);
-    pointMoved(index, std::round(20 * std::pow(1000.0, x)), std::round(gain * 100) / 100);
+    if ((event->position() - dragStart_).manhattanLength() < 1) return;
+    const auto point = filters_.at(index).toObject();
+    pointMoved(index, point.value("hz").toDouble(), point.value("gain").toDouble());
+}
+
+void ResponsePlot::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Delete && selected_ >= 0 && pointDeleted) pointDeleted(selected_);
+    else QWidget::keyPressEvent(event);
+}
+
+void ResponsePlot::contextMenuEvent(QContextMenuEvent* event)
+{
+    const auto row = hit(event->pos());
+    if (row < 0) return;
+    selected_ = row;
+    update();
+    QMenu menu;
+    auto* edit = pointEdited ? menu.addAction(QStringLiteral("수치 편집")) : nullptr;
+    auto* remove = pointDeleted ? menu.addAction(QStringLiteral("삭제")) : nullptr;
+    const QPointer<ResponsePlot> guard(this);
+    const auto action = menu.exec(event->globalPos());
+    if (!guard || !isVisible()) return;
+    if (action && action == edit) pointEdited(row);
+    else if (action && action == remove) pointDeleted(row);
 }

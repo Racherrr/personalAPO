@@ -6,6 +6,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QWidget>
+#include <QFocusEvent>
+#include <QStyleOptionButton>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -100,6 +102,26 @@ QIcon ui::glyph(Glyph symbol)
     return QIcon(new LineIcon(symbol));
 }
 
+void ui::KeyboardCheckBox::focusInEvent(QFocusEvent* event)
+{
+    keyboardFocus_ = event->reason() != Qt::MouseFocusReason;
+    QCheckBox::focusInEvent(event);
+}
+
+void ui::KeyboardCheckBox::paintEvent(QPaintEvent*)
+{
+    QStyleOptionButton option;
+    initStyleOption(&option);
+    option.state &= ~QStyle::State_HasFocus;
+    QPainter painter(this);
+    style()->drawControl(QStyle::CE_CheckBox, &option, &painter, this);
+    if (!hasFocus() || !keyboardFocus_) return;
+    const auto indicator = style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(palette().color(QPalette::Accent), 1.5));
+    painter.drawRoundedRect(QRectF(indicator).adjusted(1, 1, -1, -1), 5, 5);
+}
+
 void ui::setSystemFont()
 {
     auto font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
@@ -160,15 +182,16 @@ QTabBar::tab:focus { border-color: %8; }
 QCheckBox { outline: none; spacing: 7px; }
 QCheckBox::indicator { width: 18px; height: 18px; border: 1px solid %6; border-radius: 5px; }
 QCheckBox::indicator:checked { background: #37664E; image: url(:/theme/check.png); }
-QCheckBox:focus::indicator { border: 2px solid %8; width: 16px; height: 16px; }
 QCheckBox[liveToggle=true]::indicator { width: 34px; height: 18px; border-radius: 10px; background: %4; }
 QCheckBox[liveToggle=true]::indicator:unchecked { image: url(:/theme/toggle-off.png); }
 QCheckBox[liveToggle=true]::indicator:checked { background: #37664E; image: url(:/theme/toggle-on.png); }
-QCheckBox[liveToggle=true]:focus::indicator { width: 32px; height: 16px; }
 QMenu { background: %3; border: 1px solid %4; border-radius: 10px; padding: 5px; }
 QMenu::item { border-radius: 8px; padding: 5px 16px; }
 QComboBox QAbstractItemView { background: %3; border: 1px solid %4; border-radius: 8px;
     selection-background-color: %7; selection-color: %5; padding: 4px; }
+QSlider::groove:horizontal { height: 5px; background: %4; border-radius: 2px; }
+QSlider::handle:horizontal { width: 15px; margin: -5px 0; border: 1px solid %8; border-radius: 8px; background: %3; }
+QSlider:focus::handle:horizontal { background: %7; }
 QScrollBar:vertical { width: 9px; background: transparent; margin: 2px; }
 QScrollBar:horizontal { height: 9px; background: transparent; margin: 2px; }
 QScrollBar::handle { background: %6; border-radius: 3px; min-height: 24px; min-width: 24px; }
