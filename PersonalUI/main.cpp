@@ -8,6 +8,7 @@
 #include "Manager/UiMessage.h"
 
 #include <QApplication>
+#include <QRegularExpression>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -564,15 +565,18 @@ private:
             item->listWidget()->setItemWidget(item, row);
             connect(power, &QToolButton::clicked, this, [this, device](bool checked) {
                 updateLiveControls();
-                if (device.slot == u"연결 없음"_s) openDeviceSelector(device.key);
+                if (!snapshot_.registrationReady || device.slot == u"연결 없음"_s) openDeviceSelector(device.key);
                 else if (device.slot == u"연결 확인"_s) applyLive(checked, device.key);
                 else QMessageBox::warning(this, "personalAPO", u"APO 슬롯을 조회할 수 없습니다. Manager 상태를 확인하세요."_s);
             });
             row->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(row, &QWidget::customContextMenuRequested, this, [this, row](QPoint point) {
+            connect(row, &QWidget::customContextMenuRequested, this, [this, row, device](QPoint point) {
                 QMenu menu;
-                auto* action = menu.addAction(u"APO 설치·제거 및 모드 관리…"_s);
-                if (menu.exec(row->mapToGlobal(point)) == action) openDeviceSelector();
+                auto* manage = menu.addAction(u"APO 등록 및 설치 모드…"_s);
+                auto* remove = menu.addAction(u"APO 등록 해제…"_s);
+                remove->setEnabled(device.slot == u"연결 확인"_s);
+                const auto* chosen = menu.exec(row->mapToGlobal(point));
+                if (chosen == manage || chosen == remove) openDeviceSelector(device.key, chosen == remove);
             });
             if (!first) first = item;
             if (device.key == preferred_) choice = item;
@@ -596,21 +600,32 @@ private:
             : u"Manager 상태 없음 · 프리셋과 환경 설정 사용 가능"_s);
     }
 
-    void openDeviceSelector(const QString& id = {})
+    void openDeviceSelector(const QString& id, bool remove = false)
     {
 #ifdef Q_OS_WIN
-        const auto path = ui::installedSelectorPath();
+        const auto path = ui::installedDevSelectorPath();
         if (path.isEmpty())
         {
-            QMessageBox guide(QMessageBox::Information, "personalAPO",
-                u"설치된 Equalizer APO Device Selector가 없습니다. 개발 빌드만 실행하면 APO가 등록되지 않습니다.<br>"
-                u"<a href='https://sourceforge.net/projects/equalizerapo/files/1.4.2/'>공식 Equalizer APO 1.4.2</a>의 x64 설치 프로그램을 실행하고 장치를 선택한 뒤 다시 시도하세요."_s,
-                QMessageBox::Ok, this);
-            guide.setTextFormat(Qt::RichText);
-            guide.setTextInteractionFlags(Qt::TextBrowserInteraction);
-            guide.exec();
+            QMessageBox::information(this, "personalAPO",
+                u"personalAPO 개발용 APO 설치를 확인할 수 없습니다. 관리자 PowerShell에서 "
+                u"Install-DevApo.ps1로 승인된 자체 패키지를 설치한 뒤 Manager 상태를 갱신하세요. "
+                u"절차는 docs/WINDOWS-DEV-APO.md에 있습니다. 기존 Equalizer APO가 있으면 개발 설치가 중단됩니다."_s);
             return;
         }
+        const auto latest = readManager(snapshotPath_);
+        const auto device = std::find_if(latest.devices.cbegin(), latest.devices.cend(),
+            [&](const Endpoint& endpoint) { return endpoint.key == id; });
+        static const QRegularExpression guidPattern(QStringLiteral(
+            R"(\A\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}\z)"));
+        if (!latest.registrationReady || device == latest.devices.cend() ||
+            !guidPattern.match(device->guid).hasMatch())
+        {
+            QMessageBox::warning(this, "personalAPO", u"전역 APO 등록 또는 선택한 활성 장치를 확인할 수 없습니다. Manager 상태를 새로 고침하세요."_s);
+            return;
+        }
+        const auto parameters = (u"--personalapo-device "_s + device->guid +
+            (id.startsWith("I:") ? u" input "_s : u" output "_s) +
+            (remove ? u"remove"_s : u"manage"_s)).toStdWString();
         const auto directory = QFileInfo(path).absoluteDir();
         if (!QFileInfo::exists(directory.filePath("EqualizerAPO.dll")) ||
             !QFileInfo::exists(directory.filePath("Qt6Core.dll")) ||
@@ -618,24 +633,27 @@ private:
             !QFileInfo::exists(directory.filePath("qt/platforms/qwindows.dll")))
         {
             QMessageBox::warning(this, "personalAPO",
-                u"APO DLL 또는 Device Selector의 Qt 런타임이 없습니다. 원본 x64 설치 프로그램에서 복구하세요."_s);
+                u"APO DLL 또는 Device Selector의 Qt 런타임이 없습니다. 개발용 패키지와 설치 경로를 확인하세요."_s);
             return;
         }
         if (QMessageBox::question(this, "personalAPO",
-                u"설치된 Equalizer APO Device Selector를 열까요? 장치 변경을 승인하면 원본 테스트가 오디오 서비스를 재시작하여 재생과 녹음이 중단될 수 있습니다. 이 동작에 동의하는 경우에만 계속하세요."_s,
+                u"선택한 장치의 APO 등록을 관리할까요? 관리자 승인 후 장치 하나의 등록 상태를 변경할 수 있습니다. 이 절차에서는 오디오 서비스를 재시작하지 않습니다."_s,
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
-        if (path != ui::installedSelectorPath())
+        if (path != ui::installedDevSelectorPath())
         {
             QMessageBox::warning(this, "personalAPO", u"설치 경로가 바뀌었습니다. 다시 시도하세요."_s);
             return;
         }
         const auto executable = QDir::toNativeSeparators(path).toStdWString();
+        const auto workingDirectory = QDir::toNativeSeparators(directory.absolutePath()).toStdWString();
         SHELLEXECUTEINFOW open{};
         open.cbSize = sizeof(open);
         open.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
         open.hwnd = reinterpret_cast<HWND>(winId());
         open.lpVerb = L"runas";
         open.lpFile = executable.c_str();
+        open.lpParameters = parameters.c_str();
+        open.lpDirectory = workingDirectory.c_str();
         open.nShow = SW_SHOWNORMAL;
         if (!ShellExecuteExW(&open))
             QMessageBox::information(this, "personalAPO", GetLastError() == ERROR_CANCELLED
@@ -644,17 +662,28 @@ private:
         {
             auto* notifier = new QWinEventNotifier(open.hProcess, this);
             connect(notifier, &QObject::destroyed, [handle = open.hProcess] { CloseHandle(handle); });
-            connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, id] {
+            connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, id, remove, handle = open.hProcess] {
+                DWORD exitCode{};
+                const bool completed = GetExitCodeProcess(handle, &exitCode) && exitCode == 0;
                 notifier->setEnabled(false);
                 notifier->deleteLater();
                 const bool refreshed = requestManager(manager::RefreshStatus) == manager::Refreshed;
                 refreshDevices();
-                if (!refreshed)
+                if (!completed)
+                    statusBar()->showMessage(u"장치 등록 작업이 실패했거나 취소되었습니다."_s);
+                else if (!refreshed)
                     statusBar()->showMessage(u"Device Selector가 종료되었습니다. Manager 상태를 새로 고침하세요."_s);
                 else if (!id.isEmpty())
                 {
                     const auto device = std::find_if(snapshot_.devices.cbegin(), snapshot_.devices.cend(),
                         [&](const Endpoint& endpoint) { return endpoint.key == id; });
+                    if (remove)
+                    {
+                        statusBar()->showMessage(device != snapshot_.devices.cend() && device->slot == u"연결 없음"_s
+                            ? u"장치 슬롯 등록 해제 확인 · 실제 음향 처리는 미검증"_s
+                            : u"장치 등록 해제 결과를 확인할 수 없습니다."_s);
+                        return;
+                    }
                     statusBar()->showMessage(device != snapshot_.devices.cend() && device->slot == u"연결 확인"_s
                         ? u"장치 슬롯 연결 확인 · 전원 버튼을 다시 눌러 자동 적용을 켜세요."_s
                         : u"선택 장치의 APO 슬롯 연결을 확인하지 못했습니다. 장치 선택 및 설치 결과를 확인하세요."_s);
@@ -663,6 +692,7 @@ private:
         }
 #else
         Q_UNUSED(id);
+        Q_UNUSED(remove);
 #endif
     }
 

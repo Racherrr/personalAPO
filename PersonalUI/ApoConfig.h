@@ -16,6 +16,7 @@ struct ConfigResult
 const QStringList& standardChannels();
 QString installedConfigPath();
 QString installedSelectorPath();
+QString installedDevSelectorPath();
 ConfigResult readConfig(const QString& path);
 QByteArray configHash(const QByteArray& bytes);
 ConfigResult prepareConfig(const QByteArray& current, const QByteArray& expectedHash,

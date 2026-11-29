@@ -29,7 +29,7 @@ class DeviceSelector : public QDialog
 	Q_OBJECT
 
 public:
-	DeviceSelector(QWidget* parent = nullptr);
+	DeviceSelector(QWidget* parent = nullptr, QString endpoint = {}, bool capture = false, bool remove = false);
 	void addDevices(std::vector<std::shared_ptr<AbstractAPOInfo>>& devices, QTreeWidgetItem* parentNode);
 
 private:
@@ -49,6 +49,9 @@ private:
 	bool hasUpgrades();
 	QString getStateText(const std::shared_ptr<AbstractAPOInfo>& apoInfo, bool checked);
 
+	QString endpoint;
+	bool capture = false;
+	bool scopedRemove = false;
 	Ui::DeviceSelectorClass ui;
 	bool askForReboot = false;
 };

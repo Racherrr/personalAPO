@@ -161,6 +161,26 @@ QString ui::installedSelectorPath()
     return installedFile(L"InstallPath", "DeviceSelector.exe");
 }
 
+QString ui::installedDevSelectorPath()
+{
+#ifdef Q_OS_WIN
+    DWORD marker{}, size = sizeof(marker);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\EqualizerAPO", L"PersonalApoDev",
+            RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, nullptr, &marker, &size) != ERROR_SUCCESS || marker != 1)
+        return {};
+    wchar_t directory[32768]{};
+    size = sizeof(directory);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
+            L"ProgramFilesDir", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, directory, &size) != ERROR_SUCCESS)
+        return {};
+    const auto expected = QDir(QDir::fromNativeSeparators(QString::fromWCharArray(directory)))
+        .filePath("personalAPO-Dev/bin/DeviceSelector.exe");
+    const auto installed = installedSelectorPath();
+    if (installed.compare(expected, Qt::CaseInsensitive) == 0) return installed;
+#endif
+    return {};
+}
+
 ui::ConfigResult ui::readConfig(const QString& path)
 {
     QFile file(path);

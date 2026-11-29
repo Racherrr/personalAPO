@@ -28,9 +28,23 @@
 
 #include "DeviceTestDialog.h"
 #include "version.h"
+#include <mmdeviceapi.h>
 
-DeviceSelector::DeviceSelector(QWidget* parent)
-	: QDialog(parent)
+namespace
+{
+bool activeEndpoint(const QString& guid, bool capture)
+{
+	const std::wstring key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\"
+		+ std::wstring(capture ? L"Capture\\" : L"Render\\") + guid.toStdWString();
+	DWORD state{}, size = sizeof(state);
+	return RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"DeviceState",
+		RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, nullptr, &state, &size) == ERROR_SUCCESS &&
+		state == DEVICE_STATE_ACTIVE;
+}
+}
+
+DeviceSelector::DeviceSelector(QWidget* parent, QString endpoint, bool capture, bool remove)
+	: QDialog(parent), endpoint(endpoint), capture(capture), scopedRemove(remove)
 {
 	ui.setupUi(this);
 
@@ -43,15 +57,35 @@ DeviceSelector::DeviceSelector(QWidget* parent)
 
 	try
 	{
+		auto add = [&](bool input, QTreeWidgetItem* node) {
+			if (!endpoint.isEmpty() && input != capture) return;
+			std::vector<std::shared_ptr<AbstractAPOInfo>> devices;
+			if (endpoint.isEmpty()) devices = DeviceAPOInfo::loadAllInfos(input);
+			else if (activeEndpoint(endpoint, capture))
+			{
+				auto device = std::make_shared<DeviceAPOInfo>();
+				if (device->load(endpoint.toStdWString()) && device->isInput() == capture)
+				{
+					device->getSelectedInstallState() = device->getCurrentInstallState();
+					devices.push_back(std::move(device));
+				}
+			}
+			addDevices(devices, node);
+			if (!endpoint.isEmpty() && node->childCount() == 1)
+			{
+				auto* item = node->child(0);
+				ui.deviceTreeWidget->setCurrentItem(item);
+				if (scopedRemove) item->setCheckState(0, Qt::Unchecked);
+				else item->setCheckState(0, Qt::Checked);
+			}
+		};
 		QTreeWidgetItem* outputNode = new QTreeWidgetItem(ui.deviceTreeWidget, QStringList(tr("Playback devices")));
 		outputNode->setExpanded(true);
-		std::vector<std::shared_ptr<AbstractAPOInfo>> outputDevices = DeviceAPOInfo::loadAllInfos(false);
-		addDevices(outputDevices, outputNode);
+		add(false, outputNode);
 
 		QTreeWidgetItem* inputNode = new QTreeWidgetItem(ui.deviceTreeWidget, QStringList(tr("Capture devices")));
 		inputNode->setExpanded(true);
-		std::vector<std::shared_ptr<AbstractAPOInfo>> inputDevices = DeviceAPOInfo::loadAllInfos(true);
-		addDevices(inputDevices, inputNode);
+		add(true, inputNode);
 	}
 	catch (RegistryException e)
 	{
@@ -97,6 +131,8 @@ DeviceSelector::DeviceSelector(QWidget* parent)
 	// workaround for Qt 6 to not initially have scrollbars despite correct dialog size
 	ui.deviceTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	QTimer::singleShot(0, [&] { ui.deviceTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded); });
+
+	if (!endpoint.isEmpty()) return;
 
 	bool fixedAudioDG = !DeviceAPOInfo::checkProtectedAudioDG(true);
 	bool fixedRegistration = !DeviceAPOInfo::checkAPORegistration(true);
@@ -157,6 +193,13 @@ void DeviceSelector::onDeviceContextMenuRequested(const QPoint& pos)
 void DeviceSelector::onDialogAccepted()
 {
 	bool deviceUpdated = false;
+	bool scopedDeviceFound = false;
+	if (!endpoint.isEmpty() && (!activeEndpoint(endpoint, capture) || !DeviceAPOInfo::checkAPORegistration(false)))
+	{
+		QMessageBox::warning(this, tr("Device registration"), tr("The device or global APO registration changed."));
+		QCoreApplication::exit(2);
+		return;
+	}
 
 	for (int index = 0; index < ui.deviceTreeWidget->topLevelItemCount(); index++)
 	{
@@ -170,6 +213,17 @@ void DeviceSelector::onDialogAccepted()
 			try
 			{
 				DeviceAPOInfo* deviceInfo = dynamic_cast<DeviceAPOInfo*>(info.get());
+				if (!endpoint.isEmpty())
+				{
+					scopedDeviceFound = true;
+					DeviceAPOInfo current;
+					if (!current.load(endpoint.toStdWString()) || current.isInput() != capture ||
+						current.isInstalled() != info->isInstalled())
+						throw RegistryException(L"Endpoint registration changed; reopen Device Selector.");
+					if (scopedRemove == checked)
+						throw RegistryException(scopedRemove ? L"Uncheck the selected endpoint to remove its APO registration."
+							: L"Use the separate Remove action to unregister the endpoint.");
+				}
 				if (checked && !info->isInstalled())
 				{
 					info->install();
@@ -182,21 +236,48 @@ void DeviceSelector::onDialogAccepted()
 					if (deviceInfo != NULL)
 						deviceUpdated = true;
 				}
-				else if (checked && (info->canBeUpgraded() || info->hasChanges() || info->isEnhancementsDisabled()))
+				else if (checked && (info->hasChanges() || (endpoint.isEmpty() &&
+					(info->canBeUpgraded() || info->isEnhancementsDisabled()))))
 				{
 					info->reinstall();
 					if (deviceInfo != NULL)
 						deviceUpdated = true;
+				}
+				if (!endpoint.isEmpty())
+				{
+					DeviceAPOInfo after;
+					if (!after.load(endpoint.toStdWString()) || after.isInput() != capture ||
+						after.isInstalled() != checked)
+						throw RegistryException(L"Could not verify the requested endpoint registration.");
 				}
 			}
 			catch (RegistryException e)
 			{
 				QMessageBox::critical(
 					this, tr("Error while accessing the registry"), QString::fromStdWString(e.getMessage()));
+				if (!endpoint.isEmpty())
+				{
+					QCoreApplication::exit(2);
+					return;
+				}
 			}
 		}
 	}
 
+	if (!endpoint.isEmpty())
+	{
+		if (!scopedDeviceFound)
+		{
+			QMessageBox::warning(this, tr("Device registration"), tr("The selected endpoint is unavailable."));
+			QCoreApplication::exit(2);
+			return;
+		}
+		if (deviceUpdated)
+			QMessageBox::information(this, tr("Device registration"),
+				tr("Registration changed. Restart audio applications or reboot manually if the effect is not active."));
+		QCoreApplication::exit(0);
+		return;
+	}
 	VoicemeeterAPOInfo::ensureVoicemeeterClientRunning();
 
 	finish(deviceUpdated);
@@ -204,6 +285,7 @@ void DeviceSelector::onDialogAccepted()
 
 void DeviceSelector::onDialogRejected()
 {
+	if (!endpoint.isEmpty()) { QCoreApplication::exit(1); return; }
 	if (hasUpgrades())
 	{
 		if (QMessageBox::warning(this, tr("Upgrades available"),

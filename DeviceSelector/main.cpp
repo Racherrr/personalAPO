@@ -20,6 +20,12 @@
 #include "stdafx.h"
 
 #include <QtWidgets/QApplication>
+#include <QFileInfo>
+#include <QDir>
+#include <QMessageBox>
+#include <QRegularExpression>
+#include <QScopeGuard>
+#include <cstring>
 #include <DeviceAPOInfo.h>
 #include <helpers/RegistryHelper.h>
 #include <ObjBase.h>
@@ -33,7 +39,20 @@ int main(int argc, char* argv[])
 {
 	int result = 0;
 
-	QCoreApplication::addLibraryPath("qt");
+	const bool scoped = argc > 1 && std::strcmp(argv[1], "--personalapo-device") == 0;
+	if (scoped)
+	{
+		if (argc != 5 || !SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) return 2;
+		for (const char* name : {"QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM",
+			"QT_QPA_GENERIC_PLUGINS", "QT_STYLE_OVERRIDE", "QT_QPA_PLATFORMTHEME"})
+			qunsetenv(name);
+		wchar_t executable[32768]{};
+		const DWORD length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+		if (!length || length >= ARRAYSIZE(executable)) return 2;
+		const QDir directory = QFileInfo(QString::fromWCharArray(executable)).absoluteDir();
+		QCoreApplication::setLibraryPaths({directory.filePath("qt")});
+	}
+	else QCoreApplication::addLibraryPath("qt");
 
 	QApplication app(argc, argv);
 	if (QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark)
@@ -48,6 +67,56 @@ int main(int argc, char* argv[])
 	QTranslator deviceSelectorTranslator;
 	if (deviceSelectorTranslator.load(QLocale(), ":/translations/DeviceSelector", "_"))
 		app.installTranslator(&deviceSelectorTranslator);
+
+	if (scoped)
+	{
+		const auto args = app.arguments();
+		const QRegularExpression guid(QStringLiteral(R"(\A\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}\z)"));
+		bool valid = false;
+		try
+		{
+			using RH = RegistryHelper;
+			const std::wstring key = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\EqualizerAPO";
+			const auto programFiles = RH::readValue(
+				L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion", L"ProgramFilesDir");
+			const auto protectedBin = QDir(QString::fromStdWString(programFiles)).filePath("personalAPO-Dev/bin");
+			valid = args.size() == 5 && guid.match(args.value(2)).hasMatch() &&
+				(args.value(3) == "input" || args.value(3) == "output") &&
+				(args.value(4) == "manage" || args.value(4) == "remove") &&
+				RH::readDWORDValue(key, L"PersonalApoDev") == 1 &&
+				QDir::fromNativeSeparators(QString::fromStdWString(RH::readValue(key, L"InstallPath")))
+					.compare(protectedBin, Qt::CaseInsensitive) == 0 &&
+				app.applicationDirPath().compare(protectedBin, Qt::CaseInsensitive) == 0 &&
+				DeviceAPOInfo::checkAPORegistration(false);
+			for (const auto& id : {EQUALIZERAPO_PRE_MIX_GUID, EQUALIZERAPO_POST_MIX_GUID})
+			{
+				if (!valid) break;
+				const auto com = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\" +
+					RH::getGuidString(id) + L"\\InprocServer32";
+				const auto dll = QDir::fromNativeSeparators(QString::fromStdWString(RH::readValue(com, L"")));
+				valid = dll.compare(QDir(protectedBin).filePath("EqualizerAPO.dll"), Qt::CaseInsensitive) == 0;
+			}
+		}
+		catch (const RegistryException&) { valid = false; }
+		if (!valid)
+		{
+			QMessageBox::critical(nullptr, "personalAPO", "Invalid endpoint request or development APO installation.");
+			return 2;
+		}
+		const HANDLE operation = CreateMutexW(nullptr, FALSE, L"Global\\personalAPO.DevLifecycle.v1");
+		if (!operation) return 2;
+		const auto closeOperation = qScopeGuard([&] { CloseHandle(operation); });
+		const auto acquired = WaitForSingleObject(operation, 0);
+		if (acquired != WAIT_OBJECT_0 && acquired != WAIT_ABANDONED)
+		{
+			QMessageBox::warning(nullptr, "personalAPO", "Another APO installation or device operation is running.");
+			return 2;
+		}
+		const auto releaseOperation = qScopeGuard([&] { ReleaseMutex(operation); });
+		DeviceSelector dialog(nullptr, args.at(2), args.at(3) == "input", args.at(4) == "remove");
+		dialog.show();
+		return app.exec();
+	}
 
 	if (app.arguments().contains("/u"))
 	{

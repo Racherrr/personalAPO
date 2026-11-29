@@ -2,6 +2,8 @@
 
 ## 빌드 및 실행
 
+자체 빌드한 APO 설치와 장치별 등록은 [Phase 5-1 개발용 설치 절차](WINDOWS-DEV-APO.md)를 사용한다.
+
 Manager와 UI의 빌드 및 실행 명령은 공통 절차를 따른다. [Windows 빌드](WINDOWS-X64-BUILD.md#manager-recoveryhelper-및-ui)
 
 트레이의 ‘personalAPO 열기’를 사용해도 된다. UI를 닫으면 UI 프로세스가 끝난다. 트레이를 종료하면 Manager가 끝난다. UI는 Manager 없이도 프리셋과 환경 설정을 열 수 있다. 기존 Original, Benchmark, Manager, RecoveryHelper 대상은 각각 기존 명령으로 빌드한다.
@@ -60,7 +62,7 @@ UI 그래프는 원본 `filters/BiQuad.cpp`의 `BiQuad::gainAt()`을 직접 사�
 - HKLM에서 실제 로컬 경로를 다시 읽고 승인 전에 장치 및 GUID를 확인한다. 이후 경로·장치·파일을 다시 확인하며 SHA-256이 바뀐 관리 파일은 차단한다. UI 프로세스가 `QSaveFile`로 교체하고 Manager는 설정을 쓰지 않는다. 백업은 사용자 설정 아래 `config-backups`에 원본 바이트와 SHA-256 이름으로 저장한다. 교체 전 실패는 원본에 영향을 주지 않으며 UI의 관리 정보 저장이 실패하면 교체 전 바이트를 복원하려고 시도한다. 외부 편집 프로그램은 UI의 잠금에 참여하지 않으므로 최종 비교와 교체 사이의 경쟁까지 막을 수는 없다.
 - 환경 설정의 ‘첫 적용 전 원본 복원’은 현재 관리 파일과 원본 백업이 각각 기록된 SHA-256과 일치할 때만 진행한다. 현재 구성을 다시 백업한다. 실제 DSP가 설정을 수락했는지는 이 단계에서 확인하지 않으므로 파일 교체가 끝나도 음향 상태를 미검증으로 표시한다.
 
-Windows 로그인 시 Manager 실행은 사용자별 Run 항목을 제어한다. 창 닫기 확인을 켜도 닫은 뒤에는 Qt 프로세스를 유지하지 않는다. 설치·제거 버튼은 현재 슬롯 상태에 맞춰 별도의 설치된 Device Selector를 열며, 장치 선택·권한 확인·서비스 관련 확인은 원본 프로그램에서 수행한다. 새 설치 Helper 및 트랜잭션은 아직 없다. 자동 복구는 Dry-run 상태를 유지한다.
+Windows 로그인 시 Manager 실행은 사용자별 Run 항목을 제어한다. 창 닫기 확인을 켜도 닫은 뒤에는 Qt 프로세스를 유지하지 않는다. 현재 장치 등록·해제 경로는 Phase 5-1 개발용 설치 절차를 따른다. 자동 복구는 Dry-run 상태를 유지한다.
 
 ### 검증 순서
 
@@ -87,7 +89,7 @@ Windows에서 창 복원·배율, 프로그램 선택·경로 변경·기존 매
 
 장치 전원은 꺼짐 상태에서 최초 설정 전환을 확인받은 뒤 해당 GUID의 블록을 쓴다. 켠 장치는 초안 편집과 프리셋 전환을 450ms 단발 타이머로 병합한다. 전원을 끄면 해당 블록만 제거한다. 기존 설정 범위·백업·외부 해시 충돌·원자 교체 절차는 유지한다. 지원하지 않는 활성 노드 또는 검증에 실패한 명령은 마지막 설정 파일을 유지한다. 원본 명령을 포함한 기존 미관리 설정은 앞 단계의 제한을 유지한다.
 
-미등록 장치 전원과 장치 우클릭 고급 메뉴는 설치된 원본 Device Selector를 연다. 원본 테스트의 오디오 서비스 재시작 가능성을 사전에 안내하고 확인한다. 전용 설치·제거·모드 변경 Helper는 미완료다. 채널·믹싱·컨볼루션·VST·Include 원본 위젯 이식은 미완료이며 기존 편집 경로를 유지한다.
+미등록 장치 전원과 우클릭 고급 메뉴는 Phase 5-1에 추가된 장치별 Device Selector를 연다. 채널·믹싱·컨볼루션·VST·Include 원본 위젯 이식은 미완료이며 기존 편집 경로를 유지한다.
 
 ### Windows 실장치 확인
 
@@ -98,19 +100,10 @@ Windows에서 창 복원·배율, 프로그램 선택·경로 변경·기존 매
 
 ### Phase 4-4 후속 Windows 설치부터 프리앰프 적용까지
 
-개발 빌드는 Manager와 UI 실행 파일을 생성한다. APO DLL 배치와 등록은 설치 단계에서 이루어진다. 기존 Equalizer APO 설정과 Include 트리를 먼저 백업한다. 설치되어 있지 않으면 공식 1.4.2 x64 설치 프로그램을 사용하고 설치 중 원하는 장치를 선택한다. [공식 배포](https://sourceforge.net/projects/equalizerapo/files/1.4.2/)
+개발 빌드에서 생성한 DLL과 Device Selector를 [개발용 APO 설치 절차](WINDOWS-DEV-APO.md)에 따라 배치하고 등록한다.
 
-~~~powershell
-# 공식 설치 파일을 내려받은 폴더에서 실행
-Start-Process .\EqualizerAPO-x64-1.4.2.exe -Verb RunAs -Wait
-$apo = Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO'
-$apo | Select-Object InstallPath, ConfigPath
-'EqualizerAPO.dll','DeviceSelector.exe','Qt6Core.dll','Qt6Widgets.dll','qt\platforms\qwindows.dll' |
-    ForEach-Object { Get-Item -LiteralPath (Join-Path $apo.InstallPath $_) }
-~~~
-
-1. 안내된 재시작을 마치고 Manager와 UI를 실행한다. 미연결 장치 전원은 원본 Device Selector를 연다. 대상 장치를 선택하고 마치면 Manager가 슬롯을 다시 조회한다. 연결 확인 뒤 전원을 다시 눌러 자동 적용을 승인한다.
-2. 기존 config.txt에 Include 또는 미관리 명령이 있으면 적용은 거부된다. 격리 환경에서만, 백업 후 원본 Editor로 config.txt를 주석만 있는 검증용 파일로 저장한다. 원본 설치 프로그램은 기본 config 폴더에 쓰기 권한을 부여한다. 사용자 지정 경로에는 파일 생성·교체 권한이 필요하다.
+1. Manager와 UI를 실행한다. 미연결 장치 전원으로 해당 장치의 등록을 승인한다. Manager가 슬롯을 확인한 뒤 전원을 다시 눌러 자동 적용을 승인한다.
+2. 기존 config.txt에 Include 또는 미관리 명령이 있으면 적용은 거부된다. 격리 환경에서만 기존 설정을 백업한 뒤 주석만 있는 검증용 설정으로 진행한다.
 3. 프리앰프 입력을 -12 dB로 변경한다. 요약이 함께 바뀌고 450ms 편집 병합 뒤 아래 조회에 장치 GUID와 프리앰프 명령이 나타나는지 확인한다. 재생 또는 녹음 레벨 변화도 별도로 확인한다.
 
 ~~~powershell
