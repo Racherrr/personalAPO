@@ -257,7 +257,8 @@ private:
         auto icon = trayData();
         icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         icon.uCallbackMessage = TrayMessage;
-        icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101));
+        if (!icon.hIcon) icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         wcscpy_s(icon.szTip, AppName);
         if (!Shell_NotifyIconW(NIM_ADD, &icon)) return false;
         icon.uVersion = NOTIFYICON_VERSION_4;

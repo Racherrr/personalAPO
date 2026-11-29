@@ -33,6 +33,9 @@
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>_WIN32_WINNT=0x0A00;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
@@ -42,6 +45,7 @@
   <ItemGroup>
     <ClCompile Include="AudioStatus.cpp" />
     <ClCompile Include="DeviceState.cpp" />
+    <ResourceCompile Include="Manager.rc" />
     <ClCompile Include="Manager.cpp" />
     <ClCompile Include="UiSnapshot.cpp" />
     <ClCompile Include="Recovery.cpp" />

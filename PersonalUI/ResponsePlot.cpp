@@ -68,7 +68,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         if (i == 0) curve.moveTo(point);
         else curve.lineTo(point);
     }
-    painter.setPen(QPen(palette().highlight().color(), 2));
+    painter.setPen(QPen(palette().color(QPalette::Accent), 2));
     painter.drawPath(curve);
     painter.setBrush(palette().base());
     for (const auto& value : filters_)

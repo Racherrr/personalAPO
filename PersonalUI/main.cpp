@@ -1,7 +1,7 @@
 #include "ResponsePlot.h"
+#include "Theme.h"
 
 #include <QApplication>
-#include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -28,6 +28,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QPainter>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollArea>
@@ -35,6 +36,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QTabBar>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -132,12 +134,19 @@ ManagerSnapshot readManager(const QString& path)
 class DragHandle : public QLabel
 {
 public:
-    DragHandle(int row, QWidget* source) : QLabel(u"☰"_s, source), row_(row), source_(source)
+    DragHandle(int row, QWidget* source) : QLabel(source), row_(row), source_(source)
     {
+        setFixedSize(24, 24);
+        setAlignment(Qt::AlignCenter);
         setCursor(Qt::OpenHandCursor);
         setToolTip(u"끌어서 처리 순서 변경"_s);
     }
 protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        ui::glyph(ui::Glyph::grip).paint(&painter, rect().adjusted(3, 3, -3, -3));
+    }
     void mousePressEvent(QMouseEvent* event) override { start_ = event->position().toPoint(); }
     void mouseMoveEvent(QMouseEvent* event) override
     {
@@ -232,26 +241,22 @@ public:
         auto* header = new QWidget;
         header->setObjectName("surface");
         auto* nav = new QHBoxLayout(header);
-        nav->setContentsMargins(18, 10, 18, 10);
+        nav->setContentsMargins(18, 0, 18, 0);
+        nav->setSpacing(26);
         nav->addWidget(heading("personalAPO"));
-        nav->addSpacing(22);
         pages_ = new QStackedWidget;
-        auto* group = new QButtonGroup(this);
-        const QStringList titles{u"장치 설정"_s, u"프리셋"_s, u"환경 설정"_s};
-        for (int i = 0; i < titles.size(); ++i)
-        {
-            auto* button = new QPushButton(titles[i]);
-            button->setCheckable(true);
-            button->setChecked(i == 0);
-            group->addButton(button, i);
-            nav->addWidget(button);
-        }
-        group->setExclusive(true);
+        auto* tabs = new QTabBar;
+        tabs->setAccessibleName(u"페이지 이동"_s);
+        tabs->setDrawBase(false);
+        tabs->setFocusPolicy(Qt::StrongFocus);
+        tabs->setExpanding(false);
+        for (const auto& title : {u"장치 설정"_s, u"프리셋"_s, u"환경 설정"_s}) tabs->addTab(title);
+        nav->addWidget(tabs);
         nav->addStretch();
         body->addWidget(header);
         body->addWidget(pages_, 1);
-        connect(group, &QButtonGroup::idClicked, this, [this](int page) { pages_->setCurrentIndex(page); });
-        connect(pages_, &QStackedWidget::currentChanged, this, [group](int page) { group->button(page)->setChecked(true); });
+        connect(tabs, &QTabBar::currentChanged, pages_, &QStackedWidget::setCurrentIndex);
+        connect(pages_, &QStackedWidget::currentChanged, tabs, &QTabBar::setCurrentIndex);
 
         createDevicesPage();
         createPresetPage();
@@ -260,7 +265,7 @@ public:
         statusBar()->setSizeGripEnabled(false);
         dark_ = data_.value("theme").toString() == "Dark";
         theme_->setCurrentIndex(dark_ ? 1 : 0);
-        applyTheme();
+        ui::applyTheme(*this, dark_);
         watcher_.addPath(QFileInfo(snapshotPath_).absolutePath());
         if (QFile::exists(snapshotPath_)) watcher_.addPath(snapshotPath_);
         const auto onSnapshot = [this] {
@@ -303,53 +308,38 @@ private:
             QMessageBox::warning(this, "personalAPO", u"초안 저장에 실패했습니다."_s);
     }
 
-    void applyTheme()
-    {
-        const auto main = dark_ ? "#313338" : "#FAF9F6";
-        const auto side = dark_ ? "#2B2D31" : "#F0EFEB";
-        const auto node = dark_ ? "#383A40" : "#FFFFFF";
-        const auto line = dark_ ? "#42444A" : "#DEDDD8";
-        const auto text = dark_ ? "#DBDEE1" : "#292929";
-        const auto accent = dark_ ? "#A7B9FF" : "#344DA4";
-        QPalette colors;
-        colors.setColor(QPalette::Window, QColor(main));
-        colors.setColor(QPalette::Base, QColor(node));
-        colors.setColor(QPalette::WindowText, QColor(text));
-        colors.setColor(QPalette::Text, QColor(text));
-        colors.setColor(QPalette::Button, QColor(node));
-        colors.setColor(QPalette::ButtonText, QColor(text));
-        colors.setColor(QPalette::Highlight, QColor(accent));
-        colors.setColor(QPalette::HighlightedText, QColor(main));
-        colors.setColor(QPalette::Mid, QColor(line));
-        QApplication::setPalette(colors);
-        setStyleSheet(QString("QMainWindow,QStackedWidget{background:%1;color:%5}"
-            "#surface{background:%2;border-bottom:1px solid %4}"
-            "#sidebar{background:%2;border-right:1px solid %4}"
-            "#node{background:%3;border:1px solid %4;border-radius:6px}"
-            "QLabel[heading=true]{font-size:17px;font-weight:600}"
-            "QPushButton,QToolButton,QComboBox,QLineEdit,QDoubleSpinBox{padding:5px 8px;border:1px solid %4;border-radius:4px;background:%3;color:%5}"
-            "QPushButton:checked,QPushButton:hover,QToolButton:hover{border-color:%6}"
-            "QPushButton:disabled,QCheckBox:disabled{color:palette(midlight)}"
-            "QListWidget,QPlainTextEdit,QScrollArea{border:0}").arg(main, side, node, line, text, accent));
-    }
-
     void createDevicesPage()
     {
         auto* page = new QWidget;
         auto* layout = new QHBoxLayout(page);
         layout->setContentsMargins(0, 0, 0, 0);
+        auto* sidebar = new QScrollArea;
+        sidebar->setObjectName("sidebar");
+        sidebar->setWidgetResizable(true);
+        sidebar->setMinimumWidth(215);
+        sidebar->setMaximumWidth(285);
+        sidebar->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         auto* side = new QWidget;
-        side->setObjectName("sidebar");
-        side->setMinimumWidth(195);
-        side->setMaximumWidth(270);
         auto* lists = new QVBoxLayout(side);
+        lists->setContentsMargins(10, 14, 10, 14);
+        lists->setSpacing(8);
         outputs_ = new QListWidget;
         inputs_ = new QListWidget;
+        for (auto* list : {outputs_, inputs_})
+        {
+            list->setObjectName("devices");
+            list->setIconSize(QSize(18, 18));
+            list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        }
         lists->addWidget(heading(u"출력 장치"_s));
-        lists->addWidget(outputs_, 1);
+        lists->addWidget(outputs_);
+        lists->addSpacing(6);
         lists->addWidget(heading(u"입력 장치"_s));
-        lists->addWidget(inputs_, 1);
-        layout->addWidget(side, 1);
+        lists->addWidget(inputs_);
+        lists->addStretch();
+        sidebar->setWidget(side);
+        layout->addWidget(sidebar, 1);
 
         auto* right = new QScrollArea;
         right->setWidgetResizable(true);
@@ -416,9 +406,11 @@ private:
         auto* note = new QLabel(u"초안 편집 · 실제 오디오에 적용되지 않음"_s);
         editor->addWidget(note);
         nodePanel_ = new NodePanel;
-        new QVBoxLayout(nodePanel_);
+        auto* nodeStack = new QVBoxLayout(nodePanel_);
+        nodeStack->setContentsMargins(0, 0, 0, 0);
+        nodeStack->setSpacing(8);
         nodePanel_->moved = [this](int from, int to) { moveNode(from, to); };
-        editor->addWidget(nodePanel_);
+        editor->addWidget(nodePanel_, 1);
         tabs->addTab(general, u"전체"_s);
         auto* apps = new QWidget;
         auto* appLayout = new QVBoxLayout(apps);
@@ -439,18 +431,19 @@ private:
         appActions->addStretch();
         appLayout->addLayout(appActions);
         tabs->addTab(apps, u"앱별 설정 · 실험적"_s);
-        controls->addWidget(tabs);
-        details_->addWidget(detailControls_);
-        details_->addStretch();
+        controls->addWidget(tabs, 1);
+        details_->addWidget(detailControls_, 1);
         right->setWidget(content);
         layout->addWidget(right, 3);
         pages_->addWidget(page);
         for (auto* list : {outputs_, inputs_})
-            connect(list, &QListWidget::currentItemChanged, this, [this, list](QListWidgetItem* item) {
+            connect(list, &QListWidget::currentItemChanged, this, [this, list, sidebar, side](QListWidgetItem* item) {
                 if (!item) return;
                 auto* other = list == outputs_ ? inputs_ : outputs_;
                 const QSignalBlocker block(other);
                 other->setCurrentItem(nullptr);
+                const auto position = list->viewport()->mapTo(side, list->visualItemRect(item).center());
+                sidebar->ensureVisible(position.x(), position.y(), 0, 16);
                 preferred_ = item->data(Qt::UserRole).toString();
                 select(preferred_);
             });
@@ -479,10 +472,18 @@ private:
         {
             auto* item = new QListWidgetItem(device.name + (device.isDefault ? u" · 기본"_s : QString{}),
                 device.key.startsWith("O:") ? outputs_ : inputs_);
+            item->setIcon(ui::glyph(device.key.startsWith("O:") ? ui::Glyph::speaker : ui::Glyph::mic));
             item->setData(Qt::UserRole, device.key);
             item->setToolTip(device.key.mid(2));
             if (!first) first = item;
             if (device.key == preferred_) choice = item;
+        }
+        for (auto* list : {outputs_, inputs_})
+        {
+            int height = 2 * list->frameWidth();
+            for (int row = 0; row < list->count(); ++row) height += list->sizeHintForRow(row);
+            list->setFixedHeight(height);
+            list->setVisible(list->count() != 0);
         }
         if (!choice) choice = first;
         if (choice) choice->listWidget()->setCurrentItem(choice);
@@ -611,10 +612,12 @@ private:
             auto* card = new QWidget;
             card->setObjectName("node");
             auto* outer = new QVBoxLayout(card);
+            outer->setContentsMargins(8, 6, 8, 6);
             auto* header = new QHBoxLayout;
             auto* handle = new DragHandle(i, nodePanel_);
             header->addWidget(handle);
             auto* enabled = new QCheckBox;
+            enabled->setProperty("nodeControl", true);
             enabled->setChecked(node.value("enabled").toBool(true));
             enabled->setAccessibleName(u"노드 활성 상태"_s);
             header->addWidget(enabled);
@@ -627,15 +630,20 @@ private:
             if (kind == 1) summary = u"필터 %1개"_s.arg(node.value("filters").toArray().size());
             auto* value = new QLabel(summary);
             value->setTextFormat(Qt::PlainText);
+            value->setProperty("muted", true);
             header->addWidget(value);
             header->addStretch();
             auto* fold = new QToolButton;
             const bool expanded = node.value("expanded").toBool();
-            fold->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+            fold->setProperty("nodeControl", true);
+            fold->setIcon(ui::glyph(expanded ? ui::Glyph::collapse : ui::Glyph::expand));
+            fold->setFocusPolicy(Qt::StrongFocus);
             fold->setAccessibleName(expanded ? u"접기"_s : u"펼치기"_s);
             header->addWidget(fold);
             auto* more = new QToolButton;
-            more->setText(u"⋯"_s);
+            more->setProperty("nodeControl", true);
+            more->setIcon(ui::glyph(ui::Glyph::more));
+            more->setFocusPolicy(Qt::StrongFocus);
             more->setAccessibleName(u"노드 메뉴"_s);
             more->setPopupMode(QToolButton::InstantPopup);
             auto* menu = new QMenu(more);
@@ -1013,27 +1021,43 @@ private:
         path->setWordWrap(true);
         path->setTextInteractionFlags(Qt::TextSelectableByMouse);
         options->addRow(u"초안 저장 경로"_s, path);
-        options->addRow(u"버전"_s, new QLabel(u"Phase 4-1 · Equalizer APO 기반 1.4.2"_s));
+        options->addRow(u"버전"_s, new QLabel(u"Phase 4-2 · Equalizer APO 기반 1.4.2"_s));
         auto* backup = new QPushButton(u"준비 중"_s);
         backup->setEnabled(false);
         options->addRow(u"APO 설정 백업 및 복원"_s, backup);
         layout->addLayout(options);
-        layout->addWidget(heading(u"고급 설정 · Manager 진단"_s));
+        auto* toggle = new QToolButton;
+        toggle->setText(u"Manager 진단"_s);
+        toggle->setCheckable(true);
+        toggle->setFocusPolicy(Qt::StrongFocus);
+        toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        toggle->setIcon(ui::glyph(ui::Glyph::expand));
+        layout->addWidget(toggle, 0, Qt::AlignLeft);
+        auto* diagnosticPanel = new QWidget;
+        auto* diagnosticLayout = new QVBoxLayout(diagnosticPanel);
+        diagnosticLayout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(diagnosticPanel);
+        diagnosticPanel->hide();
+        layout->addStretch();
+        connect(toggle, &QToolButton::toggled, diagnosticPanel, [toggle, diagnosticPanel](bool shown) {
+            diagnosticPanel->setVisible(shown);
+            toggle->setIcon(ui::glyph(shown ? ui::Glyph::collapse : ui::Glyph::expand));
+        });
         diagnostics_ = new QPlainTextEdit;
         diagnostics_->setReadOnly(true);
         diagnostics_->setMinimumHeight(210);
-        layout->addWidget(diagnostics_, 1);
+        diagnosticLayout->addWidget(diagnostics_);
         auto* actions = new QHBoxLayout;
         tool(actions, u"상태 다시 읽기"_s, [this] { refreshDevices(); });
         tool(actions, u"진단 정보 복사"_s, [this] { QApplication::clipboard()->setText(diagnostics_->toPlainText()); });
         actions->addStretch();
-        layout->addLayout(actions);
+        diagnosticLayout->addLayout(actions);
         area->setWidget(page);
         pages_->addWidget(area);
         connect(theme_, &QComboBox::activated, this, [this](int index) {
             dark_ = index == 1;
             data_["theme"] = dark_ ? "Dark" : "Light";
-            applyTheme();
+            ui::applyTheme(*this, dark_);
             save();
         });
     }
@@ -1060,6 +1084,8 @@ int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
     QApplication::setStyle("Fusion");
+    ui::setSystemFont();
+    app.setWindowIcon(QIcon(":/theme/app.png"));
     const auto directory = dataDirectory();
     if (directory.startsWith('/') || !QDir().mkpath(directory + "/Manager")) return 1;
     DWORD session{};

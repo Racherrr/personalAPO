@@ -29,3 +29,8 @@ SFX 인스턴스 식별이 확인되면 기존 `FilterEngine`을 스트림별로
 - 실험은 동일 장치의 두 테스트 앱과 서로 다른 톤을 사용한다. 출력·입력 각각에서 동시 처리, 앱당 복수 스트림, 재시작으로 PID가 바뀌는 경우, 기본 프리셋 전환, 제조사 APO, RAW·Exclusive, UI 종료 후 유지 여부를 확인한다. 신뢰 가능한 매칭과 앱별 출력 분리가 확인되기 전에는 실제 적용 기능을 켜지 않는다.
 
 Manager 유휴 CPU 0.1% 미만과 세션 감지 추가 전용 메모리 5 MB 이내는 목표값이다. 이전 Manager의 한 코어 기준 60초 결과 및 [원본 DSP 기준선](WINDOWS-DSP-BASELINE-20261129.md)과 비교하고, 세션 수를 늘려 자원 사용, 처리 시간, 지연 및 정확도를 재측정한다. 현재 단계에서는 Windows 세션 감지, 스트림 귀속, 실제 DSP 분리 및 성능 목표를 실측하지 않았다.
+
+
+### Phase 4-2 추가 확인
+
+Win32 SDK의 `audioengineextensionapo.h`에서 APO 확장 서비스 및 알림 인터페이스를 검토했다. 실시간 작업 큐와 로깅 서비스, APO 알림 등록 인터페이스에는 SFX 호출을 특정 앱 세션에 연결하는 메서드가 직접 정의되어 있지 않다. 이 확인의 범위는 공개 헤더이며, Windows에서 실제 지원되는 서비스와 스트림 귀속 가능성은 추가 검증 대상으로 유지한다. [SDK 확장 인터페이스](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/audioengineextensionapo.h)

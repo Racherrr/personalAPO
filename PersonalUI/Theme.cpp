@@ -1,0 +1,174 @@
+#include "Theme.h"
+
+#include <QApplication>
+#include <QFontDatabase>
+#include <QIconEngine>
+#include <QPainter>
+#include <QPainterPath>
+#include <QWidget>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <dwmapi.h>
+#endif
+
+namespace
+{
+class LineIcon final : public QIconEngine
+{
+public:
+    explicit LineIcon(ui::Glyph symbol) : symbol_(symbol) {}
+    QIconEngine* clone() const override { return new LineIcon(symbol_); }
+
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
+    {
+        QPixmap image(size);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        paint(&painter, image.rect(), mode, state);
+        return image;
+    }
+
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->translate(rect.center());
+        const qreal scale = qMin(rect.width(), rect.height()) / 24.0;
+        painter->scale(scale, scale);
+        painter->translate(-12, -12);
+        const QColor color = QApplication::palette().color(
+            mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active,
+            mode == QIcon::Selected ? QPalette::HighlightedText : QPalette::Text);
+        painter->setPen(QPen(color, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter->setBrush(Qt::NoBrush);
+        QPainterPath path;
+        using ui::Glyph;
+        switch (symbol_)
+        {
+        case Glyph::speaker:
+            path.moveTo(3, 9); path.lineTo(7, 9); path.lineTo(12, 5); path.lineTo(12, 19);
+            path.lineTo(7, 15); path.lineTo(3, 15); path.closeSubpath();
+            path.moveTo(16, 8); path.quadTo(20, 12, 16, 16);
+            path.moveTo(19, 5); path.quadTo(25, 12, 19, 19);
+            break;
+        case Glyph::mic:
+            painter->drawRoundedRect(QRectF(9, 3, 6, 11), 3, 3);
+            path.moveTo(6, 11); path.cubicTo(6, 20, 18, 20, 18, 11);
+            path.moveTo(12, 18); path.lineTo(12, 21);
+            path.moveTo(9, 21); path.lineTo(15, 21);
+            break;
+        case Glyph::grip:
+            for (int y : {6, 12, 18})
+                for (int x : {9, 15}) painter->drawPoint(QPoint(x, y));
+            break;
+        case Glyph::expand:
+            path.moveTo(9, 6); path.lineTo(15, 12); path.lineTo(9, 18);
+            break;
+        case Glyph::collapse:
+            path.moveTo(6, 9); path.lineTo(12, 15); path.lineTo(18, 9);
+            break;
+        case Glyph::more:
+            for (int x : {6, 12, 18}) painter->drawPoint(QPoint(x, 12));
+            break;
+        }
+        painter->drawPath(path);
+        painter->restore();
+    }
+private:
+    ui::Glyph symbol_;
+};
+
+struct Colors
+{
+    const char* main;
+    const char* sidebar;
+    const char* surface;
+    const char* border;
+    const char* text;
+    const char* muted;
+    const char* selection;
+    const char* accent;
+};
+
+constexpr Colors Light{"#FAF9F6", "#F0EFEB", "#FFFFFF", "#DEDDD8", "#292929", "#625F59", "#E2E9E3", "#37664E"};
+constexpr Colors Dark{"#313338", "#2B2D31", "#383A40", "#42444A", "#DBDEE1", "#A9AEB7", "#464D51", "#A6D4B8"};
+}
+
+QIcon ui::glyph(Glyph symbol)
+{
+    return QIcon(new LineIcon(symbol));
+}
+
+void ui::setSystemFont()
+{
+    auto font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    if (QFontDatabase::hasFamily(QStringLiteral("Malgun Gothic")))
+        font.setFamily(QStringLiteral("Malgun Gothic"));
+    font.setPointSizeF(9.5);
+    QApplication::setFont(font);
+}
+
+void ui::applyTheme(QWidget& window, bool dark)
+{
+    const auto& c = dark ? Dark : Light;
+    QPalette palette;
+    palette.setColor(QPalette::Window, QColor(c.main));
+    palette.setColor(QPalette::Base, QColor(c.surface));
+    palette.setColor(QPalette::AlternateBase, QColor(c.sidebar));
+    palette.setColor(QPalette::Button, QColor(c.surface));
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::HighlightedText})
+    {
+        palette.setColor(role, QColor(c.text));
+        palette.setColor(QPalette::Disabled, role, QColor(c.muted));
+    }
+    palette.setColor(QPalette::Mid, QColor(c.border));
+    palette.setColor(QPalette::Highlight, QColor(c.selection));
+    palette.setColor(QPalette::Accent, QColor(c.accent));
+    QApplication::setPalette(palette);
+    window.setStyleSheet(QStringLiteral(R"(
+QMainWindow, QStackedWidget { background: %1; color: %5; }
+#surface, #sidebar { background: %2; }
+#surface { border-bottom: 1px solid %4; }
+#sidebar { border-right: 1px solid %4; }
+#node { background: %3; border: 1px solid %4; border-radius: 8px; }
+QLabel[heading=true] { font-size: 11pt; font-weight: 600; }
+QLabel[muted=true] { color: %6; }
+QPushButton, QComboBox, QLineEdit, QDoubleSpinBox {
+    padding: 4px 10px; min-height: 21px; border: 1px solid %4; border-radius: 5px; background: %3; color: %5;
+}
+QToolButton { border: 1px solid transparent; border-radius: 5px; padding: 3px 6px; }
+QToolButton[nodeControl=true] { padding: 2px; min-width: 22px; min-height: 22px; }
+QToolButton[nodeControl=true]::menu-indicator { image: none; width: 0; }
+QPushButton:hover, QToolButton:hover { background: %7; }
+QPushButton:disabled, QCheckBox:disabled { color: %6; }
+QPushButton:focus, QToolButton:focus, QComboBox:focus, QLineEdit:focus, QDoubleSpinBox:focus {
+    border: 1px solid %8;
+}
+QListWidget, QTreeWidget, QPlainTextEdit, QScrollArea { border: 1px solid transparent; }
+QListWidget:focus, QTreeWidget:focus, QPlainTextEdit:focus { border-color: %8; }
+QListWidget#devices { background: %2; outline: none; }
+QListWidget::item { padding: 5px 8px; border-radius: 5px; }
+QListWidget::item:selected, QTreeWidget::item:selected, QMenu::item:selected { background: %7; color: %5; }
+QListWidget::item:hover { background: %7; }
+QTabWidget::pane { border: 0; }
+QTabBar::tab { padding: 7px 12px; border: 1px solid transparent; border-bottom: 2px solid transparent; color: %6; }
+QTabBar::tab:selected { color: %5; border-bottom-color: %8; }
+QTabBar::tab:hover { background: %7; }
+QTabBar::tab:focus { border: 1px solid %8; border-bottom-width: 2px; }
+QCheckBox[nodeControl=true]::indicator { width: 18px; height: 18px; border: 1px solid %6; border-radius: 4px; }
+QCheckBox[nodeControl=true]::indicator:checked { background: #37664E; image: url(:/theme/check.png); }
+QCheckBox[nodeControl=true]:focus::indicator { border: 2px solid %8; width: 16px; height: 16px; }
+QStatusBar { border-top: 1px solid %4; color: %6; }
+)").arg(c.main, c.sidebar, c.surface, c.border, c.text, c.muted, c.selection, c.accent));
+#ifdef Q_OS_WIN
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = sizeof(contrast);
+    const bool highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const BOOL immersive = dark && !highContrast;
+    // Older Windows builds may reject this attribute. The native caption is the fallback.
+    DwmSetWindowAttribute(reinterpret_cast<HWND>(window.winId()), DWMWA_USE_IMMERSIVE_DARK_MODE,
+        &immersive, sizeof(immersive));
+#endif
+}

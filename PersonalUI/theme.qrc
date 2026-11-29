@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/theme">
+    <file alias="app.png">../assets/icons/personalapo.png</file>
+    <file alias="check.png">../assets/icons/check.png</file>
+  </qresource>
+</RCC>
