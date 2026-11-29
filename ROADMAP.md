@@ -25,7 +25,7 @@
 - [x] Windows 환경 점검 스크립트 작성
 - [x] 승인 후 TCLAP을 준비하는 설치 스크립트 작성
 - [x] x64 Release·Benchmark·NSIS 빌드 스크립트와 한국어 문서 작성
-- [ ] Windows 빌드 환경 구성 및 실환경 점검
+- [x] Windows 빌드 환경 구성 및 실환경 점검
 - [x] VS Build Tools·Qt·외부 라이브러리 설치 자동화 스크립트 확장
 - [x] Windows에서 VS Build Tools·기존 SDK·libsndfile·FFTW·muParserX 준비 확인
 - [x] QtBase·Qt/MSBuild·jom 공식 배포 경로 및 SHA-256 확인
@@ -33,12 +33,14 @@
 - [x] muParserX C++17 준비와 UTF-8 빌드 로그 처리 구현
 - [x] Windows에서 muParserX C++17, Common.lib, EqualizerAPO.dll 및 콘솔 한국어·영어 출력 확인
 - [x] Qt Linguist 공식 배포 확인 및 자동 준비·실행 점검 구현
-- [ ] Windows에서 Qt Linguist 설치 및 DeviceSelector·UpdateChecker 번역 리소스 생성 검증
+- [x] Windows에서 Qt Linguist 번역 리소스 생성 확인
 - [ ] PowerShell 5.1·7별 로그 인코딩 및 전체 빌드 확인
-- [ ] 빌드 자동화 Windows 실행 검증
-- [ ] 원본 프로그램 빌드
+- [x] Original / Release / x64 빌드 자동화 Windows 실행 검증
+- [x] 원본 프로그램 빌드 (MSBuild 오류 0개, 경고 1개, 일부 캐시 재사용)
 - [ ] 원본 음향 처리 및 장치 관리 검증
-- [ ] 성능 비교 기준 확보
+- [x] DSP 성능·정확도 기준 측정 도구와 NSIS·장치 검증 및 백업 절차 작성
+- [ ] Benchmark 및 DSP 성능·정확도 기준 측정 실행
+- [ ] NSIS 원본 검증용 설치 파일 빌드 및 격리 환경 검증
 
 ## Phase 3. 백그라운드 관리자
 

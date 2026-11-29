@@ -78,8 +78,17 @@ QtBase만 설치하면 lrelease와 lupdate가 빠져 있다. DeviceSelector와 U
 
 Editor는 qmake 프로젝트이며 현재 Editor.qrc가 참조하는 .qm을 저장소에 포함하고 있다. 향후 번역 변경에는 같은 lupdate·lrelease를 사용할 수 있다. 현재 Editor, DeviceSelector 및 UpdateChecker 소스에서 QML·Qt Quick 모듈 링크 요구는 확인되지 않았다. Qt Declarative는 lupdate의 바이너리 의존성이 필요할 때만 사용한다. Common, EqualizerAPO.dll 및 Benchmark에는 Qt 번역 도구가 필요하지 않다. [Qt Linguist lrelease](https://doc.qt.io/qt-6/linguist-lrelease.html) · [Qt Linguist lupdate](https://doc.qt.io/qt-6/linguist-lupdate.html)
 
-## 검증 상태
+## Windows 원본 빌드 기준점
 
-Windows에서 모든 기존 필수 의존성 탐지, muParserX C++17 호환성, Common.lib 및 EqualizerAPO.dll 빌드, 콘솔 한국어와 영어 표시가 확인되었다. DeviceSelector 단계에서 번역 도구 누락으로 중단되었다. muParserX mpMatrix.h(99,15)의 C4267 경고는 추적 대상으로 기록했다.
+사용자 Windows PC에서 Equalizer APO 1.4.2 **Original / Release / x64** 빌드가 성공했다. 검증 기준 소스는 Phase 2-4 번역 도구 수정 커밋 26825868e0d25f51bd56c87a9aa0f0792513c3fe다. 보고된 실행은 기존 빌드 캐시를 일부 사용했다. MSBuild는 오류 0개, 경고 1개, 15.48초였다. Common, EqualizerAPO, DeviceSelector, VoicemeeterClient, UpdateChecker와 Editor(qmake·jom) 빌드, Qt Linguist 번역 파일 생성이 성공했고 모든 빌드 명령은 종료 코드 0을 반환했다. 경고는 VoicemeeterRemote.h의 C4819 인코딩 경고였다. [기준 소스 커밋](https://github.com/Racherrr/personalAPO/commit/26825868e0d25f51bd56c87a9aa0f0792513c3fe)
 
-이번 변경의 Qt Tools 설치, DLL 로드, lrelease·lupdate 실행, DeviceSelector·UpdateChecker 번역 리소스 생성, Editor와 전체 x64 빌드 및 NSIS 패키징은 Windows에서 추가 검증이 필요하다.
+| 항목 | 빌드 기준 |
+| --- | --- |
+| MSVC | Visual Studio 2022 Build Tools, v143 14.44.35207 |
+| Windows SDK | 10.0.26100.0 x64 |
+| Qt | 6.7.2 msvc2019_64, Qt Linguist 6.7.2, Qt/MSBuild 3.3.1, jom 1.1.3 |
+| 사운드·FFT | libsndfile 1.2.2, FFTW 3.3.10 헤더, 저장소에 포함된 x64 sndfile.dll·fftw3f.dll 기준 import library |
+| 표현식 파서 | muParserX 3.0.1, C++17 호환 패치, x64 Release Unicode /MD |
+| 추가 검증 도구 | Benchmark는 TCLAP 1.2.4. 개발 검증용 NSIS 패키징은 NSIS 3.10 및 원본 ANSI 플러그인 필요. 두 대상은 이번 성공 보고의 범위 밖이다. |
+
+이전 DeviceSelector 실패의 원인이었던 lrelease 누락은 번역 파일 생성 성공으로 해소되었다. muParserX의 이전 C4267 경고는 이력으로 남기며 이번 성공 실행의 C4819 경고와 구분한다. 깨끗한 빌드, PowerShell 5.1·7별 로그 검증, Benchmark, 수치 기준 측정, NSIS와 실제 장치 검증은 아직 실행 결과가 없다. [DSP 기준 측정 및 장치 검증 절차](WINDOWS-DSP-BASELINE.md)
