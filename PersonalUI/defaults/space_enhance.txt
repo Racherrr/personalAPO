@@ -1,0 +1,12 @@
+# [1] 좌우 신호 미세 혼합 (안정적인 공간 확장)
+Copy: L=0.95*L+0.05*R
+Copy: R=0.95*R+0.05*L
+
+# [2] 좌/우 채널 EQ 분산 (고역 이미지 확산)
+Channel: L
+Filter: ON PK Fc 7000 Hz Gain 2 dB Q 1.0
+
+Channel: R
+Filter: ON PK Fc 9000 Hz Gain 2 dB Q 1.0
+
+Channel: ALL

@@ -81,6 +81,11 @@ GraphicEQFilterGUI::GraphicEQFilterGUI(const std::vector<FilterNode>& nodes, QSt
 	ui->graphicsView->setCornerWidget(cornerWidget);
 #else
 	Q_UNUSED(filterTable);
+	ui->horizontalLayout->setDirection(QBoxLayout::TopToBottom);
+	ui->horizontalLayout->removeWidget(ui->graphicsView);
+	ui->horizontalLayout->insertWidget(0, ui->graphicsView, 1);
+	ui->horizontalLayout->setStretch(1, 0);
+	ui->verticalLayout->setDirection(QBoxLayout::LeftToRight);
 	ui->horizontalLayout->setContentsMargins(0, 0, 0, 0);
 	ui->graphicsView->setMinimumHeight(180);
 	ui->graphicsView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -130,12 +135,6 @@ bool GraphicEQFilterGUI::eventFilter(QObject* watched, QEvent* event)
 		(watched == ui->graphicsView->viewport() &&
 		 (event->type() == QEvent::Resize || event->type() == QEvent::MouseButtonRelease)))
 	{
-		if (watched == this)
-		{
-			const bool narrow = width() < 640;
-			ui->horizontalLayout->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-			ui->tableWidget->setMaximumWidth(narrow ? QWIDGETSIZE_MAX : 170);
-		}
 		QTimer::singleShot(0, this, [this] { fitInlinePlot(); });
 	}
 	return IFilterGUI::eventFilter(watched, event);

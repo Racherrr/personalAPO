@@ -350,11 +350,34 @@ void VSTPluginInstance::stopProcessing()
 	effect->dispatcher(effect, effMainsChanged, 0, 0, NULL, 0.0f);
 }
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+bool VSTPluginInstance::hasEditor() const
+{
+	return effect && (effect->flags & effFlagsHasEditor);
+}
+#endif
+
 void VSTPluginInstance::startEditing(HWND hWnd, short* width, short* height)
 {
 	if (effect == NULL)
 		return;
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	*width = *height = 0;
+	if (!hasEditor()) return;
+	__try
+	{
+		VstRect* rect = nullptr;
+		effect->dispatcher(effect, effEditOpen, 0, 0, hWnd, 0.0f);
+		effect->dispatcher(effect, effEditGetRect, 0, 0, &rect, 0.0f);
+		if (rect && rect->right > rect->left && rect->bottom > rect->top)
+		{
+			*width = rect->right - rect->left;
+			*height = rect->bottom - rect->top;
+		}
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+#else
 	VstRect* rect;
 	effect->dispatcher(effect, effEditGetRect, 0, 0, &rect, 0.0f);
 	effect->dispatcher(effect, effEditOpen, 0, 0, hWnd, 0.0f);
@@ -362,6 +385,7 @@ void VSTPluginInstance::startEditing(HWND hWnd, short* width, short* height)
 
 	*width = rect->right - rect->left;
 	*height = rect->bottom - rect->top;
+#endif
 }
 
 void VSTPluginInstance::doIdle()

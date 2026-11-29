@@ -1,4 +1,5 @@
 #include "ApoConfig.h"
+#include "TrustedVst.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -198,7 +199,7 @@ QByteArray ui::configHash(const QByteArray& bytes)
 }
 
 ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& expectedHash,
-    const QString& guid, const QJsonArray& nodes, bool enabled)
+    const QString& guid, const QJsonArray& nodes, bool enabled, const QSet<QString>& approvedPlugins)
 {
     static const QRegularExpression guidPattern(
         "\\A\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}\\z");
@@ -267,6 +268,14 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
             }
             else if (kind == 5 && node.value("matrix").isObject() && !node.contains("text"))
             {
+                if (node.contains("importedCopy"))
+                {
+                    const auto copy = node.value("importedCopy").toString();
+                    static const QRegularExpression syntax(R"(\A(?:[A-Z]+=[-+A-Z0-9.eE*]+(?: *[+-] *[-+A-Z0-9.eE*]+)* *)(?:[A-Z]+=[-+A-Z0-9.eE*]+(?: *[+-] *[-+A-Z0-9.eE*]+)* *)*\z)");
+                    if (copy.contains('\n') || copy.contains('\r') || !syntax.match(copy).hasMatch()) return {u"지원하지 않는 Copy 명령입니다."_s, {}};
+                    block += "Copy: " + copy.toLatin1() + '\n';
+                    continue;
+                }
                 const auto matrix = node.value("matrix").toObject();
                 QByteArray assignments;
                 for (auto row = matrix.begin(); row != matrix.end(); ++row)
@@ -310,6 +319,18 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
                     return {u"고정 로컬 드라이브의 임펄스 응답 파일을 선택하세요."_s, {}};
 #endif
                 block += "Convolution: " + QDir::toNativeSeparators(path).toUtf8() + '\n';
+            }
+            else if (kind == 8)
+            {
+                const auto plugin = node.value("pluginFile").toString();
+                const auto state = node.value("pluginState").toString();
+                const auto path = approvedPlugins.contains(plugin) ? trustedPluginPath(plugin) : QString{};
+                if (path.isEmpty() || node.value("pluginReview").toBool() ||
+                    (node.contains("pluginState") && !node.value("pluginState").isString()) || !validPluginState(state))
+                    return {u"VST2 x64 파일을 보호된 폴더에서 검증·승인하고 설정을 확인하세요: %1"_s.arg(plugin), {}};
+                block += "VSTPlugin: Library \"" + QDir::toNativeSeparators(path).toUtf8() + '"';
+                if (!state.isEmpty()) block += ' ' + state.toUtf8();
+                block += '\n';
             }
             else if (kind == 10)
             {

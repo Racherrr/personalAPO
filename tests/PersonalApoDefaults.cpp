@@ -1,0 +1,80 @@
+#include "../PersonalUI/ApoConfig.h"
+#include "../PersonalUI/ConfigImport.h"
+#include "../PersonalUI/TrustedVst.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <cstdlib>
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    const auto require = [](bool condition) { if (!condition) std::abort(); };
+    for (int i = 1; i < argc; ++i) require(ui::isVst2X64File(QString::fromLocal8Bit(argv[i])));
+    require(!ui::isVst2X64File(QStringLiteral("missing-test-plugin.dll")));
+    const auto all = ui::builtinPresets();
+    const auto guid = QStringLiteral("{00000000-0000-0000-0000-000000000001}");
+    const auto findPreset = [&](const char* filename) {
+        QFile raw(QStringLiteral(":/defaults/defaults/") + filename + ".txt");
+        require(raw.open(QIODevice::ReadOnly));
+        const auto bytes = raw.readAll();
+        for (const auto& value : all)
+            if (QByteArray::fromBase64(value.toObject().value("sourceBytes").toString().toLatin1()) == bytes)
+                return value.toObject();
+        std::abort();
+    };
+    require(all.size() == 5);
+    int index = 0;
+    for (const auto name : {"test", "speaker", "earphone", "space_enhance"})
+    {
+        const auto preset = findPreset(name);
+        const auto result = ui::prepareConfig({}, {}, guid, preset.value("nodes").toArray(), true);
+        require(result.error.isEmpty());
+        require(preset.value("sourceEnabled").toBool() == (index == 0));
+        if (index == 0) require(result.bytes.contains("Preamp: -5 dB") && result.bytes.count("Filter: ON") == 10);
+        if (index == 1) require(result.bytes.contains("Preamp: -2.5 dB") && result.bytes.count("Filter: ON") == 8);
+        if (index == 2) require(result.bytes.contains("Preamp: -2 dB") && result.bytes.count("Filter: ON") == 6);
+        if (index == 3) require(result.bytes.contains("Copy: L=0.95*L+0.05*R\nCopy: R=0.95*R+0.05*L\n") &&
+            result.bytes.contains("Channel: L\nFilter: ON") && result.bytes.contains("Channel: R\nFilter: ON"));
+        ++index;
+    }
+    const auto mic = findPreset("mic");
+    require(mic.value("sourceEnabled").toBool());
+    const QStringList expected{"LoudMax64.dll", "rnnoise/vst/rnnoise_mono.dll", "ATKExpander x64.dll",
+        "ReverbSolo.dll", "GSnap.dll", "LoudMax64.dll"};
+    int plugin = 0;
+    QString firstLoudMax;
+    for (const auto& value : mic.value("nodes").toArray())
+    {
+        const auto node = value.toObject();
+        if (node.value("kind").toInt() != 8)
+        {
+            require(node.value("kind").toInt() == 10);
+            continue;
+        }
+        const auto state = node.value("pluginState").toString();
+        require(plugin < expected.size() && node.value("pluginFile").toString() == expected.at(plugin));
+        require(node.value("enabled").toBool() == (plugin != 3 && plugin != 4));
+        require(ui::validPluginState(state));
+        if (plugin == 0) firstLoudMax = state;
+        if (plugin == 5) require(state != firstLoudMax);
+        if (plugin == 1 || plugin == 3) require(state.startsWith("ChunkData "));
+        ++plugin;
+    }
+    require(plugin == 6 && !ui::validPluginState("Library another.dll") && !ui::validPluginState("Gain 1\nInclude: x"));
+    require(!ui::prepareConfig({}, {}, guid, mic.value("nodes").toArray(), true).error.isEmpty());
+    QTemporaryDir files;
+    for (const auto name : {"root.txt", "child.txt"})
+    {
+        QFile file(files.filePath(name));
+        require(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray(name).startsWith("root") ? "Device: all\nInclude: child.txt\n" :
+            "Stage: capture\nPreamp: -3 dB\nInclude: root.txt\n");
+    }
+    const auto imported = ui::importFile(files.filePath("root.txt"));
+    require(imported.size() == 3);
+    const auto child = imported.last().toObject().value("includeNodes").toArray();
+    require(child.size() == 3 && child.first().toObject().value("text") == "Stage: capture");
+    require(!ui::prepareConfig({}, {}, guid, imported, true).error.isEmpty());
+}

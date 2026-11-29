@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 param(
-    [ValidateSet('Original','Benchmark','Installer','Manager','RecoveryHelper','UI')][string]$Target = 'Original',
+    [ValidateSet('Original','Benchmark','Installer','Manager','RecoveryHelper','UI','DeviceSelector')][string]$Target = 'Original',
     [string]$QtRoot,
     [string]$QtMsBuild,
     [ValidatePattern('^10\.0\.\d+\.\d+$')][string]$SdkVersion

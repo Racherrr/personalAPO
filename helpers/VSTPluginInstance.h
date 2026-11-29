@@ -57,6 +57,9 @@ public:
 	void process(float** inputArray, float** outputArray, int frameCount);
 	void stopProcessing();
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	bool hasEditor() const;
+#endif
 	void startEditing(HWND hWnd, short* width, short* height);
 	void doIdle();
 	void stopEditing();

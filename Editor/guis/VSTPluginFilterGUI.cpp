@@ -20,6 +20,8 @@
 #include <QAbstractEventDispatcher>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QDir>
+#include <QMenu>
 #include <QSettings>
 #include <QStringList>
 
@@ -27,7 +29,11 @@
 #include <windows.h>
 
 #include "Editor/helpers/GUIHelper.h"
+#ifdef PERSONAL_APO_INLINE_EDITOR
+#include "helpers/RegistryHelper.h"
+#else
 #include "Editor/MainWindow.h"
+#endif
 #include "helpers/aeffectx.h"
 #include "helpers/StringHelper.h"
 #include "ui_VSTPluginFilterGUI.h"
@@ -42,6 +48,14 @@ VSTPluginFilterGUI::VSTPluginFilterGUI(std::shared_ptr<VSTPluginLibrary> library
 	: ui(new Ui::VSTPluginFilterGUI), library(library), chunkData(chunkData), paramMap(paramMap)
 {
 	ui->setupUi(this);
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	autoApplyDialog = true;
+	ui->pathLineEdit->setReadOnly(true);
+	ui->pathLineEdit->setFocusPolicy(Qt::NoFocus);
+	ui->selectButton->hide();
+	ui->optionsButton->hide();
+	ui->openPanelButton->setText(QStringLiteral("플러그인 설정 열기"));
+#endif
 	ui->frame->setVisible(false);
 	updatePermissionWarning();
 
@@ -95,7 +109,7 @@ void VSTPluginFilterGUI::store(QString& command, QString& parameters)
 			QString name = QString::fromStdWString(it.first);
 			if (name.contains(" ") || name.contains("\""))
 				name = "\"" + name.replace("\"", "\"\"") + "\"";
-			parameters += " " + name + " " + QString("%1").arg(it.second);
+			parameters += " " + name + " " + QString::number(it.second, 'g', 9);
 		}
 	}
 }
@@ -120,6 +134,13 @@ void VSTPluginFilterGUI::storePreferences(QVariantMap& prefs)
 void VSTPluginFilterGUI::on_openPanelButton_clicked()
 {
 	initPlugin();
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	if (effect && !effect->hasEditor())
+	{
+		ui->statusLabel->setText(QStringLiteral("전용 설정창이 없습니다. 파라미터 편집을 이용하세요."));
+		return;
+	}
+#endif
 
 	if (effect != NULL)
 	{
@@ -223,6 +244,9 @@ void VSTPluginFilterGUI::initPlugin()
 
 void VSTPluginFilterGUI::on_pathLineEdit_editingFinished()
 {
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	return;
+#endif
 	if (QString::fromStdWString(library->getLibPath()) != ui->pathLineEdit->text())
 	{
 		int oldId = 0;
@@ -260,7 +284,11 @@ void VSTPluginFilterGUI::on_selectButton_clicked()
 {
 	QDir pluginsDir(QString::fromStdWString(VSTPluginLibrary::getDefaultPluginPath()));
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	QSettings settings(QString::fromWCharArray(USER_REGPATH L"\\Configuration Editor"), QSettings::NativeFormat);
+#else
 	QSettings settings(QString::fromWCharArray(EDITOR_REGPATH), QSettings::NativeFormat);
+#endif
 	QString lastDir = settings.value("vst/lastDir", "").toString();
 	if (lastDir == "")
 		lastDir = pluginsDir.absolutePath();

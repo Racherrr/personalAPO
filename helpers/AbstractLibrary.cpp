@@ -48,7 +48,11 @@ int AbstractLibrary::initialize()
 		wstring libPath = getLibPath();
 		if (GetFileAttributesW(libPath.c_str()) == INVALID_FILE_ATTRIBUTES)
 			return FILE_NOT_FOUND;
+#ifdef PERSONAL_APO_INLINE_EDITOR
+		module = LoadLibraryExW(libPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+#else
 		module = LoadLibraryW(libPath.c_str());
+#endif
 		if (module == NULL)
 		{
 			unsigned short arch = getFileArchitecture(libPath);

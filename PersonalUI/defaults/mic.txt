@@ -1,0 +1,8 @@
+VSTPlugin: Library LoudMax64.dll Thresh 0.720455 Output 1 "Fader Link" 0 "ISP Detection" 0 "Large GUI" 0
+VSTPlugin: Library rnnoise\vst\rnnoise_mono.dll ChunkData "VkMyIdEAAAA8P3htbCB2ZXJzaW9uPSIxLjAiIGVuY29kaW5nPSJVVEYtOCI/PiA8Uk5Ob2lzZT48UEFSQU0gaWQ9InZhZF9ncmFjZV9wZXJpb2QiIHZhbHVlPSIzMC4wIi8+PFBBUkFNIGlkPSJ2YWRfcmV0cm9hY3RpdmVfZ3JhY2VfcGVyaW9kIiB2YWx1ZT0iMC4wIi8+PFBBUkFNIGlkPSJ2YWRfdGhyZXNob2xkIiB2YWx1ZT0iMC4zOTk5OTk5NzYxNTgxNDIxIi8+PC9STk5vaXNlPgA="
+에코on -  ATK : off      RevebSolo : on   |     에코off -  ATK : on      RevebSolo : off
+VSTPlugin: Library "ATKExpander x64.dll" Attack 0 Release 1 Threshold 0.824219 Slope 0.100504 Softness 0.503618
+# VSTPlugin: Library ReverbSolo.dll ChunkData "Tk9DQUxTVlIDAAEAAgAAAAIAAAApXD9AAQAAAGaRZsA+R0MJSq8EhwA="
+오토튠
+# VSTPlugin: Library GSnap.dll Note02 1 MinFreq 0.177184 MaxFreq 0.765776 Note07 0 Speed 0.9975 Gate 0.733571 CorThrsh 1 CorAmt 1 CorAtk 0 CorRel 0.210828 Note00 0 Note01 0 Note03 0 Note04 1 Note05 0 Note06 0 Note08 1 Note09 0 Note10 0 Note11 1 MidiMode 0 BendAmt 1 VibAmt 1 Calib 0.5 VibSpeed 1
+VSTPlugin: Library LoudMax64.dll Thresh 0.834091 Output 1 "Fader Link" 0 "ISP Detection" 0 "Large GUI" 0

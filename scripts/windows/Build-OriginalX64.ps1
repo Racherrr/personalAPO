@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 param(
-    [ValidateSet('Original','Benchmark','Installer','Manager','RecoveryHelper','UI')][string]$Target = 'Original',
+    [ValidateSet('Original','Benchmark','Installer','Manager','RecoveryHelper','UI','DeviceSelector')][string]$Target = 'Original',
     [string]$QtRoot,
     [string]$QtMsBuild,
     [ValidatePattern('^10\.0\.\d+\.\d+$')][string]$SdkVersion
@@ -66,6 +66,13 @@ try {
         if (!(Test-Files 'x64\Release' @('Benchmark.exe'))) { throw 'Benchmark.exe 산출물이 없습니다.' }
     } else {
         $env:PATH = "$(Join-Path $config.Qt 'bin');$env:PATH"
+        if ($Target -eq 'DeviceSelector') {
+            Invoke-BuildTool $config.MSBuild ($arguments + @('/t:DeviceSelector',
+                "/p:QtMsBuild=$($config.QtMsBuild)", "/p:QtInstall=$($config.Qt)")) $log
+            if (!(Test-Files 'x64\Release' @('DeviceSelector.exe'))) { throw 'DeviceSelector.exe is missing.' }
+            Write-BuildLog $log '빌드 명령 완료: DeviceSelector / Release / x64'
+            return
+        }
         $projects = 'EqualizerAPO;DeviceSelector;VoicemeeterClient;UpdateChecker'
         if ($Target -eq 'Installer') { $projects += ';Benchmark' }
         Invoke-BuildTool $config.MSBuild ($arguments + @("/t:$projects",

@@ -1,0 +1,19 @@
+Preamp: -2.5 dB
+
+# [1] 저음 더 강조 (서브+중저역)
+Filter: ON PK Fc 45 Hz Gain 3.5 dB Q 0.8
+Filter: ON PK Fc 80 Hz Gain 5 dB Q 0.9
+Filter: ON PK Fc 150 Hz Gain 3 dB Q 1.0
+
+# [2] 울림 조절은 유지 (200Hz)
+Filter: ON PK Fc 200 Hz Gain -1.5 dB Q 1.0
+
+# [3] 보컬/고역 선명도 유지
+Filter: ON PK Fc 1000 Hz Gain 3 dB Q 1.0
+Filter: ON PK Fc 2800 Hz Gain 3.5 dB Q 1.2
+Filter: ON PK Fc 7000 Hz Gain 2 dB Q 1.0
+Filter: ON PK Fc 12000 Hz Gain 1.5 dB Q 1.0
+
+# [4] 공간감 보정
+Copy: L=0.96*L + 0.04*R
+Copy: R=0.96*R + 0.04*L

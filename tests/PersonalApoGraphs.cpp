@@ -30,7 +30,7 @@ int main(int argc, char** argv)
         auto* view = graphic->findChild<QGraphicsView*>();
         auto* layout = qobject_cast<QBoxLayout*>(graphic->layout());
         require(view && view->isVisible() && view->viewport()->width() > 100 && layout);
-        require(layout->direction() == (width < 640 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight));
+        require(layout->direction() == QBoxLayout::TopToBottom && layout->itemAt(0)->widget() == view);
         require(view->sceneRect().width() <= view->viewport()->width());
     }
     require(edits == 0);

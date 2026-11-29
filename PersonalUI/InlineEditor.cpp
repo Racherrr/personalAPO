@@ -14,6 +14,11 @@
 #include "Editor/guis/DelayFilterGUI.h"
 #include "Editor/guis/GraphicEQFilterGUI.h"
 #include "Editor/guis/PreampFilterGUI.h"
+#ifdef Q_OS_WIN
+#include "Editor/guis/VSTPluginFilterGUI.h"
+#include "helpers/StringHelper.h"
+#include <cwchar>
+#endif
 
 namespace
 {
@@ -162,4 +167,30 @@ QWidget* ui::inlineFilter(const QJsonObject& filter, Handler changed)
         output["type"] = combo("typeComboBox")->currentData().toInt();
     });
     return editor;
+}
+
+QWidget* ui::inlineVst(const QString& path, const QString& state, std::function<void(const QString&)> changed)
+{
+#ifdef Q_OS_WIN
+    const auto parts = StringHelper::splitQuoted(state.toStdWString(), L' ');
+    std::wstring chunk;
+    std::unordered_map<std::wstring, float> params;
+    for (size_t i = 0; i + 1 < parts.size(); i += 2)
+        if (parts[i] == L"ChunkData") chunk = parts[i + 1];
+        else params[parts[i]] = std::wcstof(parts[i + 1].c_str(), nullptr);
+    auto* editor = new VSTPluginFilterGUI(VSTPluginLibrary::getInstance(path.toStdWString()), chunk, params);
+    QObject::connect(editor, &IFilterGUI::updateModel, editor, [editor, changed = std::move(changed)] {
+        QString command, parameters;
+        editor->store(command, parameters);
+        static const QRegularExpression prefix(R"re(\ALibrary +(?:"[^"]+"|[^ ]+)(?: +|\z))re");
+        const auto match = prefix.match(parameters);
+        if (match.hasMatch()) changed(parameters.mid(match.capturedEnd()));
+    });
+    return editor;
+#else
+    Q_UNUSED(path);
+    Q_UNUSED(state);
+    Q_UNUSED(changed);
+    return nullptr;
+#endif
 }

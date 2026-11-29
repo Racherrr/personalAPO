@@ -1,0 +1,199 @@
+#include "ConfigImport.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QSet>
+
+QJsonArray ui::importNodes(const QByteArray& bytes)
+{
+    const QString text = QString::fromUtf8(bytes);
+    QJsonArray nodes, filters;
+    auto flush = [&] {
+        if (!filters.isEmpty())
+        {
+            nodes.append(QJsonObject{{"kind", 1}, {"filters", filters}});
+            filters = {};
+        }
+    };
+    static const QRegularExpression command(R"(\A(#\s*)?([A-Za-z]+)(?:\s+[0-9]+)?\s*:\s*(.*?)\s*\z)");
+    static const QRegularExpression filter(R"(\A(ON|OFF) (LPQ?|HPQ?|BP|NO|AP|PK|LSC?|HSC?)(?: ([-+.0-9eE]+) dB)? Fc ([-+.0-9eE]+) Hz(?: Gain ([-+.0-9eE]+) dB)?(?: (Q|BW Oct) ([-+.0-9eE]+))?\z)");
+    static const QRegularExpression library(R"re(\ALibrary +(?:"([^"]+)"|([^ "]+))(.*)\z)re");
+    const QStringList types{"LP", "HP", "BP", "NO", "AP", "PK", "LS", "HS"};
+    for (auto line : text.split('\n'))
+    {
+        if (!line.isEmpty() && line.front() == QChar(0xfeff)) line.remove(0, 1);
+        line = line.trimmed();
+        if (line.isEmpty()) continue;
+        const auto match = command.match(line);
+        const auto name = match.captured(2);
+        const auto value = match.captured(3);
+        const bool active = match.captured(1).isEmpty();
+        if (name == "Filter")
+        {
+            const auto parsed = filter.match(value);
+            if (parsed.hasMatch())
+            {
+                const auto type = parsed.captured(2);
+                const auto base = type.left(2);
+                const auto width = parsed.captured(7);
+                const bool shelf = base == "LS" || base == "HS";
+                int mode = 0;
+                if (base == "PK") mode = parsed.captured(6) == "BW Oct" ? 1 : 0;
+                else if (shelf) mode = parsed.hasCaptured(3) ? (type.endsWith('C') ? 1 : 0) : parsed.hasCaptured(7) ? (type.endsWith('C') ? 2 : 1) : 0;
+                else if (base == "AP") mode = 0;
+                else if (parsed.hasCaptured(7)) mode = 1;
+                const double q = width.isEmpty() ? (parsed.hasCaptured(3) ? parsed.captured(3).toDouble() : shelf ? 0.9 : base == "NO" ? 30 : 0.7071067811865476) : width.toDouble();
+                filters.append(QJsonObject{{"enabled", active && parsed.captured(1) == "ON"}, {"type", types.indexOf(base)},
+                    {"hz", parsed.captured(4).toDouble()}, {"gain", parsed.captured(5).toDouble()}, {"q", q},
+                    {"editorParameters", "ON " + value.section(' ', 1)}, {"sourceText", line},
+                    {"editorState", QJsonObject{{"typeComboBox", QStringList{"PK","LP","HP","BP","LS","HS","NO","AP"}.indexOf(base)},
+                        {"freqComboBox", shelf && !type.endsWith('C') && (parsed.hasCaptured(3) || parsed.hasCaptured(7)) ? 1 : 0},
+                        {"qComboBox", mode}, {"freqSpinBox", parsed.captured(4).toDouble()}, {"gainSpinBox", parsed.captured(5).toDouble()}, {"qSpinBox", q}}}});
+                continue;
+            }
+        }
+        flush();
+        QJsonObject node{{"sourceText", line}, {"enabled", active}};
+        if (name == "Preamp" || name == "GraphicEQ" || name == "Delay")
+        {
+            node["kind"] = name == "Preamp" ? 0 : name == "GraphicEQ" ? 2 : 6;
+            node["editorParameters"] = value;
+        }
+        else if (name == "Channel")
+        {
+            node["kind"] = 4;
+            QJsonArray channels;
+            if (value.compare("all", Qt::CaseInsensitive) != 0)
+                for (const auto& channel : value.split(' ', Qt::SkipEmptyParts)) channels.append(channel);
+            node["channels"] = channels;
+        }
+        else if (name == "Copy")
+        {
+            node["kind"] = 5;
+            node["importedCopy"] = value;
+            const auto equals = value.indexOf('=');
+            const auto target = value.left(equals).trimmed();
+            QJsonObject inputs;
+            static const QRegularExpression term(R"(([+-]?)\s*(?:([0-9.eE+-]+)\*)?([A-Z]+))");
+            if (equals > 0)
+            {
+                auto matches = term.globalMatch(value.mid(equals + 1));
+                while (matches.hasNext())
+                {
+                    const auto match = matches.next();
+                    const auto gain = match.captured(2).isEmpty() ? 1.0 : match.captured(2).toDouble();
+                    inputs[match.captured(3)] = (match.captured(1) == "-" ? -gain : gain);
+                }
+                node["matrix"] = QJsonObject{{target, inputs}};
+            }
+        }
+        else if (name == "Include")
+        {
+            node["kind"] = 9;
+            node["includeReference"] = value;
+            node["text"] = line;
+        }
+        else if (name == "VSTPlugin" && library.match(value).hasMatch())
+        {
+            const auto parsed = library.match(value);
+            auto file = parsed.captured(1).isEmpty() ? parsed.captured(2) : parsed.captured(1);
+            node["kind"] = 8;
+            node["pluginFile"] = file.replace('\\', '/');
+            node["pluginState"] = parsed.captured(3).trimmed();
+            node["name"] = QFileInfo(file).completeBaseName();
+        }
+        else
+        {
+            node["kind"] = line.startsWith('#') && name.isEmpty() ? 10 : 11;
+            node["text"] = line.startsWith('#') && name.isEmpty() ? line.mid(1).trimmed() : line;
+            if (name.isEmpty()) node["kind"] = 10;
+        }
+        nodes.append(node);
+    }
+    flush();
+    return nodes;
+}
+
+namespace
+{
+QJsonArray readIncludes(const QString& path, const QDir& root, qsizetype& remaining, QSet<QString>& stack, int depth)
+{
+    if (depth >= 8 || stack.contains(path)) return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > remaining) return {};
+    const auto bytes = file.read(remaining + 1);
+    if (file.error() != QFileDevice::NoError || bytes.size() > remaining) return {};
+    remaining -= bytes.size();
+    stack.insert(path);
+    auto nodes = ui::importNodes(bytes);
+    for (qsizetype i = 0; i < nodes.size(); ++i)
+    {
+        auto node = nodes.at(i).toObject();
+        auto reference = node.value("includeReference").toString();
+        if (reference.isEmpty()) continue;
+        if (reference.startsWith('"') && reference.endsWith('"')) reference = reference.mid(1, reference.size() - 2);
+        reference.replace('\\', '/');
+        if (!QDir::isRelativePath(reference)) continue;
+        const auto referenced = QFileInfo(QFileInfo(path).absoluteDir().filePath(reference)).canonicalFilePath();
+        const auto relative = root.relativeFilePath(referenced);
+        if (referenced.isEmpty() || relative == ".." || relative.startsWith("../") || !QDir::isRelativePath(relative)) continue;
+        auto children = readIncludes(referenced, root, remaining, stack, depth + 1);
+        if (!children.isEmpty())
+        {
+            node["referencePath"] = referenced;
+            const auto child = children.first().toObject().value("sourceBytes").toString();
+            node["includeSourceBytes"] = child;
+            node["includeDraft"] = QString::fromUtf8(QByteArray::fromBase64(child.toLatin1()));
+            children.removeFirst();
+            node["includeNodes"] = children;
+            nodes.replace(i, node);
+        }
+    }
+    stack.remove(path);
+    nodes.prepend(QJsonObject{{"kind", 11}, {"name", QFileInfo(path).fileName()}, {"enabled", false},
+        {"sourcePath", path}, {"sourceBytes", QString::fromLatin1(bytes.toBase64())}});
+    return nodes;
+}
+}
+
+QJsonArray ui::importFile(const QString& path)
+{
+    qsizetype remaining = 2 * 1024 * 1024;
+    QSet<QString> stack;
+    const QFileInfo file(QFileInfo(path).canonicalFilePath());
+    if (!file.isFile()) return {};
+    return requirePluginReview(readIncludes(file.filePath(), file.absoluteDir(), remaining, stack, 0));
+}
+
+QJsonObject ui::builtinPresets()
+{
+    const QStringList names{QStringLiteral("스피커 기본"), QStringLiteral("스피커 대체"), QStringLiteral("이어폰 기본"),
+        QStringLiteral("공간감 보정"), QStringLiteral("마이크 기본")};
+    const QStringList files{"test", "speaker", "earphone", "space_enhance", "mic"};
+    QJsonObject presets;
+    for (qsizetype i = 0; i < names.size(); ++i)
+    {
+        QFile file(":/defaults/defaults/" + files.at(i) + ".txt");
+        if (!file.open(QIODevice::ReadOnly)) continue;
+        const auto bytes = file.readAll();
+        presets.insert(names.at(i), QJsonObject{{"nodes", importNodes(bytes)},
+            {"sourceBytes", QString::fromLatin1(bytes.toBase64())},
+            {"sourceEnabled", i == 0 || i == 4}});
+    }
+    return presets;
+}
+
+QJsonArray ui::requirePluginReview(QJsonArray nodes)
+{
+    for (qsizetype i = 0; i < nodes.size(); ++i)
+    {
+        auto node = nodes.at(i).toObject();
+        if (node.value("kind").toInt(-1) == 8)
+        {
+            node["pluginReview"] = true;
+            nodes.replace(i, node);
+        }
+    }
+    return nodes;
+}

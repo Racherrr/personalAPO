@@ -1,0 +1,4 @@
+<RCC><qresource prefix="/defaults">
+<file>defaults/test.txt</file><file>defaults/speaker.txt</file>
+<file>defaults/earphone.txt</file><file>defaults/space_enhance.txt</file><file>defaults/mic.txt</file>
+</qresource></RCC>

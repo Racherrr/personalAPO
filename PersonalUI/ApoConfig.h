@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QString>
 #include <QStringList>
+#include <QSet>
 
 namespace ui
 {
@@ -20,7 +21,7 @@ QString installedDevSelectorPath();
 ConfigResult readConfig(const QString& path);
 QByteArray configHash(const QByteArray& bytes);
 ConfigResult prepareConfig(const QByteArray& current, const QByteArray& expectedHash,
-    const QString& guid, const QJsonArray& nodes, bool enabled);
+    const QString& guid, const QJsonArray& nodes, bool enabled, const QSet<QString>& approvedPlugins = {});
 QString replaceConfig(const QString& path, const QString& backupDirectory,
     const QByteArray& current, const QByteArray& next);
 }
