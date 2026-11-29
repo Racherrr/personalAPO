@@ -1,0 +1,344 @@
+#include "AudioStatus.h"
+
+#include <objbase.h>
+#include <shellapi.h>
+#include <wrl/client.h>
+#include <atomic>
+#include <cwchar>
+#include <deque>
+#include <new>
+#include <utility>
+
+namespace
+{
+using Microsoft::WRL::ComPtr;
+constexpr wchar_t AppName[] = L"personalAPO Manager";
+constexpr wchar_t WindowClass[] = L"personalAPO.Manager.Window";
+constexpr wchar_t MutexName[] = L"Local\\personalAPO.Manager.26D005DD-813D-4DEB-A7D8-11B8723E595E";
+constexpr UINT AudioMessage = WM_APP + 1;
+constexpr UINT TrayMessage = WM_APP + 2;
+constexpr UINT TrayId = 1;
+constexpr UINT_PTR AudioTimer = 1;
+constexpr UINT MergeIntervalMs = 250;
+constexpr size_t LogLimit = 32;
+
+enum Change : unsigned { Added = 1, Removed = 2, State = 4, Default = 8, Property = 16 };
+enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit };
+
+class Notifications final : public IMMNotificationClient
+{
+public:
+    explicit Notifications(HWND window) : window_(window) {}
+
+    void detach() { window_.store(nullptr); }
+    unsigned takeChanges() { return pending_.exchange(0); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override
+    {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (iid != __uuidof(IUnknown) && iid != __uuidof(IMMNotificationClient)) return E_NOINTERFACE;
+        *result = static_cast<IMMNotificationClient*>(this);
+        AddRef();
+        return S_OK;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG count = --references_;
+        if (count == 0) delete this;
+        return count;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return queue(Added); }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return queue(Removed); }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return queue(State); }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole, LPCWSTR) override
+    {
+        return flow == eRender ? queue(Default) : S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return queue(Property); }
+
+private:
+    HRESULT queue(unsigned change)
+    {
+        const HWND window = window_.load();
+        if (window && pending_.fetch_or(change) == 0 && !PostMessageW(window, AudioMessage, 0, 0))
+            pending_.exchange(0);
+        return S_OK;
+    }
+
+    std::atomic<ULONG> references_{1};
+    std::atomic<HWND> window_;
+    std::atomic<unsigned> pending_{0};
+};
+
+class Manager
+{
+public:
+    int run(HINSTANCE instance)
+    {
+        taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+        WNDCLASSW windowClass{};
+        windowClass.lpfnWndProc = windowProc;
+        windowClass.hInstance = instance;
+        windowClass.lpszClassName = WindowClass;
+        if (!RegisterClassW(&windowClass)) return 1;
+        // Explorer's TaskbarCreated broadcast reaches hidden top-level windows.
+        if (!CreateWindowExW(0, WindowClass, AppName, WS_OVERLAPPED, 0, 0, 0, 0,
+                nullptr, nullptr, instance, this))
+            return 1;
+
+        if (!addTrayIcon())
+        {
+            DestroyWindow(window_);
+            return 1;
+        }
+        startNotifications();
+        refreshStatus(L"초기 상태 확인");
+
+        MSG message{};
+        BOOL result{};
+        while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0)
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        if (window_) DestroyWindow(window_);
+        return result == -1 ? 1 : 0;
+    }
+
+private:
+    static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+    {
+        auto* manager = reinterpret_cast<Manager*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (message == WM_NCCREATE)
+        {
+            const auto* data = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+            manager = static_cast<Manager*>(data->lpCreateParams);
+            manager->window_ = window;
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(manager));
+        }
+        if (!manager) return DefWindowProcW(window, message, wParam, lParam);
+        if (message == WM_NCDESTROY)
+        {
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            manager->window_ = nullptr;
+            return DefWindowProcW(window, message, wParam, lParam);
+        }
+        return manager->handleMessage(message, wParam, lParam);
+    }
+
+    LRESULT handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
+    {
+        if (taskbarCreated_ && message == taskbarCreated_)
+        {
+            if (!addTrayIcon()) log(L"Explorer 재시작 후 트레이 아이콘 추가 실패");
+            return 0;
+        }
+        switch (message)
+        {
+        case AudioMessage:
+            if (notifications_ && !SetTimer(window_, AudioTimer, MergeIntervalMs, nullptr)) processChanges();
+            return 0;
+        case WM_TIMER:
+            if (wParam == AudioTimer)
+            {
+                KillTimer(window_, AudioTimer);
+                processChanges();
+            }
+            return 0;
+        case TrayMessage:
+            switch (LOWORD(lParam))
+            {
+            case WM_CONTEXTMENU:
+            case WM_RBUTTONUP:
+                showMenu();
+                break;
+            case NIN_SELECT:
+            case NIN_KEYSELECT:
+            case WM_LBUTTONDBLCLK:
+                showStatus();
+                break;
+            }
+            return 0;
+        case WM_QUERYENDSESSION: return TRUE;
+        case WM_ENDSESSION:
+            if (wParam) DestroyWindow(window_);
+            return 0;
+        case WM_CLOSE:
+            DestroyWindow(window_);
+            return 0;
+        case WM_DESTROY:
+            stopNotifications();
+            {
+                auto icon = trayData();
+                Shell_NotifyIconW(NIM_DELETE, &icon);
+            }
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcW(window_, message, wParam, lParam);
+        }
+    }
+
+    NOTIFYICONDATAW trayData() const
+    {
+        NOTIFYICONDATAW data{};
+        data.cbSize = sizeof(data);
+        data.hWnd = window_;
+        data.uID = TrayId;
+        return data;
+    }
+
+    bool addTrayIcon()
+    {
+        auto icon = trayData();
+        icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+        icon.uCallbackMessage = TrayMessage;
+        icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        wcscpy_s(icon.szTip, AppName);
+        if (!Shell_NotifyIconW(NIM_ADD, &icon)) return false;
+        icon.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &icon);
+        return true;
+    }
+
+    void showStatus() const
+    {
+        const auto text = status_;
+        MessageBoxW(window_, text.c_str(), AppName, MB_OK | MB_ICONINFORMATION);
+    }
+
+    void showMenu()
+    {
+        const HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        AppendMenuW(menu, MF_STRING, ShowStatus, L"장치 및 APO 상태");
+        AppendMenuW(menu, MF_STRING, Refresh, L"상태 새로 고침");
+        AppendMenuW(menu, MF_STRING, ShowLog, L"최근 이벤트");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, Quit, L"종료");
+        POINT point{};
+        GetCursorPos(&point);
+        SetForegroundWindow(window_);
+        const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            point.x, point.y, 0, window_, nullptr);
+        DestroyMenu(menu);
+        if (!window_) return;
+        PostMessageW(window_, WM_NULL, 0, 0);
+
+        if (command == ShowStatus) showStatus();
+        else if (command == Refresh)
+        {
+            if (!notifications_) startNotifications();
+            refreshStatus(L"수동 상태 확인");
+            showStatus();
+        }
+        else if (command == ShowLog)
+        {
+            std::wstring text;
+            for (const auto& line : log_) text += line + L"\n";
+            MessageBoxW(window_, text.c_str(), L"personalAPO Manager - 최근 이벤트", MB_OK);
+        }
+        else if (command == Quit) PostMessageW(window_, WM_CLOSE, 0, 0);
+    }
+
+    void startNotifications()
+    {
+        enumerator_.Reset();
+        auto result = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(enumerator_.GetAddressOf()));
+        if (FAILED(result)) { log(L"Core Audio 열기 실패 (HRESULT " + std::to_wstring(result) + L")"); return; }
+
+        auto* callback = new (std::nothrow) Notifications(window_);
+        if (!callback) { log(L"장치 알림 초기화에 필요한 메모리 할당 실패"); return; }
+        notifications_.Attach(callback);
+        result = enumerator_->RegisterEndpointNotificationCallback(callback);
+        if (FAILED(result))
+        {
+            callback->detach();
+            notifications_.Reset();
+            log(L"장치 알림 등록 실패 (HRESULT " + std::to_wstring(result) + L")");
+        }
+    }
+
+    void stopNotifications()
+    {
+        KillTimer(window_, AudioTimer);
+        if (notifications_)
+        {
+            notifications_.Get()->detach();
+            enumerator_->UnregisterEndpointNotificationCallback(notifications_.Get());
+            notifications_.Reset();
+        }
+        enumerator_.Reset();
+    }
+
+    void processChanges()
+    {
+        if (!notifications_) return;
+        const unsigned changes = notifications_.Get()->takeChanges();
+        if (!changes) return;
+        std::wstring reason = L"장치 이벤트 병합:";
+        if (changes & Added) reason += L" 추가";
+        if (changes & Removed) reason += L" 제거";
+        if (changes & State) reason += L" 상태";
+        if (changes & Default) reason += L" 기본 출력";
+        if (changes & Property) reason += L" 속성";
+        refreshStatus(std::move(reason));
+    }
+
+    void refreshStatus(std::wstring reason)
+    {
+        status_ = manager::readAudioStatus(enumerator_.Get());
+        if (!notifications_) status_ += L"\n장치 알림 미수신 상태. 메뉴에서 새로 고침할 수 있습니다.";
+        log(std::move(reason));
+    }
+
+    void log(std::wstring text)
+    {
+        if (log_.size() == LogLimit) log_.pop_front();
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        wchar_t time[12]{};
+        swprintf_s(time, L"%02u:%02u:%02u ", static_cast<unsigned>(now.wHour),
+            static_cast<unsigned>(now.wMinute), static_cast<unsigned>(now.wSecond));
+        log_.push_back(time + text);
+    }
+
+    HWND window_{};
+    UINT taskbarCreated_{};
+    ComPtr<IMMDeviceEnumerator> enumerator_;
+    ComPtr<Notifications> notifications_;
+    std::wstring status_ = L"아직 상태를 확인하지 않았습니다.";
+    std::deque<std::wstring> log_;
+};
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
+{
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, MutexName);
+    const DWORD mutexResult = GetLastError();
+    if (!mutex) return 1;
+    if (mutexResult == ERROR_ALREADY_EXISTS)
+    {
+        CloseHandle(mutex);
+        return 0;
+    }
+
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    int result = 1;
+    if (SUCCEEDED(initialized))
+    {
+        {
+            Manager manager;
+            result = manager.run(instance);
+        }
+        CoUninitialize();
+    }
+    CloseHandle(mutex);
+    if (result != 0) MessageBoxW(nullptr, L"Manager를 시작하거나 메시지를 처리하지 못했습니다.", AppName, MB_OK | MB_ICONERROR);
+    return result;
+}

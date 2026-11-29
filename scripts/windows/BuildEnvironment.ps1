@@ -173,34 +173,49 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     $toolset = $null
     if ($vswhere) {
         $vsArgs = @('-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.Component.MSBuild',
-            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64','Microsoft.VisualStudio.Component.VC.ATL','-property','installationPath')
+            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64')
+        if ($Target -ne 'Manager') { $vsArgs += 'Microsoft.VisualStudio.Component.VC.ATL' }
+        $vsArgs += @('-property','installationPath')
         $vs = & $vswhere @vsArgs | Select-Object -First 1
         if ($vs) {
             $devCmd = Find-File @("$vs\Common7\Tools\VsDevCmd.bat")
             $msbuild = Find-File @("$vs\MSBuild\Current\Bin\amd64\MSBuild.exe")
             $toolset = Get-ChildItem -LiteralPath "$vs\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -match '^14\.(3[0-9]|4[0-9])\.' -and
-                    (Test-Files $_.FullName @('bin\Hostx64\x64\cl.exe','bin\Hostx64\x64\link.exe', 'atlmfc\lib\x64\atls.lib')) } |
+                    (Test-Files $_.FullName @('bin\Hostx64\x64\cl.exe','bin\Hostx64\x64\link.exe')) -and
+                    ($Target -eq 'Manager' -or (Test-Files $_.FullName @('atlmfc\lib\x64\atls.lib'))) } |
                 Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
         }
     }
     $kits = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10 -ErrorAction SilentlyContinue).KitsRoot10
     if (!$kits) { $kits = "$programFiles86\Windows Kits\10" }
+    $sdkHeaders = @('um\Windows.h','ucrt\stdio.h')
+    $sdkLibraries = @('ucrt\x64\ucrt.lib')
+    if ($Target -eq 'Manager') {
+        $sdkHeaders += @('um\mmdeviceapi.h','winrt\wrl\client.h')
+        $sdkLibraries += @('um\x64\Ole32.Lib','um\x64\Shell32.Lib','um\x64\AdvAPI32.Lib','um\x64\User32.Lib')
+    } else {
+        $sdkHeaders += @('um\audioenginebaseapo.h','um\BaseAudioProcessingObject.h')
+        $sdkLibraries += @('um\x64\AudioBaseProcessingObject.lib','um\x64\audiomediatypecrt.lib',
+            'um\x64\audioeng.lib','um\x64\wmcodecdspuuid.lib')
+    }
     $sdk = Get-ChildItem -LiteralPath (Join-Path $kits 'Include') -Directory -ErrorAction SilentlyContinue |
         Where-Object {
             $version = $_.Name
             $version -match '^10\.0\.\d+\.\d+$' -and (!$SdkVersion -or $version -eq $SdkVersion) -and
-            (Test-Files $_.FullName @('um\Windows.h','um\audioenginebaseapo.h','um\BaseAudioProcessingObject.h','ucrt\stdio.h')) -and
-            (Test-Files (Join-Path $kits "Lib\$version") @('um\x64\AudioBaseProcessingObject.lib',
-                'um\x64\audiomediatypecrt.lib','um\x64\audioeng.lib','um\x64\wmcodecdspuuid.lib','ucrt\x64\ucrt.lib'))
+            (Test-Files $_.FullName $sdkHeaders) -and
+            (Test-Files (Join-Path $kits "Lib\$version") $sdkLibraries)
         } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
 
     $tclap = $null
     $vsReady = $msbuild -and $devCmd -and $toolset
     $rows = @(
         [pscustomobject]@{ Id='vs'; Name='VS 2022 Build Tools / MSBuild / VsDevCmd / MSVC v143 x64'; Path=$(if ($vsReady) { "$msbuild | $($toolset.Name)" }); Mode='승인 후 자동 (관리자 권한)' }
-        [pscustomobject]@{ Id='sdk'; Name="Windows SDK 10.0 x64 (APO 포함, 요청 버전: $SdkVersion)"; Path=$sdk.FullName; Mode='수동 (기존 SDK 재사용)' }
+        [pscustomobject]@{ Id='sdk'; Name="Windows SDK 10.0 x64 ($Target, 요청 버전: $SdkVersion)"; Path=$sdk.FullName; Mode='수동 (기존 SDK 재사용)' }
     )
+    if ($Target -eq 'Manager') {
+        return [pscustomobject]@{ Checks=$rows; DevCmd=$devCmd; MSBuild=$msbuild; Toolset=$toolset.Name; Sdk=$sdk.Name }
+    }
     $nativePaths = @{}
     foreach ($dependency in $NativeDependencies) {
         if ($dependency.Id -eq 'muparserx') {

@@ -34,7 +34,7 @@
 - [x] Windows에서 muParserX C++17, Common.lib, EqualizerAPO.dll 및 콘솔 한국어·영어 출력 확인
 - [x] Qt Linguist 공식 배포 확인 및 자동 준비·실행 점검 구현
 - [x] Windows에서 Qt Linguist 번역 리소스 생성 확인
-- [ ] PowerShell 5.1·7별 로그 인코딩 및 전체 빌드 확인
+- [ ] PowerShell 5.1·7별 확인 및 클린 x64 Release 빌드
 - [x] Original / Release / x64 빌드 자동화 Windows 실행 검증
 - [x] 원본 프로그램 빌드 (MSBuild 오류 0개, 경고 1개, 일부 캐시 재사용)
 - [ ] 원본 음향 처리 및 장치 관리 검증
@@ -46,19 +46,20 @@
 - [x] Windows DSP 비교 및 원본 Archive 검증 (WITHIN_MARGIN 9, SHORT_RETEST 1, 종료 코드 3)
 - [ ] Bypass 짧은 처리 구간 재측정
 - [x] Windows TCLAP 1.2.4 설치·탐지 및 기존 의존성 재사용·시험 링크 확인
-- [ ] Windows에서 NSIS 공식 미러, 로컬 파일 및 플러그인 설치 검증
+- [x] Windows NSIS 3.10 공식 로컬 설치 파일 SHA-256 검증 및 설치 확인
+- [x] Windows Original 및 Benchmark 환경 검사 통과
 - [ ] 원본 Benchmark 별도 실행
-- [ ] NSIS 원본 검증용 설치 파일 빌드 및 격리 환경 검증
 
 ## Phase 3. 백그라운드 관리자
 
-- [ ] 독립 프로세스 구현
+- [x] Phase 3-1 독립 Win32 Manager, 단일 인스턴스, 트레이 및 숨겨진 메시지 창 구현
+- [x] Core Audio 알림 병합, 출력 목록, 읽기 전용 APO 상태 및 제한 로그 구현
+- [x] Manager 빌드 대상 및 Windows 검증 절차 작성
+- [ ] Manager Windows x64 빌드·트레이·단일 인스턴스·COM 종료 검증
 - [ ] 자동 실행
-- [ ] 시스템 트레이
-- [ ] 장치 변경 감지
-- [ ] APO 상태 확인
+- [ ] Windows에서 장치 변경 감지 및 APO 읽기 전용 표시 확인
 - [ ] 설정 유지 및 복구
-- [ ] 오류 처리 및 로그
+- [ ] Windows에서 이벤트 병합 및 제한 로그 확인
 - [ ] 백그라운드 리소스 최적화
 
 ## Phase 4. 사용자 인터페이스
@@ -89,5 +90,7 @@
 - [ ] 절전 및 재부팅 테스트
 - [ ] 자동 복구 안정성 검증
 - [ ] 기존 APO 대비 성능 비교
+- [ ] NSIS ANSI 플러그인 3종 준비 및 원본 검증용 패키징·격리 환경 검증 (Phase 2에서 이관)
+- [ ] NSIS 공식 미러 경로 Windows 검증
 - [ ] 통합 설치 프로그램 제작
 - [ ] 라이선스 및 배포 조건 확인

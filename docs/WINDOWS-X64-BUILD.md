@@ -130,4 +130,6 @@ AccessControl은 dllEntry만 지정한다. nsArray는 includeEntry에 nsArray.ns
 
 독립적으로 확인한 해시가 없다면 배포자의 공식 ZIP에서 ANSI 변형을 확인해 NSIS의 Plugins\x86-ansi에 넣고, NSISpcre.nsh와 nsArray.nsh는 Include에 수동 배치한다. 이 경우 설치 옵션에서 -NsisPluginPins를 생략한다. [NSISpcre](https://nsis.sourceforge.io/NSISpcre_plug-in) · [AccessControl](https://nsis.sourceforge.io/AccessControl_plug-in) · [nsArray](https://nsis.sourceforge.io/Arrays_in_NSIS)
 
-Windows에서 TCLAP 1.2.4 설치·탐지 및 기존 의존성 재사용·시험 링크를 확인했다. NSIS 최초 다운로드는 HTTP 429로 중단됐다. 수정된 미러·로컬 입력으로 설치하는 과정과 NSIS 패키징은 아직 Windows에서 검증하지 않았다.
+Windows에서 TCLAP 1.2.4 설치·탐지 및 기존 의존성 재사용·시험 링크를 확인했다. NSIS 최초 다운로드는 HTTP 429로 중단됐다. 후속 Windows 확인에서 NSIS 3.10 공식 로컬 설치 파일의 고정 SHA-256 검증과 설치가 성공했고, Original 및 Benchmark 환경 검사를 통과했다. 미러 다운로드 경로는 미검증이다. ANSI 플러그인 3종 준비와 패키징 검증은 Phase 6으로 이관한다.
+
+Phase 3-1의 별도 Manager 빌드와 실행 절차는 [백그라운드 관리자 설계 및 검증](WINDOWS-MANAGER.md)을 참조한다.

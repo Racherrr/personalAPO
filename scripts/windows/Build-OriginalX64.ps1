@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 param(
-    [ValidateSet('Original','Benchmark','Installer')][string]$Target = 'Original',
+    [ValidateSet('Original','Benchmark','Installer','Manager')][string]$Target = 'Original',
     [string]$QtRoot,
     [string]$QtMsBuild,
     [ValidatePattern('^10\.0\.\d+\.\d+$')][string]$SdkVersion
@@ -20,6 +20,13 @@ $before = [Environment]::GetEnvironmentVariables('Process')
 Push-Location $PersonalApoRoot
 try {
     Import-VisualStudioEnvironment $config $log
+    if ($Target -eq 'Manager') {
+        Invoke-BuildTool $config.MSBuild @('Manager\Manager.vcxproj','/m','/nr:false','/p:Configuration=Release',
+            '/p:Platform=x64',"/p:WindowsTargetPlatformVersion=$($config.Sdk)","/p:VCToolsVersion=$($config.Toolset)") $log
+        if (!(Test-Files 'x64\Release' @('PersonalApoManager.exe'))) { throw 'Manager x64 산출물이 없습니다.' }
+        Write-BuildLog $log '빌드 명령 완료: Manager / Release / x64'
+        return
+    }
     foreach ($dependency in $NativeDependencies) {
         $path = $config.NativePaths[$dependency.Id]
         $headers = Join-Path $path $dependency.Headers
