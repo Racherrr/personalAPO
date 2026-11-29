@@ -1,6 +1,7 @@
 #include "ResponsePlot.h"
 #include <cfloat>
 #include "../filters/BiQuad.h"
+#include "../helpers/GainIterator.h"
 
 #include <QJsonObject>
 #include <QPainter>
@@ -11,21 +12,29 @@
 #include <vector>
 #include <utility>
 
-ResponsePlot::ResponsePlot(QJsonArray filters, QWidget* parent)
-    : QWidget(parent), filters_(std::move(filters))
+ResponsePlot::ResponsePlot(QJsonArray filters, QWidget* parent, bool graphic)
+    : QWidget(parent), filters_(std::move(filters)), graphic_(graphic)
 {
     setMinimumHeight(145);
-    setAccessibleName(QStringLiteral("노드 주파수 응답, 48 kHz 기준"));
+    setAccessibleName(graphic ? QStringLiteral("그래픽 EQ 목표 응답") : QStringLiteral("노드 주파수 응답, 48 kHz 기준"));
 }
 
 void ResponsePlot::paintEvent(QPaintEvent*)
 {
     constexpr double sampleRate = 48000;
     std::vector<BiQuad> sections;
+    std::vector<FilterNode> points;
     for (const auto& value : filters_)
     {
         const auto filter = value.toObject();
         if (!filter.value("enabled").toBool(true)) continue;
+        if (graphic_)
+        {
+            const double hz = filter.value("hz").toDouble();
+            if (hz >= 20 && hz <= 20000 && (points.empty() || hz > points.back().freq))
+                points.emplace_back(hz, filter.value("gain").toDouble());
+            continue;
+        }
         const auto type = filter.value("type").toInt(BiQuad::PEAKING);
         if (type < BiQuad::LOW_PASS || type > BiQuad::HIGH_SHELF) continue;
         sections.emplace_back(static_cast<BiQuad::Type>(type),
@@ -58,10 +67,11 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     }
 
     QPainterPath curve;
+    GainIterator graphicCurve(points);
     for (int i = 0; i <= 200; ++i)
     {
         const double hz = 20 * std::pow(1000.0, i / 200.0);
-        double db = 0;
+        double db = graphic_ ? graphicCurve.gainAt(hz) : 0;
         for (auto& section : sections)
             db += section.gainAt(hz, sampleRate);
         const QPointF point(x(hz), y(std::isfinite(db) ? std::clamp(db, -24.0, 24.0) : 0));
@@ -75,7 +85,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     {
         const auto filter = value.toObject();
         const int type = filter.value("type").toInt(5);
-        if (!filter.value("enabled").toBool(true) || type < 5 || type > 7) continue;
+        if (!filter.value("enabled").toBool(true) || (!graphic_ && (type < 5 || type > 7))) continue;
         painter.drawEllipse(QPointF(x(std::clamp(filter.value("hz").toDouble(1000), 20.0, 20000.0)),
             y(std::clamp(filter.value("gain").toDouble(), -24.0, 24.0))), 4, 4);
     }
@@ -90,7 +100,7 @@ void ResponsePlot::mousePressEvent(QMouseEvent* event)
     {
         const auto filter = filters_.at(i).toObject();
         const int type = filter.value("type").toInt(5);
-        if (!filter.value("enabled").toBool(true) || type < 5 || type > 7) continue;
+        if (!filter.value("enabled").toBool(true) || (!graphic_ && (type < 5 || type > 7))) continue;
         const double hz = std::clamp(filter.value("hz").toDouble(1000), 20.0, 20000.0);
         const double db = std::clamp(filter.value("gain").toDouble(), -24.0, 24.0);
         const QPointF point(plot.left() + plot.width() * std::log10(hz / 20) / 3,

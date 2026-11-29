@@ -34,3 +34,8 @@ Manager 유휴 CPU 0.1% 미만과 세션 감지 추가 전용 메모리 5 MB 이
 ### Phase 4-2 추가 확인
 
 Win32 SDK의 `audioengineextensionapo.h`에서 APO 확장 서비스 및 알림 인터페이스를 검토했다. 실시간 작업 큐와 로깅 서비스, APO 알림 등록 인터페이스에는 SFX 호출을 특정 앱 세션에 연결하는 메서드가 직접 정의되어 있지 않다. 이 확인의 범위는 공개 헤더이며, Windows에서 실제 지원되는 서비스와 스트림 귀속 가능성은 추가 검증 대상으로 유지한다. [SDK 확장 인터페이스](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/audioengineextensionapo.h)
+
+
+### Phase 4-3 적용 경계
+
+장치 설정의 라이브 변환은 Endpoint GUID별 전체 프리셋에만 적용한다. 앱 매핑과 앱이 재실행되는 시점은 이 변환의 입력이 아니다. 오디오 세션을 SFX 인스턴스에 안정적으로 연결할 수 있는 공식 방법과 실제 동시 재생·녹음 결과는 아직 확보하지 못했다. 세션 이벤트 감지 및 자원 사용량 측정도 미완료다.

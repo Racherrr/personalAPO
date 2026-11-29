@@ -131,13 +131,13 @@ QMainWindow, QStackedWidget { background: %1; color: %5; }
 #surface, #sidebar { background: %2; }
 #surface { border-bottom: 1px solid %4; }
 #sidebar { border-right: 1px solid %4; }
-#node { background: %3; border: 1px solid %4; border-radius: 8px; }
+#node { background: %3; border: 1px solid %4; border-radius: 14px; }
 QLabel[heading=true] { font-size: 11pt; font-weight: 600; }
 QLabel[muted=true] { color: %6; }
 QPushButton, QComboBox, QLineEdit, QDoubleSpinBox {
-    padding: 4px 10px; min-height: 21px; border: 1px solid %4; border-radius: 5px; background: %3; color: %5;
+    padding: 4px 10px; min-height: 21px; border: 1px solid %4; border-radius: 9px; background: %3; color: %5;
 }
-QToolButton { border: 1px solid transparent; border-radius: 5px; padding: 3px 6px; }
+QToolButton { border: 1px solid transparent; border-radius: 9px; padding: 3px 6px; }
 QToolButton[nodeControl=true] { padding: 2px; min-width: 22px; min-height: 22px; }
 QToolButton[nodeControl=true]::menu-indicator { image: none; width: 0; }
 QPushButton:hover, QToolButton:hover { background: %7; }
@@ -148,17 +148,32 @@ QPushButton:focus, QToolButton:focus, QComboBox:focus, QLineEdit:focus, QDoubleS
 QListWidget, QTreeWidget, QPlainTextEdit, QScrollArea { border: 1px solid transparent; }
 QListWidget:focus, QTreeWidget:focus, QPlainTextEdit:focus { border-color: %8; }
 QListWidget#devices { background: %2; outline: none; }
-QListWidget::item { padding: 5px 8px; border-radius: 5px; }
+QListWidget::item { padding: 6px 9px; border-radius: 11px; }
 QListWidget::item:selected, QTreeWidget::item:selected, QMenu::item:selected { background: %7; color: %5; }
 QListWidget::item:hover { background: %7; }
 QTabWidget::pane { border: 0; }
-QTabBar::tab { padding: 7px 12px; border: 1px solid transparent; border-bottom: 2px solid transparent; color: %6; }
-QTabBar::tab:selected { color: %5; border-bottom-color: %8; }
+QTabBar::tab { padding: 7px 13px; margin: 4px 2px; border: 1px solid transparent;
+    border-radius: 12px; color: %6; }
+QTabBar::tab:selected { color: %5; background: %7; }
 QTabBar::tab:hover { background: %7; }
-QTabBar::tab:focus { border: 1px solid %8; border-bottom-width: 2px; }
-QCheckBox[nodeControl=true]::indicator { width: 18px; height: 18px; border: 1px solid %6; border-radius: 4px; }
-QCheckBox[nodeControl=true]::indicator:checked { background: #37664E; image: url(:/theme/check.png); }
-QCheckBox[nodeControl=true]:focus::indicator { border: 2px solid %8; width: 16px; height: 16px; }
+QTabBar::tab:focus { border-color: %8; }
+QCheckBox { outline: none; spacing: 7px; }
+QCheckBox::indicator { width: 18px; height: 18px; border: 1px solid %6; border-radius: 5px; }
+QCheckBox::indicator:checked { background: #37664E; image: url(:/theme/check.png); }
+QCheckBox:focus::indicator { border: 2px solid %8; width: 16px; height: 16px; }
+QCheckBox[liveToggle=true]::indicator { width: 34px; height: 18px; border-radius: 10px; background: %4; }
+QCheckBox[liveToggle=true]::indicator:unchecked { image: url(:/theme/toggle-off.png); }
+QCheckBox[liveToggle=true]::indicator:checked { background: #37664E; image: url(:/theme/toggle-on.png); }
+QCheckBox[liveToggle=true]:focus::indicator { width: 32px; height: 16px; }
+QMenu { background: %3; border: 1px solid %4; border-radius: 10px; padding: 5px; }
+QMenu::item { border-radius: 8px; padding: 5px 16px; }
+QComboBox QAbstractItemView { background: %3; border: 1px solid %4; border-radius: 8px;
+    selection-background-color: %7; selection-color: %5; padding: 4px; }
+QScrollBar:vertical { width: 9px; background: transparent; margin: 2px; }
+QScrollBar:horizontal { height: 9px; background: transparent; margin: 2px; }
+QScrollBar::handle { background: %6; border-radius: 3px; min-height: 24px; min-width: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QStatusBar { border-top: 1px solid %4; color: %6; }
 )").arg(c.main, c.sidebar, c.surface, c.border, c.text, c.muted, c.selection, c.accent));
 #ifdef Q_OS_WIN

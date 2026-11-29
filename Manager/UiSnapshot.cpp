@@ -38,7 +38,7 @@ void manager::UiSnapshot::publish(const AudioStatus& status, const std::vector<T
         path_ = dir / (L"status-" + std::to_wstring(session) + L".txt");
     }
 
-    std::wstring contents = L"personalAPO-status-v1\n";
+    std::wstring contents = L"personalAPO-status-v2\n";
     const auto append = [&](const EndpointList& endpoints, Direction direction)
     {
         if (!endpoints.complete) return;
@@ -50,7 +50,7 @@ void manager::UiSnapshot::publish(const AudioStatus& status, const std::vector<T
             contents += (direction == Direction::output ? L"D\tO\t" : L"D\tI\t") + field(endpoint.id) +
                 L"\t" + field(endpoint.name.empty() ? L"이름 미확인" : endpoint.name) + L"\t" + binding +
                 (endpoints.defaultId && *endpoints.defaultId == endpoint.id ? L"\t1" : L"\t0") +
-                (selected ? L"\t1\n" : L"\t0\n");
+                (selected ? L"\t1\t" : L"\t0\t") + field(endpoint.guid) + L"\n";
         }
     };
     append(status.outputs, Direction::output);

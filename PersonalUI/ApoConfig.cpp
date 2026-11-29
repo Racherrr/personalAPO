@@ -89,6 +89,12 @@ QString installedFile(const wchar_t* value, const QString& name)
 }
 }
 
+const QStringList& ui::standardChannels()
+{
+    static const QStringList channels{"L", "R", "C", "SUB", "RL", "RR", "SL", "SR"};
+    return channels;
+}
+
 QString ui::installedConfigPath()
 {
     return installedFile(L"ConfigPath", "config.txt");
@@ -164,6 +170,18 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
                     previous = hz;
                 }
                 if (!points.isEmpty()) block += "GraphicEQ: " + points + '\n';
+            }
+            else if (kind == 4 && node.value("channels").isArray() && !node.contains("text"))
+            {
+                QStringList chosen;
+                for (const auto& channel : node.value("channels").toArray())
+                {
+                    const auto id = channel.toString();
+                    if (!standardChannels().contains(id) || chosen.contains(id))
+                        return {u"지원하지 않는 채널 선택 값이 있습니다."_s, {}};
+                    chosen.append(id);
+                }
+                block += "Channel: " + (chosen.isEmpty() ? QByteArray("all") : chosen.join(' ').toLatin1()) + '\n';
             }
             else if (kind == 6 && node.value("delayMs").isDouble() &&
                 validNumber(node.value("delayMs").toDouble(), 0, 1000) && !node.contains("text"))

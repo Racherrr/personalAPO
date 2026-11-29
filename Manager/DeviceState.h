@@ -17,6 +17,7 @@ struct Endpoint
     Presence apoBinding;
     unsigned observedSlots{};
     bool emptyFxSlots{};
+    std::wstring guid{};
 };
 
 struct EndpointList

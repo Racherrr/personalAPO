@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QJsonArray>
 #include <QString>
+#include <QStringList>
 
 namespace ui
 {
@@ -12,6 +13,7 @@ struct ConfigResult
     QByteArray bytes;
 };
 
+const QStringList& standardChannels();
 QString installedConfigPath();
 QString installedSelectorPath();
 ConfigResult readConfig(const QString& path);

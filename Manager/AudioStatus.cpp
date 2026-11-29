@@ -206,12 +206,13 @@ const wchar_t* manager::previewSlotRepair(IMMDeviceEnumerator* enumerator, const
 
 namespace
 {
-Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow, unsigned& observed, bool& emptySlots)
+Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow, unsigned& observed, bool& emptySlots, std::wstring& guid)
 {
     using namespace manager;
     const auto direction = flow == eCapture ? Direction::input : Direction::output;
     const auto path = endpointRegistryPath(device, direction);
     if (path.empty()) return Presence::unknown;
+    guid = path.substr(path.rfind(L'\\') + 1);
     HKEY handle{};
     const auto opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, (path + L"\\FxProperties").c_str(),
         0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &handle);
@@ -329,8 +330,9 @@ manager::EndpointList readEndpoints(IMMDeviceEnumerator& enumerator, EDataFlow f
         if (!defaultId.empty() && id == defaultId) list.defaultId = id;
         unsigned observed{};
         bool emptySlots{};
-        const auto binding = checkEndpointBinding(device.Get(), flow, observed, emptySlots);
-        list.active.push_back({std::move(id), std::move(name), binding, observed, emptySlots});
+        std::wstring guid;
+        const auto binding = checkEndpointBinding(device.Get(), flow, observed, emptySlots, guid);
+        list.active.push_back({std::move(id), std::move(name), binding, observed, emptySlots, std::move(guid)});
     }
     return list;
 }

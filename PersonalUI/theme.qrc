@@ -2,5 +2,7 @@
   <qresource prefix="/theme">
     <file alias="app.png">../assets/icons/personalapo.png</file>
     <file alias="check.png">../assets/icons/check.png</file>
+    <file alias="toggle-off.png">../assets/icons/toggle-off.png</file>
+    <file alias="toggle-on.png">../assets/icons/toggle-on.png</file>
   </qresource>
 </RCC>
