@@ -31,9 +31,11 @@ try {
     $cl=Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\cl.exe'
     $source=Join-Path $PSScriptRoot 'baseline\DspBaseline.cpp'
     $exe=Join-Path $run 'DspBaseline.exe'
-    $sources=@($source,$common)
+    # Match the standalone Benchmark build of MemoryHelper (without USE_WINDDK).
+    $memoryHelper=Join-Path $PersonalApoRoot 'helpers\MemoryHelper.cpp'
+    $sources=@($source,$memoryHelper,$common)
     $argsCl=@('/nologo','/EHsc','/O2','/MD','/std:c++17','/DNDEBUG','/DUNICODE','/D_UNICODE','/DNOMINMAX',
-        "/I$PersonalApoRoot","/Fo$run\DspBaseline.obj","/Fe$exe",$source,$common)
+        "/I$PersonalApoRoot","/Fo$run\","/Fe$exe",$source,$memoryHelper,$common)
     foreach ($dependency in $NativeDependencies) {
         $path=$config.NativePaths[$dependency.Id]
         $argsCl += "/I$(Join-Path $path $dependency.Headers)"
@@ -65,7 +67,7 @@ try {
         files=@(Get-FileHash -LiteralPath $sources | Select-Object Path,Hash)
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'metadata.json') -Encoding UTF8
     Write-BuildLog $log "측정 산출물: $run"
-    Invoke-BuildTool $cl ($argsCl + @('/link','version.lib','Shlwapi.lib','authz.lib','crypt32.lib','dbghelp.lib',
+    Invoke-BuildTool $cl ($argsCl + @('/link','/LTCG','version.lib','Shlwapi.lib','authz.lib','crypt32.lib','dbghelp.lib',
         'user32.lib','advapi32.lib','shell32.lib','ole32.lib','oleaut32.lib','uuid.lib','winmm.lib')) $log
     Invoke-BuildTool $exe @($run,$SampleRate,$Channels,$BlockFrames,$Seconds,$Trials) $log
 } finally {
