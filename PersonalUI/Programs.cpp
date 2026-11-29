@@ -84,7 +84,7 @@ QString chooseProgram(QWidget* parent)
     auto* filter = new QLineEdit;
     filter->setPlaceholderText(u"이름 또는 경로 검색"_s);
     layout->addWidget(filter);
-    auto* all = new ui::KeyboardCheckBox(u"백그라운드 프로그램 포함"_s);
+    auto* all = new ui::ToggleSwitch(u"백그라운드 프로그램 포함"_s);
     layout->addWidget(all);
     auto* list = new QListWidget;
     layout->addWidget(list, 1);
@@ -164,7 +164,7 @@ ui::Programs::Programs(QJsonObject& data, std::function<void()> save)
     auto* note = new QLabel(u"프로그램별 설정은 초안입니다. 실행·오디오 세션 상태와 독립 DSP는 아직 검증되지 않았습니다."_s);
     note->setWordWrap(true);
     right->addWidget(note);
-    enabled_ = new ui::KeyboardCheckBox(u"프로그램별 구성 사용 (초안)"_s);
+    enabled_ = new ui::ToggleSwitch(u"프로그램별 구성 사용 (초안)"_s);
     right->addWidget(enabled_);
     device_ = new QComboBox;
     device_->setAccessibleName(u"입출력 장치"_s);

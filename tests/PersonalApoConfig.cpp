@@ -34,6 +34,13 @@ int main()
     require(first.bytes.contains("# Device: all") && !first.bytes.contains("Include: foreign.txt"));
     require(first.bytes.indexOf("Preamp:") < first.bytes.indexOf("Delay:") &&
         first.bytes.indexOf("Delay:") < first.bytes.indexOf("Filter:"));
+    const QString endpoint = "{C6973F18-FA20-40A3-992A-CE955F33B0A2}";
+    const auto attenuation = ui::prepareConfig(original, {}, endpoint,
+        {QJsonObject{{"kind", 0}, {"editorParameters", "-20 dB"}}}, true);
+    require(attenuation.error.isEmpty() && attenuation.bytes.contains(
+        "Device: {c6973f18-fa20-40a3-992a-ce955f33b0a2}\nPreamp: -20 dB\n"));
+    require(!ui::prepareConfig(original, {}, endpoint + '\n', enabled, true).error.isEmpty());
+    require(!ui::prepareConfig(original, {}, "{0.0.0.00000000}." + endpoint, enabled, true).error.isEmpty());
     const auto second = ui::prepareConfig(first.bytes, ui::configHash(first.bytes), b, enabled, true);
     require(second.error.isEmpty() && second.bytes.startsWith(first.bytes));
     const auto disabled = ui::prepareConfig(second.bytes, ui::configHash(second.bytes), a, {}, false);

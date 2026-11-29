@@ -201,7 +201,7 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
     const QString& guid, const QJsonArray& nodes, bool enabled)
 {
     static const QRegularExpression guidPattern(
-        "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$");
+        "\\A\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}\\z");
     if (!guidPattern.match(guid).hasMatch()) return {u"장치 GUID를 확인할 수 없습니다."_s, {}};
     if (!expectedHash.isEmpty() && configHash(current) != expectedHash)
         return {u"설정이 외부에서 변경되어 적용을 중단했습니다."_s, {}};

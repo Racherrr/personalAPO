@@ -380,20 +380,20 @@ private:
         sidebar->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         auto* side = new QWidget;
         auto* lists = new QVBoxLayout(side);
-        lists->setContentsMargins(10, 14, 10, 14);
-        lists->setSpacing(8);
+        lists->setContentsMargins(6, 8, 6, 8);
+        lists->setSpacing(4);
         outputs_ = new QListWidget;
         inputs_ = new QListWidget;
         for (auto* list : {outputs_, inputs_})
         {
             list->setObjectName("devices");
-            list->setIconSize(QSize(18, 18));
+            list->setSpacing(1);
             list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
             list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         }
         lists->addWidget(heading(u"출력 장치"_s));
         lists->addWidget(outputs_);
-        lists->addSpacing(6);
+        lists->addSpacing(2);
         lists->addWidget(heading(u"입력 장치"_s));
         lists->addWidget(inputs_);
         lists->addStretch();
@@ -546,8 +546,11 @@ private:
             item->setToolTip(device.name + '\n' + device.key.mid(2));
             auto* row = new QWidget;
             auto* layout = new QHBoxLayout(row);
-            layout->setContentsMargins(3, 0, 3, 0);
+            layout->setContentsMargins(2, 0, 3, 0);
+            layout->setSpacing(4);
             auto* power = new QToolButton;
+            power->setObjectName("devicePower");
+            power->setFixedSize(28, 30);
             power->setText(u"⏻"_s);
             power->setCheckable(true);
             power->setAccessibleName(u"%1 음향 처리 전원"_s.arg(device.name));
@@ -561,7 +564,7 @@ private:
             label->setToolTip(item->toolTip());
             layout->addWidget(label, 1);
             row->setToolTip(item->toolTip());
-            item->setSizeHint(QSize(0, 38));
+            item->setSizeHint(QSize(0, 30));
             item->listWidget()->setItemWidget(item, row);
             connect(power, &QToolButton::clicked, this, [this, device](bool checked) {
                 updateLiveControls();
@@ -584,7 +587,7 @@ private:
         for (auto* list : {outputs_, inputs_})
         {
             int height = 2 * list->frameWidth();
-            for (int row = 0; row < list->count(); ++row) height += list->sizeHintForRow(row);
+            for (int row = 0; row < list->count(); ++row) height += list->sizeHintForRow(row) + 2 * list->spacing();
             list->setFixedHeight(height);
             list->setVisible(list->count() != 0);
         }
@@ -966,7 +969,7 @@ private:
             auto* header = new QHBoxLayout;
             auto* handle = new DragHandle(i, nodePanel_);
             header->addWidget(handle);
-            auto* enabled = new ui::KeyboardCheckBox;
+            auto* enabled = new ui::ToggleSwitch;
             enabled->setProperty("nodeControl", true);
             enabled->setChecked(node.value("enabled").toBool(true));
             enabled->setAccessibleName(u"노드 활성 상태"_s);
@@ -1005,10 +1008,14 @@ private:
                 updateDraft("nodes", nodes_);
                 rebuildNodes();
             });
-            connect(enabled, &QCheckBox::toggled, this, [this, i, node](bool checked) {
-                auto updated = nodes_.at(i).toObject();
+            connect(enabled, &QCheckBox::toggled, this, [this, i, card, kind, expanded](bool checked) {
+                auto next = nodes_;
+                auto updated = next.at(i).toObject();
                 updated["enabled"] = checked;
-                replace(i, updated);
+                next.replace(i, updated);
+                change(next, false);
+                if (expanded && (kind == 1 || kind == 3))
+                    QTimer::singleShot(150, card, [this] { rebuildNodes(); });
             });
             menu->addAction(u"이름 변경"_s, this, [this, i, node, title] {
                 bool ok = false;
@@ -1179,15 +1186,16 @@ private:
             {
                 const auto filter = filters.at(row).toObject();
                 auto* actions = new QHBoxLayout;
-                auto* enabled = new ui::KeyboardCheckBox(u"필터 %1 활성화"_s.arg(row + 1));
+                auto* enabled = new ui::ToggleSwitch(u"필터 %1 활성화"_s.arg(row + 1));
                 enabled->setChecked(filter.value("enabled").toBool(true));
                 actions->addWidget(enabled);
-                connect(enabled, &QCheckBox::clicked, this, [editList, row](bool on) {
+                connect(enabled, &QCheckBox::clicked, this, [this, editList, row, enabled, plot](bool on) {
                     editList([&](QJsonArray& next) {
                         auto entry = next.at(row).toObject();
                         entry["enabled"] = on;
                         next.replace(row, entry);
-                    });
+                    }, false);
+                    if (plot) QTimer::singleShot(150, enabled, [this] { rebuildNodes(); });
                 });
                 if (kind == 1)
                     for (const int direction : {-1, 1})
@@ -1505,7 +1513,8 @@ private:
         theme_ = new QComboBox;
         theme_->addItems({"Light", "Dark"});
         options->addRow(u"테마"_s, theme_);
-        auto* startup = new ui::KeyboardCheckBox;
+        auto* startup = new ui::ToggleSwitch;
+        startup->setAccessibleName(u"Windows 로그인 시 Manager 실행"_s);
         const auto manager = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + "/PersonalApoManager.exe");
         const auto runEntry = '"' + manager + '"';
         auto* startupSettings = new QSettings("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
@@ -1529,17 +1538,18 @@ private:
             }
         });
         options->addRow(u"Windows 로그인 시 Manager 실행"_s, startup);
-        auto* confirmClose = new ui::KeyboardCheckBox;
+        auto* confirmClose = new ui::ToggleSwitch;
+        confirmClose->setAccessibleName(u"편집 창을 닫을 때 확인"_s);
         confirmClose->setChecked(data_.value("confirmClose").toBool());
         connect(confirmClose, &QCheckBox::clicked, this, [this](bool enabled) {
             data_["confirmClose"] = enabled;
             save();
         });
         options->addRow(u"편집 창을 닫을 때 확인"_s, confirmClose);
-        auto* alerts = new ui::KeyboardCheckBox(u"준비 중"_s);
+        auto* alerts = new ui::ToggleSwitch(u"준비 중"_s);
         alerts->setEnabled(false);
         options->addRow(u"복구 알림 설정"_s, alerts);
-        dryRun_ = new ui::KeyboardCheckBox(u"자동 복구 검증 (Dry-run)"_s);
+        dryRun_ = new ui::ToggleSwitch(u"자동 복구 검증 (Dry-run)"_s);
         dryRun_->setToolTip(u"복구 조건만 검증합니다. 실제 자동 복구는 준비 중입니다."_s);
         options->addRow(u"자동 복구"_s, dryRun_);
         connect(dryRun_, &QCheckBox::clicked, this, [this](bool enabled) {

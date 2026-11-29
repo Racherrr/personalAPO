@@ -145,6 +145,72 @@ void ui::KeyboardCheckBox::paintEvent(QPaintEvent*)
     painter.drawRoundedRect(QRectF(indicator).adjusted(1, 1, -1, -1), 5, 5);
 }
 
+ui::ToggleSwitch::ToggleSwitch(const QString& text, QWidget* parent)
+    : QCheckBox(text, parent)
+{
+    setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    setFocusPolicy(Qt::StrongFocus);
+    animation_.setDuration(150);
+    animation_.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&animation_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        position_ = value.toReal();
+        update();
+    });
+    connect(this, &QCheckBox::toggled, this, [this](bool on) {
+        animation_.stop();
+        const qreal end = on ? 1.0 : 0.0;
+        if (isVisible() && position_ != end)
+        {
+            animation_.setStartValue(position_);
+            animation_.setEndValue(end);
+            animation_.start();
+        }
+        else
+        {
+            position_ = end;
+            update();
+        }
+    });
+}
+
+QSize ui::ToggleSwitch::sizeHint() const
+{
+    return {text().isEmpty() ? 38 : 46 + fontMetrics().horizontalAdvance(text()),
+        qMax(24, fontMetrics().height() + 4)};
+}
+
+bool ui::ToggleSwitch::hitButton(const QPoint& point) const
+{
+    return rect().contains(point);
+}
+
+void ui::ToggleSwitch::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const auto track = QStyle::visualRect(layoutDirection(), rect(), QRect(2, (height() - 18) / 2, 34, 18));
+    const auto disabled = palette().color(QPalette::Disabled, QPalette::WindowText);
+    const auto off = palette().color(QPalette::Mid).darker(135);
+    const auto on = palette().color(QPalette::Accent);
+    const auto mix = [&](int a, int b) { return qRound(a + (b - a) * position_); };
+    const QColor fill(mix(off.red(), on.red()), mix(off.green(), on.green()), mix(off.blue(), on.blue()));
+    const bool keyboard = hasFocus() && property("keyboardFocus").toBool();
+    painter.setPen(keyboard ? QPen(on, 1.5) : QPen(Qt::NoPen));
+    painter.setBrush(isEnabled() ? fill : disabled);
+    painter.drawRoundedRect(track, 9, 9);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor("#ffffff"));
+    const auto travel = layoutDirection() == Qt::RightToLeft ? 1 - position_ : position_;
+    painter.drawEllipse(QRectF(track.left() + 2 + 16 * travel, track.top() + 2, 14, 14));
+
+    QStyleOptionButton option;
+    initStyleOption(&option);
+    const auto label = QStyle::visualRect(layoutDirection(), rect(), rect().adjusted(44, 0, 0, 0));
+    if (!text().isEmpty())
+        style()->drawItemText(&painter, label, QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter)
+            | Qt::TextShowMnemonic, option.palette, isEnabled(), text(), QPalette::WindowText);
+}
+
 void ui::setSystemFont()
 {
     auto font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
@@ -200,6 +266,13 @@ QAbstractItemView[keyboardFocus=true] { background: %7; }
 QPlainTextEdit[keyboardFocus=true] { background: %7; }
 QListWidget#devices { background: %2; outline: none; }
 QListWidget::item { padding: 6px 9px; border-radius: 11px; }
+QListWidget#devices::item { padding: 0; border-radius: 7px; }
+QToolButton#devicePower, QToolButton#devicePower:hover, QToolButton#devicePower:pressed,
+QToolButton#devicePower:focus, QToolButton#devicePower[keyboardFocus=true] {
+    background: transparent; border: none; outline: none; padding: 0; color: %6;
+}
+QToolButton#devicePower:checked, QToolButton#devicePower:checked:hover,
+QToolButton#devicePower:checked:pressed, QToolButton#devicePower:checked:focus { color: %8; }
 QListWidget::item:selected, QTreeWidget::item:selected, QMenu::item:selected { background: %7; color: %5; }
 QListWidget::item:hover { background: %7; }
 QTabWidget::pane { border: 0; }

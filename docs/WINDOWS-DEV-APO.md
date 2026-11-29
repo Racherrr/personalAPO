@@ -57,3 +57,22 @@ DLL 로드 또는 진입점 오류라면 일반 권한의 x64 Visual Studio 개�
     $dll = 'C:\staging\build-dev-apo\EqualizerAPO.dll'
     dumpbin /headers /exports /dependents $dll
     dumpbin /imports $dll
+
+## config.txt 저장 후에도 음량이 바뀌지 않을 때
+
+Windows에서 자체 설치 및 전역 등록, 노드 입력 동기화와 자동 저장을 확인했다. 해당 실기에서 음량 변화는 관측되지 않았다.
+
+원본 DeviceFilterFactory::matchDevice는 중괄호가 있는 패턴을 장치 문자열 전체에서 대소문자 구분 없이 찾는다. DeviceAPOInfo::getDeviceString에는 장치 GUID가 포함된다. Manager와 APO Initialize 모두 PKEY_AudioEndpoint_GUID를 사용한다. 따라서 제공된 Device 구문은 유효하다. 전체 MMDevice Endpoint ID를 Device에 넣지 않는다. 실제 재생 경로가 같은 장치인지와 오디오 엔진이 해당 APO를 불러오는지는 별도로 확인한다.
+
+1. Windows 출력 장치와 재생 앱의 실제 출력 장치를 일치시킨다. 오디오 향상 기능을 켜고 일반 공유 모드로 재생한다. 아래 읽기 전용 명령으로 장치 GUID, 활성 상태(1), FX 슬롯, 처리 모드, 향상 기능 비활성화 값, COM DLL 및 ConfigPath를 함께 확인한다. Capture 장치에는 -Direction Capture를 사용한다.
+
+       .\scripts\windows\Get-DevApoDiagnostics.ps1 -Direction Render -EndpointGuid '{c6973f18-fa20-40a3-992a-ce955f33b0a2}'
+
+2. 진단에 나온 GUID와 config.txt의 Device 행을 비교한다. 시험 음원 재생 중 활성 프리앰프를 -20 dB로 저장한 뒤 OFF/ON의 청감 차이를 확인한다. 실제 장치의 COM DLL 경로가 이번 설치 경로인지, 설치 모드가 예상과 같은지 확인한다. 등록 직후 효과가 로드되지 않으면 재생 앱을 닫았다 다시 열고 필요하면 테스트 PC를 수동으로 재부팅한다. GUID나 슬롯을 추측해 바꾸지 않는다. 설정 경로의 접근 오류가 있으면 config 디렉터리와 자동 저장 후 config.txt의 ACL을 icacls로 조회해 오디오 엔진 계정의 읽기 권한을 확인한다.
+3. 로드 증거가 필요하면 관리자 PowerShell에서 HKLM:\SOFTWARE\EqualizerAPO의 기존 EnableTrace 값과 유형을 기록한 뒤, 임시로 REG_SZ true를 설정한다. LogHelper는 프로세스에서 처음 로그를 기록할 때 값을 읽으므로 새 오디오 엔진 프로세스에서 재현한다. 검증 뒤 원래 값을 복원하거나 기존에 없던 값을 제거한다. 로그의 위치는 오디오 엔진 계정의 임시 폴더에 따라 달라진다. 진단 명령은 LocalService, Windows Temp 및 현재 사용자 Temp의 최근 로그를 조회한다. 없거나 접근할 수 없다면 프로세스 계정과 로그 파일 쓰기 권한을 확인한다.
+4. 같은 시간대의 Endpoint GUID, Input format in LockForProcess, Loading configuration from, Matching pattern 또는 Not matching pattern, Finished loading configuration을 순서대로 비교한다. FilterEngine은 ConfigPath의 config.txt를 읽고 파일 이름·쓰기 변경 알림에서 다시 로드한다. -20 dB 저장 전후에 로드 기록이 생기는지 확인한다. 출력의 두 단계가 등록되면 원본의 기본 Stage 규칙은 post-mix에서 효과를 적용한다. pre-mix의 기록만으로 전체 동작을 판단하지 않는다.
+
+UI 변경만 다시 빌드하려면 다음을 실행한다. DSP DLL 재설치는 필요 없다.
+
+    .\scripts\windows\Build-OriginalX64.ps1 -Target UI
+    Start-Process .\x64\Release\PersonalApoUI.exe
