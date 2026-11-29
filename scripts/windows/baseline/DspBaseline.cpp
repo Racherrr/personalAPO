@@ -15,6 +15,9 @@
 #include <limits>
 #include <stdexcept>
 
+// Read by the baseline-only RegistryHelper object for the ConfigPath lookup.
+std::wstring dspBaselineConfigDirectory;
+
 namespace
 {
 using Clock = std::chrono::steady_clock;
@@ -113,16 +116,14 @@ int wmain(int argc, wchar_t** argv)
 	{
 		if (argc != 7)
 			throw std::runtime_error("Usage: DspBaseline output-dir sample-rate channels block-frames seconds trials");
-		const std::filesystem::path directory(argv[1]);
+		const auto directory = std::filesystem::absolute(argv[1]);
 		const unsigned rate = std::stoul(argv[2]), channels = std::stoul(argv[3]);
 		const unsigned block = std::stoul(argv[4]), seconds = std::stoul(argv[5]), trials = std::stoul(argv[6]);
 		if ((rate != 44100 && rate != 48000 && rate != 96000) || channels < 1 || channels > 2 ||
 		    block < 16 || block > 4096 || seconds < 1 || seconds > 30 || trials < 1 || trials > 20 ||
 		    (block & (block - 1)) != 0)
 			throw std::runtime_error("Invalid measurement parameters (block size must be a power of two)");
-		// Original initialize() reads this even when an explicit config file is supplied.
-		if (RegistryHelper::readValue(APP_REGPATH, L"ConfigPath").empty())
-			throw std::runtime_error("Original FilterEngine requires an existing nonempty ConfigPath (read-only)");
+		dspBaselineConfigDirectory = directory.wstring();
 		LogHelper::set(stderr, false, true, false);
 		const unsigned frames = ((rate * seconds + block - 1) / block) * block;
 		std::vector<float> input(static_cast<size_t>(frames) * channels), output(input.size());
@@ -190,7 +191,7 @@ int wmain(int argc, wchar_t** argv)
 	}
 	catch (RegistryException& exception)
 	{
-		std::wcerr << L"Cannot read existing Equalizer APO ConfigPath: " << exception.getMessage() << L'\n';
+		std::wcerr << L"Baseline registry lookup failed: " << exception.getMessage() << L'\n';
 		return 1;
 	}
 	catch (const std::exception& exception)

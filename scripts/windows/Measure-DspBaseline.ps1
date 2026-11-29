@@ -33,9 +33,27 @@ try {
     $exe=Join-Path $run 'DspBaseline.exe'
     # Match the standalone Benchmark build of MemoryHelper (without USE_WINDDK).
     $memoryHelper=Join-Path $PersonalApoRoot 'helpers\MemoryHelper.cpp'
-    $sources=@($source,$memoryHelper,$common)
+    # Link a test-only copy ahead of Common.lib so its RegistryHelper object is not extracted.
+    $registrySource=Join-Path $PersonalApoRoot 'helpers\RegistryHelper.cpp'
+    $registryCopy=Join-Path $run 'BaselineRegistryHelper.cpp'
+    $registryText=[IO.File]::ReadAllText($registrySource)
+    $readValue=[regex]'(?m)^wstring RegistryHelper::readValue\(wstring key, wstring valuename\)\r?\n\{'
+    $matches=$readValue.Matches($registryText)
+    if ($matches.Count -ne 1) { throw 'RegistryHelper::readValue 변경으로 측정용 설정 경로를 주입할 수 없습니다.' }
+    $override=@'
+
+    // Only the baseline executable supplies this directory.
+    if (key == APP_REGPATH && valuename == L"ConfigPath")
+    {
+        extern std::wstring dspBaselineConfigDirectory;
+        return dspBaselineConfigDirectory;
+    }
+'@
+    $insertAt=$matches[0].Index + $matches[0].Length
+    [IO.File]::WriteAllText($registryCopy,$registryText.Insert($insertAt,$override))
+    $sources=@($source,$memoryHelper,$registrySource,$registryCopy,$common)
     $argsCl=@('/nologo','/EHsc','/O2','/MD','/std:c++17','/DNDEBUG','/DUNICODE','/D_UNICODE','/DNOMINMAX',
-        "/I$PersonalApoRoot","/Fo$run\","/Fe$exe",$source,$memoryHelper,$common)
+        "/I$PersonalApoRoot","/I$PersonalApoRoot\helpers","/Fo$run\","/Fe$exe",$source,$memoryHelper,$registryCopy,$common)
     foreach ($dependency in $NativeDependencies) {
         $path=$config.NativePaths[$dependency.Id]
         $argsCl += "/I$(Join-Path $path $dependency.Headers)"

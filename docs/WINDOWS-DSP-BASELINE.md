@@ -33,7 +33,7 @@ try {
 .\scripts\windows\Measure-DspBaseline.ps1 -SampleRate 48000 -Channels 2 -BlockFrames 256 -Seconds 5 -Trials 5
 ~~~
 
-기준 도구는 원본 Common.lib를 링크하고, 새 build-dsp-baseline 하위 디렉터리의 테스트 설정만 명시적으로 사용한다. 원본 FilterEngine 초기화는 별도 설정 파일을 넘겨도 기존 HKLM EqualizerAPO ConfigPath를 읽으므로, 값이 없거나 비어 있으면 측정을 중단한다. 레지스트리와 활성 설정을 수정하거나 오디오 장치를 열지 않는다. 실제 APO 등록 상태와 설치한 APO의 동작은 장치 검증에서 확인한다. [원본 초기화](../FilterEngine.cpp#L141)
+기준 도구는 원본 Common.lib를 링크하고, 새 build-dsp-baseline 하위 디렉터리의 테스트 설정만 명시적으로 사용한다. 원본 FilterEngine 초기화는 별도 설정 파일을 넘겨도 ConfigPath를 먼저 확인한다. 측정 스크립트는 RegistryHelper.cpp의 측정 전용 사본을 생성해 이 조회만 실행별 테스트 디렉터리로 연결한다. 원본 소스와 Common.lib의 DSP 엔진을 재사용하며, 설치된 Equalizer APO 없이 실행할 수 있도록 구성했다. 레지스트리와 활성 설정을 수정하거나 오디오 장치를 열지 않는다. 실제 APO 등록 상태와 설치한 APO의 동작은 장치 검증에서 확인한다. [원본 초기화](../FilterEngine.cpp#L141)
 
 | 시나리오 | 비교 기준 |
 | --- | --- |
