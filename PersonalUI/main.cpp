@@ -3,6 +3,7 @@
 #include "Theme.h"
 #include "Programs.h"
 #include "NodeHelp.h"
+#include "InlineEditor.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -10,7 +11,8 @@
 #include <QComboBox>
 #include <QCloseEvent>
 #include <QSettings>
-#include <QSlider>
+#include <QSet>
+#include <QHash>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -44,7 +46,6 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyle>
-#include <QTabWidget>
 #include <QTabBar>
 #include <QTimer>
 #include <QToolButton>
@@ -61,6 +62,7 @@
 #include <shellapi.h>
 #endif
 #include <functional>
+#include <utility>
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
@@ -194,7 +196,7 @@ protected:
         if (event->source() != this) return;
         const auto from = event->mimeData()->data("application/x-personalapo-row").toInt();
         int to = 0;
-        while (to < layout()->count() - 1 &&
+        while (to < layout()->count() &&
             event->position().y() > layout()->itemAt(to)->geometry().center().y()) ++to;
         if (moved) moved(from, to);
         event->acceptProposedAction();
@@ -245,7 +247,7 @@ public:
         writable_ = !QFile::exists(documentPath_) || (initial.isObject() && initial.object().value("version").toInt() == 1);
         data_ = initial.object();
         setWindowTitle("personalAPO");
-        resize(900, 640);
+        resize(860, 600);
         restoreGeometry(QByteArray::fromBase64(data_.value("geometry").toString().toLatin1()));
         setMinimumSize(800, 560);
 
@@ -277,6 +279,9 @@ public:
         programs_ = new ui::Programs(data_, [this] { save(); });
         pages_->addWidget(programs_);
         createSettingsPage();
+        applyTimer_.setSingleShot(true);
+        applyTimer_.setInterval(450);
+        connect(&applyTimer_, &QTimer::timeout, this, [this] { applyPending(); });
         setCentralWidget(central);
         statusBar()->setSizeGripEnabled(false);
         dark_ = data_.value("theme").toString() == "Dark";
@@ -325,6 +330,7 @@ protected:
             event->ignore();
         else
         {
+            applyPending();
             data_["geometry"] = QString::fromLatin1(saveGeometry().toBase64());
             if (writable_) save();
             event->accept();
@@ -388,23 +394,9 @@ private:
         detailControls_ = new QWidget;
         auto* controls = new QVBoxLayout(detailControls_);
         controls->setContentsMargins(0,0,0,0);
-        auto* actions = new QHBoxLayout;
-        live_ = new ui::KeyboardCheckBox(u"음향 처리"_s);
-        live_->setProperty("liveToggle", true);
-        actions->addWidget(live_);
-        connect(live_, &QCheckBox::clicked, this, [this](bool enabled) { applyLive(enabled); });
-        apply_ = new QPushButton(u"설정 적용"_s);
-        actions->addWidget(apply_);
-        connect(apply_, &QPushButton::clicked, this, [this] { applyLive(true); });
-        install_ = new QPushButton(u"APO 설치…"_s);
-        remove_ = new QPushButton(u"APO 제거…"_s);
-        for (auto* button : {install_, remove_})
-        {
-            actions->addWidget(button);
-            connect(button, &QPushButton::clicked, this, [this] { openDeviceSelector(); });
-        }
-        actions->addStretch();
-        controls->addLayout(actions);
+        liveStatus_ = new QLabel;
+        liveStatus_->setWordWrap(true);
+        controls->addWidget(liveStatus_);
 
         auto* presetRow = new QHBoxLayout;
         devicePresets_ = new QComboBox;
@@ -415,22 +407,14 @@ private:
         presetActions->setPopupMode(QToolButton::InstantPopup);
         auto* presetMenu = new QMenu(presetActions);
         presetActions->setMenu(presetMenu);
-        presetMenu->addAction(u"초안으로 불러오기"_s, this, [this] { loadPreset(devicePresets_->currentText()); });
-        presetMenu->addAction(u"불러와 설정 적용…"_s, this, [this] {
-            const auto name = devicePresets_->currentText();
-            if (!presets().contains(name)) return;
-            loadPreset(name);
-            applyLive(true);
+        connect(devicePresets_, &QComboBox::activated, this, [this](int row) {
+            if (devicePresets_->itemData(row).toBool()) createPreset(nodes_);
+            else switchPreset(devicePresets_->itemText(row));
+            rebuildDevicePresets();
         });
-        auto* savePreset = new QToolButton;
-        savePreset->setText(u"저장"_s);
-        savePreset->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
-        savePreset->setAccessibleName(u"새 프리셋으로 저장"_s);
-        connect(savePreset, &QToolButton::clicked, this, [this] { createPreset(nodes_); });
-        presetRow->addWidget(savePreset);
         addPresetActions(presetMenu);
         presetMenu->addAction(u"선택 프리셋 덮어쓰기"_s, this, [this] {
-            const auto name = devicePresets_->currentText();
+            const auto name = currentPreset();
             auto all = presets();
             if (!all.contains(name) || QMessageBox::question(this, "personalAPO",
                     u"선택 프리셋을 현재 초안으로 덮어쓸까요?"_s) != QMessageBox::Yes) return;
@@ -443,6 +427,7 @@ private:
         details_->addLayout(presetRow);
 
         auto* general = new QWidget;
+        general->setObjectName("nodeContainer");
         auto* editor = new QVBoxLayout(general);
         auto* toolbar = new QHBoxLayout;
         auto* otherActions = new QToolButton;
@@ -475,7 +460,7 @@ private:
         toolbar->addStretch();
         toolbar->addWidget(otherActions);
         editor->addLayout(toolbar);
-        auto* note = new QLabel(u"초안 편집 · 설정 적용을 눌러 지원 노드를 반영"_s);
+        auto* note = new QLabel(u"장치 전원이 켜져 있으면 지원 설정을 자동 저장합니다."_s);
         editor->addWidget(note);
         nodePanel_ = new NodePanel;
         auto* nodeStack = new QVBoxLayout(nodePanel_);
@@ -518,17 +503,53 @@ private:
             watcher_.addPath(snapshotPath_);
         snapshot_ = readManager(snapshotPath_);
         const QSignalBlocker outputBlock(outputs_), inputBlock(inputs_);
+        powerButtons_.clear();
         outputs_->clear();
         inputs_->clear();
         QListWidgetItem* choice = nullptr;
         QListWidgetItem* first = nullptr;
         for (const auto& device : snapshot_.devices)
         {
-            auto* item = new QListWidgetItem(device.name + (device.isDefault ? u" · 기본"_s : QString{}),
-                device.key.startsWith("O:") ? outputs_ : inputs_);
-            item->setIcon(ui::glyph(device.key.startsWith("O:") ? ui::Glyph::speaker : ui::Glyph::mic));
+            const auto caption = device.name + (device.isDefault ? u" · 기본"_s : QString{});
+            auto* item = new QListWidgetItem(device.key.startsWith("O:") ? outputs_ : inputs_);
+            item->setData(Qt::AccessibleTextRole, caption);
             item->setData(Qt::UserRole, device.key);
             item->setToolTip(device.name + '\n' + device.key.mid(2));
+            auto* row = new QWidget;
+            auto* layout = new QHBoxLayout(row);
+            layout->setContentsMargins(3, 0, 3, 0);
+            auto* power = new QToolButton;
+            power->setText(u"⏻"_s);
+            power->setCheckable(true);
+            power->setAccessibleName(u"%1 음향 처리 전원"_s.arg(device.name));
+            power->setFocusPolicy(Qt::StrongFocus);
+            powerButtons_.insert(device.key, power);
+            layout->addWidget(power);
+            auto* icon = new QLabel;
+            icon->setPixmap(ui::glyph(device.key.startsWith("O:") ? ui::Glyph::speaker : ui::Glyph::mic).pixmap(16));
+            icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+            layout->addWidget(icon);
+            auto* label = new QLabel(caption);
+            label->setTextFormat(Qt::PlainText);
+            label->setAttribute(Qt::WA_TransparentForMouseEvents);
+            label->setMinimumWidth(0);
+            label->setToolTip(item->toolTip());
+            layout->addWidget(label, 1);
+            row->setToolTip(item->toolTip());
+            item->setSizeHint(QSize(0, 38));
+            item->listWidget()->setItemWidget(item, row);
+            connect(power, &QToolButton::clicked, this, [this, device](bool checked) {
+                updateLiveControls();
+                if (device.slot == u"연결 없음"_s) openDeviceSelector();
+                else if (device.slot == u"연결 확인"_s) applyLive(checked, device.key);
+            });
+            row->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(row, &QWidget::customContextMenuRequested, this, [this, row](QPoint point) {
+                QMenu menu;
+                auto* action = menu.addAction(u"APO 설치·제거 및 모드 관리…"_s);
+                action->setEnabled(!ui::installedSelectorPath().isEmpty());
+                if (menu.exec(row->mapToGlobal(point)) == action) openDeviceSelector();
+            });
             if (!first) first = item;
             if (device.key == preferred_) choice = item;
         }
@@ -557,7 +578,7 @@ private:
         const auto path = ui::installedSelectorPath();
         if (path.isEmpty()) return;
         if (QMessageBox::question(this, "personalAPO",
-                u"설치된 Equalizer APO Device Selector를 여시겠습니까? 장치 변경 및 서비스 재시작 여부는 Device Selector에서 확인하세요."_s,
+                u"설치된 Equalizer APO Device Selector를 열까요? 장치 변경을 승인하면 원본 테스트가 오디오 서비스를 재시작하여 재생과 녹음이 중단될 수 있습니다. 이 동작에 동의하는 경우에만 계속하세요."_s,
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
         if (path != ui::installedSelectorPath()) return;
         const auto executable = QDir::toNativeSeparators(path).toStdWString();
@@ -574,30 +595,76 @@ private:
 #endif
     }
 
+    bool powered(const QString& id) const
+    {
+        return data_.value("liveConfig").toObject().value("devices").toObject().contains(id);
+    }
+
+    void queueApply()
+    {
+        if (!powered(key_)) return;
+        pendingApplies_.insert(key_);
+        applyTimer_.start();
+    }
+
+    void applyPending()
+    {
+        if (QApplication::activeModalWidget())
+        {
+            if (!pendingApplies_.isEmpty()) applyTimer_.start();
+            return;
+        }
+        applyTimer_.stop();
+        const auto devices = std::exchange(pendingApplies_, {});
+        for (const auto& id : devices)
+            if (powered(id)) applyLive(true, id, true);
+    }
+
     void updateLiveControls()
     {
         const auto path = ui::installedConfigPath();
+        const auto installedSelector = ui::installedSelectorPath();
         const auto live = data_.value("liveConfig").toObject();
-        const auto devices = live.value("devices").toObject();
-        const auto selected = std::find_if(snapshot_.devices.cbegin(), snapshot_.devices.cend(), [this](const Endpoint& endpoint) {
-            return endpoint.key == key_;
-        });
-        const bool eligible = selected != snapshot_.devices.cend() && !selected->guid.isEmpty() &&
-            selected->slot == u"연결 확인"_s && !path.isEmpty() && writable_;
-        const bool selector = selected != snapshot_.devices.cend() && !ui::installedSelectorPath().isEmpty();
-        install_->setEnabled(selector && selected->slot == u"연결 없음"_s);
-        remove_->setEnabled(selector && selected->slot == u"연결 확인"_s);
-        live_->setEnabled(eligible);
-        apply_->setEnabled(eligible);
-        const QSignalBlocker blocker(live_);
-        live_->setChecked(live.value("path").toString() == path && devices.contains(key_));
+        const bool validPath = !path.isEmpty() && (live.isEmpty() || live.value("path").toString() == path);
+        bool unchanged = validPath;
+        if (validPath && !live.isEmpty())
+        {
+            const auto config = ui::readConfig(path);
+            unchanged = config.error.isEmpty() &&
+                ui::configHash(config.bytes) == live.value("hash").toString().toLatin1();
+        }
+        for (const auto& device : snapshot_.devices)
+        {
+            auto* button = powerButtons_.value(device.key);
+            if (!button) continue;
+            const bool linked = device.slot == u"연결 확인"_s;
+            const bool installed = device.slot == u"연결 없음"_s && !installedSelector.isEmpty();
+            button->setEnabled((linked && validPath && writable_ && !device.guid.isEmpty()) || installed);
+            const QSignalBlocker block(button);
+            button->setChecked(linked && unchanged && powered(device.key));
+        }
+        if (!liveStatus_) return;
+        if (validPath && !unchanged)
+        {
+            liveStatus_->setText(u"설정 파일이 외부에서 변경되었거나 읽을 수 없습니다."_s);
+            return;
+        }
+        if (liveErrors_.contains(key_))
+        {
+            liveStatus_->setText(liveErrors_.value(key_));
+            return;
+        }
+        liveStatus_->setText(validPath && powered(key_) ? u"자동 적용 · 실제 음향 처리는 미검증"_s :
+            u"자동 적용 꺼짐 · 장치 전원에서 설정"_s);
     }
 
-    void applyLive(bool enabled)
+    void applyLive(bool enabled, const QString& id, bool automatic = false)
     {
-        const auto fail = [this](const QString& reason) {
-            QMessageBox::warning(this, "personalAPO", reason);
+        const auto fail = [this, automatic, id](const QString& reason) {
+            if (automatic) liveErrors_.insert(id, reason);
             updateLiveControls();
+            if (automatic) statusBar()->showMessage(reason);
+            else QMessageBox::warning(this, "personalAPO", reason);
         };
         const auto path = ui::installedConfigPath();
         auto live = data_.value("liveConfig").toObject();
@@ -616,15 +683,15 @@ private:
                 [&](const Endpoint& device) { return device.guid.compare(selected->guid, Qt::CaseInsensitive) == 0; });
             return matches == 1 ? selected->guid : QString{};
         };
-        const auto id = key_;
+        const auto entry = data_.value("devices").toObject().value(id).toObject();
         const auto guid = available(readManager(snapshotPath_), id);
         const auto current = ui::readConfig(path);
         if (!current.error.isEmpty()) { fail(current.error); return; }
         auto applied = live.value("devices").toObject();
         if (!enabled && !applied.contains(id)) { updateLiveControls(); return; }
-        const auto result = ui::prepareConfig(current.bytes, live.value("hash").toString().toLatin1(), guid, nodes_, enabled);
+        const auto result = ui::prepareConfig(current.bytes, live.value("hash").toString().toLatin1(), guid, entry.value("nodes").toArray(), enabled);
         if (!result.error.isEmpty()) { fail(result.error); return; }
-        if (QMessageBox::question(this, "personalAPO",
+        if (!automatic && enabled && !applied.contains(id) && QMessageBox::question(this, "personalAPO",
                 u"원본을 백업하고 이 장치의 personalAPO 설정을 %1할까요?\n%2"_s
                     .arg(enabled ? u"적용"_s : u"해제"_s, QDir::toNativeSeparators(path)),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
@@ -640,8 +707,8 @@ private:
         const auto error = ui::replaceConfig(path, QFileInfo(documentPath_).absolutePath() + "/config-backups",
             current.bytes, result.bytes);
         if (!error.isEmpty()) { fail(error); return; }
-        if (enabled) applied[id] = draft().value("preset").toString();
-        else applied.remove(id);
+        if (enabled) applied[id] = entry.value("preset").toString();
+        else { applied.remove(id); pendingApplies_.remove(id); }
         data_["liveConfig"] = QJsonObject{{"path", path}, {"hash", QString::fromLatin1(ui::configHash(result.bytes))},
             {"devices", applied}, {"originalHash", live.isEmpty()
                 ? QString::fromLatin1(ui::configHash(current.bytes)) : live.value("originalHash").toString()}};
@@ -654,6 +721,7 @@ private:
                 u"관리 정보 저장 및 설정 복원에 실패했습니다. 백업을 확인하십시오."_s);
             return;
         }
+        liveErrors_.remove(id);
         updateLiveControls();
         statusBar()->showMessage(u"설정 파일 교체 완료 · 실제 음향 처리는 미검증"_s, 5000);
     }
@@ -699,10 +767,10 @@ private:
         entry[field] = value;
         devices[key_] = entry;
         data_["devices"] = devices;
-        save();
+        if (save() && (field == "nodes" || field == "preset")) queueApply();
     }
 
-    void change(const QJsonArray& next)
+    void change(const QJsonArray& next, bool rebuild = true)
     {
         if (key_.isEmpty() || next == nodes_) return;
         if (undo_.size() == 50) undo_.removeFirst();
@@ -710,7 +778,7 @@ private:
         redo_.clear();
         nodes_ = next;
         updateDraft("nodes", nodes_);
-        rebuildNodes();
+        if (rebuild) rebuildNodes();
     }
 
     void step(QList<QJsonArray>& from, QList<QJsonArray>& to)
@@ -824,14 +892,14 @@ private:
             header->addWidget(more);
             outer->addLayout(header);
             connect(fold, &QToolButton::clicked, this, [this, i, node, expanded]() mutable {
-                auto updated = node;
+                auto updated = nodes_.at(i).toObject();
                 updated["expanded"] = !expanded;
                 nodes_.replace(i, updated);
                 updateDraft("nodes", nodes_);
                 rebuildNodes();
             });
             connect(enabled, &QCheckBox::toggled, this, [this, i, node](bool checked) {
-                auto updated = node;
+                auto updated = nodes_.at(i).toObject();
                 updated["enabled"] = checked;
                 replace(i, updated);
             });
@@ -839,18 +907,18 @@ private:
                 bool ok = false;
                 const auto name = QInputDialog::getText(this, u"이름 변경"_s, u"노드 이름"_s, QLineEdit::Normal, title, &ok);
                 if (!ok || name.trimmed().isEmpty()) return;
-                auto updated = node;
+                auto updated = nodes_.at(i).toObject();
                 updated["name"] = clipName(name);
                 replace(i, updated);
             });
             menu->addAction(u"복제"_s, this, [this, i, node] {
                 auto next = nodes_;
-                next.insert(i + 1, node);
+                next.insert(i + 1, nodes_.at(i));
                 change(next);
             });
-            menu->addAction(u"복사"_s, this, [node] {
+            menu->addAction(u"복사"_s, this, [this, i] {
                 auto* mime = new QMimeData;
-                mime->setData("application/x-personalapo-node", QJsonDocument(node).toJson());
+                mime->setData("application/x-personalapo-node", QJsonDocument(nodes_.at(i).toObject()).toJson());
                 QApplication::clipboard()->setMimeData(mime);
             });
             menu->addAction(u"위로 이동"_s, this, [this, i] { moveNode(i, i - 1); });
@@ -863,89 +931,22 @@ private:
             if (expanded) nodeDetails(outer, i, kind, node);
             panel->addWidget(card);
         }
-        panel->addStretch();
     }
 
     void nodeDetails(QVBoxLayout* layout, int index, int kind, const QJsonObject& node)
     {
-        if (kind == 0 || kind == 6)
+        if (auto* editor = ui::inlineEditor(node, ui::installedConfigPath(),
+            [this, index, owner = layout->parentWidget()](const QJsonObject& edited) {
+                if (owner->isHidden() || index >= nodes_.size()) return;
+                auto next = nodes_;
+                next.replace(index, edited);
+                change(next, false);
+            }))
         {
-            const auto property = kind == 0 ? "gain" : "delayMs";
-            auto* value = number(kind == 0 ? -100 : 0, kind == 0 ? 30 : 1000,
-                node.value(property).toDouble(), kind == 0 ? " dB" : " ms");
-            layout->addWidget(value);
-            const auto commit = [this, index, value, node, property] {
-                if (node.value(property).toDouble() == value->value()) return;
-                auto updated = node;
-                updated[property] = value->value();
-                if (updated.contains("text")) updated["legacyText"] = updated.take("text");
-                replace(index, updated);
-            };
-            connect(value, &QDoubleSpinBox::editingFinished, this, commit);
-            {
-                auto* slider = new QSlider(Qt::Horizontal);
-                slider->setAccessibleName(kind == 0 ? u"프리앰프 게인"_s : u"지연 시간"_s);
-                const auto scale = [slider, kind](double numeric) {
-                    const QSignalBlocker block(slider);
-                    const int tick = qRound(numeric * 10);
-                    slider->setRange(qMin(kind == 0 ? -200 : 0, tick), qMax(200, tick));
-                    slider->setValue(tick);
-                };
-                scale(value->value());
-                connect(value, &QDoubleSpinBox::valueChanged, slider, scale);
-                layout->addWidget(slider);
-                connect(slider, &QSlider::valueChanged, value, [value](int tenths) { const QSignalBlocker block(value); value->setValue(tenths / 10.0); });
-                connect(slider, &QSlider::sliderReleased, this, commit);
-                connect(slider, &QSlider::actionTriggered, this, [this, slider, commit](int action) {
-                    if (action != QAbstractSlider::SliderMove && !slider->isSliderDown())
-                        QTimer::singleShot(0, slider, commit);
-                });
-            }
+            layout->addWidget(editor);
+            return;
         }
-        else if (kind == 2)
-        {
-            const auto points = node.value("points").toArray();
-            auto* plot = new ResponsePlot(node.value("enabled").toBool(true) ? points : QJsonArray{}, nodePanel_, true);
-            const auto changePoint = [this, index, node, points](int row, double hz, double gain) {
-                QList<QJsonObject> sorted;
-                for (int i = 0; i < points.size(); ++i)
-                {
-                    if (i == row) continue;
-                    const auto point = points.at(i).toObject();
-                    if (qFuzzyCompare(point.value("hz").toDouble(), hz))
-                    {
-                        rebuildNodes();
-                        return;
-                    }
-                    sorted.append(point);
-                }
-                sorted.append(QJsonObject{{"hz", hz}, {"gain", std::clamp(gain, -24.0, 24.0)}});
-                std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
-                    return a.value("hz").toDouble() < b.value("hz").toDouble();
-                });
-                QJsonArray next;
-                for (const auto& point : sorted) next.append(point);
-                auto updated = node;
-                updated["points"] = next;
-                if (updated.contains("text")) updated["legacyText"] = updated.take("text");
-                replace(index, updated);
-            };
-            plot->pointMoved = changePoint;
-            plot->pointAdded = [changePoint](double hz, double gain) { changePoint(-1, hz, gain); };
-            plot->pointDeleted = [this, index, node, points](int row) {
-                auto next = points;
-                next.removeAt(row);
-                auto updated = node;
-                updated["points"] = next;
-                replace(index, updated);
-            };
-            plot->pointEdited = [this, index, node](int row) { editGraphic(index, node, row); };
-            layout->addWidget(plot);
-            auto* button = new QPushButton(u"주파수별 게인 편집"_s);
-            layout->addWidget(button);
-            connect(button, &QPushButton::clicked, this, [this, index, node] { editGraphic(index, node); });
-        }
-        else if (kind == 4)
+        if (kind == 4)
         {
             auto* button = new QPushButton(u"대상 채널 선택"_s);
             layout->addWidget(button);
@@ -1025,88 +1026,79 @@ private:
                 replace(index, updated);
             });
         }
-        else if (kind == 1 || kind == 3)
+        else if ((kind == 1 || kind == 3) && !node.contains("text"))
         {
             const auto filters = node.value("filters").toArray();
-            auto* plot = new ResponsePlot(node.value("enabled").toBool(true) ? filters : QJsonArray{}, nodePanel_);
-            plot->pointMoved = [this, index, node, filters](int row, double hz, double gain) {
-                auto next = filters;
-                auto filter = next.at(row).toObject();
-                filter["hz"] = hz;
-                filter["gain"] = std::clamp(gain, -24.0, 24.0);
-                next.replace(row, filter);
-                auto updated = node;
-                updated["filters"] = next;
-                if (updated.contains("text")) updated["legacyText"] = updated.take("text");
-                replace(index, updated);
+            const auto editList = [this, index](auto edit, bool rebuild = true) {
+                auto next = nodes_;
+                auto latest = next.at(index).toObject();
+                auto filters = latest.value("filters").toArray();
+                edit(filters);
+                latest["filters"] = filters;
+                next.replace(index, latest);
+                change(next, rebuild);
             };
-            layout->addWidget(plot);
-            auto* table = new QTreeWidget;
-            table->setRootIsDecorated(false);
-            table->setHeaderLabels({u"상태"_s, u"유형"_s, "Hz", "dB", "Q"});
-            table->setMinimumHeight(96);
-            table->setMaximumHeight(185);
-            const QStringList types{u"로우패스"_s, u"하이패스"_s, u"밴드패스"_s, u"노치"_s,
-                u"올패스"_s, u"피킹"_s, u"로우셸프"_s, u"하이셸프"_s};
-            plot->pointEdited = [this, index, node, types](int row) { editFilter(index, node, row, types); };
-            if (kind == 1 || filters.isEmpty())
-                plot->pointAdded = [this, index, node, filters](double hz, double gain) {
-                    auto next = filters;
+            const bool native = std::any_of(filters.begin(), filters.end(),
+                [](const QJsonValue& filter) { return filter.toObject().contains("editorParameters"); });
+            ResponsePlot* plot = nullptr;
+            if (!native)
+            {
+                plot = new ResponsePlot(node.value("enabled").toBool(true) ? filters : QJsonArray{}, nodePanel_);
+                layout->addWidget(plot);
+                plot->pointMoved = [editList](int row, double hz, double gain) {
+                    editList([&](QJsonArray& next) {
+                        auto filter = next.at(row).toObject();
+                        filter["hz"] = hz;
+                        filter["gain"] = std::clamp(gain, -24.0, 24.0);
+                        next.replace(row, filter);
+                    });
+                };
+            }
+            const auto add = [editList](double hz, double gain) {
+                editList([&](QJsonArray& next) {
                     next.append(QJsonObject{{"enabled", true}, {"type", 5}, {"hz", hz},
                         {"gain", std::clamp(gain, -24.0, 24.0)}, {"q", 1}});
-                    auto updated = node;
-                    updated["filters"] = next;
-                    if (updated.contains("text")) updated["legacyText"] = updated.take("text");
-                    replace(index, updated);
-                };
-            plot->pointDeleted = [this, index, node, filters](int row) {
-                auto next = filters;
-                next.removeAt(row);
-                auto updated = node;
-                updated["filters"] = next;
-                replace(index, updated);
+                });
             };
-            for (const auto& val : filters)
-            {
-                const auto filter = val.toObject();
-                new QTreeWidgetItem(table, {filter.value("enabled").toBool(true) ? u"켜짐"_s : u"꺼짐"_s,
-                    types.value(filter.value("type").toInt(5)), QString::number(filter.value("hz").toDouble(1000)),
-                    QString::number(filter.value("gain").toDouble()), QString::number(filter.value("q").toDouble(1))});
-            }
-            layout->addWidget(table);
-            auto* buttons = new QHBoxLayout;
             if (kind == 1 || filters.isEmpty())
-                tool(buttons, u"필터 추가"_s, [this, index, node, types] { editFilter(index, node, -1, types); });
-            tool(buttons, u"선택 필터 편집"_s, [this, index, node, table, types] {
-                const int row = table->indexOfTopLevelItem(table->currentItem());
-                if (row >= 0) editFilter(index, node, row, types);
-            });
-            tool(buttons, u"선택 필터 삭제"_s, [this, index, node, filters, table] {
-                const int row = table->indexOfTopLevelItem(table->currentItem());
-                if (row < 0) return;
-                auto next = filters;
-                next.removeAt(row);
-                auto updated = node;
-                updated["filters"] = next;
-                if (updated.contains("text")) updated["legacyText"] = updated.take("text");
-                replace(index, updated);
-            });
-            if (kind == 1)
             {
-                for (const int direction : {-1, 1})
-                    tool(buttons, direction < 0 ? u"위로"_s : u"아래로"_s, [this, index, node, table, filters, direction] {
-                        const int from = table->indexOfTopLevelItem(table->currentItem());
-                        if (from < 0 || from + direction < 0 || from + direction >= filters.size()) return;
-                        auto next = filters;
-                        const auto filter = next.takeAt(from);
-                        next.insert(from + direction, filter);
-                        auto updated = node;
-                        updated["filters"] = next;
-                        replace(index, updated);
-                    });
+                if (plot) plot->pointAdded = add;
+                auto* addFilter = new QPushButton(u"필터 추가"_s);
+                connect(addFilter, &QPushButton::clicked, this, [add] { add(1000, 0); });
+                layout->addWidget(addFilter, 0, Qt::AlignLeft);
             }
-            buttons->addStretch();
-            layout->addLayout(buttons);
+            for (int row = 0; row < filters.size(); ++row)
+            {
+                const auto filter = filters.at(row).toObject();
+                auto* actions = new QHBoxLayout;
+                auto* enabled = new ui::KeyboardCheckBox(u"필터 %1 활성화"_s.arg(row + 1));
+                enabled->setChecked(filter.value("enabled").toBool(true));
+                actions->addWidget(enabled);
+                connect(enabled, &QCheckBox::clicked, this, [editList, row](bool on) {
+                    editList([&](QJsonArray& next) {
+                        auto entry = next.at(row).toObject();
+                        entry["enabled"] = on;
+                        next.replace(row, entry);
+                    });
+                });
+                if (kind == 1)
+                    for (const int direction : {-1, 1})
+                        tool(actions, direction < 0 ? u"위로"_s : u"아래로"_s, [editList, row, direction] {
+                            editList([&](QJsonArray& next) {
+                                if (row + direction >= 0 && row + direction < next.size())
+                                    next.insert(row + direction, next.takeAt(row));
+                            });
+                        });
+                tool(actions, u"삭제"_s, [editList, row] { editList([&](QJsonArray& next) { next.removeAt(row); }); });
+                actions->addStretch();
+                layout->addLayout(actions);
+                auto* editor = ui::inlineFilter(filter, [editList, row, plot, owner = layout->parentWidget()](const QJsonObject& edited) {
+                    if (owner->isHidden()) return;
+                    if (plot) plot->hide();
+                    editList([&](QJsonArray& next) { next.replace(row, edited); }, false);
+                });
+                layout->addWidget(editor);
+            }
         }
         else
         {
@@ -1164,97 +1156,6 @@ private:
         }
     }
 
-    void editGraphic(int index, const QJsonObject& node, int selected = -1)
-    {
-        QDialog dialog(this);
-        dialog.setWindowTitle(u"그래픽 EQ 포인트"_s);
-        auto* layout = new QVBoxLayout(&dialog);
-        auto* table = new QTableWidget(0, 2);
-        table->setHorizontalHeaderLabels({"Hz", "dB"});
-        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        layout->addWidget(table);
-        const auto append = [table](double hz, double gain) {
-            const int row = table->rowCount();
-            table->insertRow(row);
-            table->setCellWidget(row, 0, number(20, 20000, hz));
-            table->setCellWidget(row, 1, number(-24, 24, gain));
-        };
-        for (const auto& entry : node.value("points").toArray())
-            append(entry.toObject().value("hz").toDouble(), entry.toObject().value("gain").toDouble());
-        if (selected >= 0 && selected < table->rowCount())
-        {
-            table->setCurrentCell(selected, 0);
-            table->cellWidget(selected, 0)->setFocus();
-        }
-        auto* row = new QHBoxLayout;
-        tool(row, u"포인트 추가"_s, [append] { append(1000, 0); });
-        tool(row, u"포인트 삭제"_s, [table] {
-            if (table->currentRow() >= 0) table->removeRow(table->currentRow());
-        });
-        layout->addLayout(row);
-        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        if (dialog.exec() != QDialog::Accepted) return;
-        QList<std::pair<double, double>> values;
-        for (int row = 0; row < table->rowCount(); ++row)
-            values.append({static_cast<QDoubleSpinBox*>(table->cellWidget(row, 0))->value(),
-                static_cast<QDoubleSpinBox*>(table->cellWidget(row, 1))->value()});
-        std::sort(values.begin(), values.end());
-        QJsonArray points;
-        double last = 0;
-        for (const auto& [hz, gain] : values)
-        {
-            if (hz == last)
-            {
-                QMessageBox::warning(this, "personalAPO", u"같은 주파수의 포인트가 있습니다. 이전 값을 유지합니다."_s);
-                return;
-            }
-            points.append(QJsonObject{{"hz", hz}, {"gain", gain}});
-            last = hz;
-        }
-        auto updated = node;
-        updated["points"] = points;
-        if (updated.contains("text")) updated["legacyText"] = updated.take("text");
-        replace(index, updated);
-    }
-
-    void editFilter(int index, const QJsonObject& node, int row, const QStringList& types)
-    {
-        auto filters = node.value("filters").toArray();
-        const auto old = row >= 0 ? filters.at(row).toObject() : QJsonObject{};
-        QDialog editor(this);
-        editor.setWindowTitle(u"파라메트릭 EQ 필터"_s);
-        QFormLayout fields(&editor);
-        auto* enabled = new ui::KeyboardCheckBox;
-        enabled->setChecked(old.value("enabled").toBool(true));
-        auto* type = new QComboBox;
-        type->addItems(types);
-        type->setCurrentIndex(old.value("type").toInt(5));
-        auto* hz = number(20, 20000, old.value("hz").toDouble(1000), " Hz");
-        auto* gain = number(-24, 24, old.value("gain").toDouble(), " dB");
-        auto* q = number(0.1, 30, old.value("q").toDouble(1));
-        fields.addRow(u"활성 상태"_s, enabled);
-        fields.addRow(u"유형"_s, type);
-        fields.addRow(u"주파수"_s, hz);
-        fields.addRow(u"게인"_s, gain);
-        fields.addRow("Q", q);
-        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        fields.addRow(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &editor, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
-        if (editor.exec() != QDialog::Accepted) return;
-        const QJsonObject filter{{"enabled", enabled->isChecked()}, {"type", type->currentIndex()},
-            {"hz", hz->value()}, {"gain", gain->value()}, {"q", q->value()}};
-        if (row < 0) filters.append(filter);
-        else filters.replace(row, filter);
-        auto updated = node;
-        updated["filters"] = filters;
-        if (updated.contains("text")) updated["legacyText"] = updated.take("text");
-        replace(index, updated);
-    }
-
     QJsonObject presets() const { return data_.value("presets").toObject(); }
     void rebuildDevicePresets()
     {
@@ -1271,7 +1172,9 @@ private:
                 devicePresets_->setItemData(devicePresets_->count() - 1, font, Qt::FontRole);
             }
         }
-        if (!selected.isEmpty()) devicePresets_->setCurrentText(selected);
+        devicePresets_->addItem(u"+ 프리셋 추가"_s, true);
+        devicePresets_->setPlaceholderText(u"프리셋 선택"_s);
+        devicePresets_->setCurrentIndex(selected.isEmpty() ? -1 : devicePresets_->findText(selected));
     }
 
     void rebuildPresets()
@@ -1282,7 +1185,7 @@ private:
 
     QString currentPreset() const
     {
-        return devicePresets_->currentText();
+        return devicePresets_->currentData().toBool() ? QString{} : devicePresets_->currentText();
     }
 
     void storePresets(const QJsonObject& all)
@@ -1321,6 +1224,36 @@ private:
             data_["devices"] = devices;
         }
         storePresets(all);
+        if (pages_->currentIndex() == 0) queueApply();
+    }
+
+    void switchPreset(const QString& name)
+    {
+        if (key_.isEmpty() || name == draft().value("preset").toString()) return;
+        auto editable = [](QJsonArray nodes) {
+            for (int i = 0; i < nodes.size(); ++i)
+            {
+                auto node = nodes.at(i).toObject();
+                node.remove("expanded");
+                nodes.replace(i, node);
+            }
+            return nodes;
+        };
+        const auto before = draft().value("preset").toString();
+        const auto stored = presets().value(before).toObject().value("nodes").toArray();
+        if (!nodes_.isEmpty() && editable(nodes_) != editable(stored))
+        {
+            const auto choice = QMessageBox::question(this, "personalAPO",
+                u"초안을 변경했습니다. 새 프리셋으로 저장한 뒤 전환할까요?"_s,
+                QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+            if (choice == QMessageBox::Cancel) return;
+            if (choice == QMessageBox::Save)
+            {
+                createPreset(nodes_);
+                if (draft().value("preset").toString() == before) return;
+            }
+        }
+        loadPreset(name);
     }
 
     void loadPreset(const QString& name)
@@ -1560,8 +1493,11 @@ private:
     ui::Programs* programs_{};
     QLabel *title_{}, *registration_{};
     QWidget* detailControls_{};
-    QCheckBox* live_{};
-    QPushButton *apply_{}, *install_{}, *remove_{};
+    QLabel* liveStatus_{};
+    QTimer applyTimer_;
+    QSet<QString> pendingApplies_;
+    QHash<QString, QString> liveErrors_;
+    QHash<QString, QToolButton*> powerButtons_;
     QVBoxLayout* details_{};
     NodePanel* nodePanel_{};
     QComboBox *devicePresets_{}, *theme_{};

@@ -16,6 +16,29 @@
 
 namespace
 {
+class KeyboardFocus final : public QObject
+{
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() != QEvent::FocusIn && event->type() != QEvent::FocusOut) return false;
+        auto* widget = qobject_cast<QWidget*>(watched);
+        if (!widget || !widget->inherits("QAbstractButton") && !widget->inherits("QComboBox") &&
+            !widget->inherits("QLineEdit") && !widget->inherits("QAbstractSpinBox")) return false;
+        const bool keyboard = event->type() == QEvent::FocusIn &&
+            static_cast<QFocusEvent*>(event)->reason() != Qt::MouseFocusReason;
+        if (widget->property("keyboardFocus").toBool() != keyboard)
+        {
+            widget->setProperty("keyboardFocus", keyboard);
+            widget->style()->unpolish(widget);
+            widget->style()->polish(widget);
+            widget->update();
+        }
+        return false;
+    }
+};
+
 class LineIcon final : public QIconEngine
 {
 public:
@@ -129,6 +152,7 @@ void ui::setSystemFont()
         font.setFamily(QStringLiteral("Malgun Gothic"));
     font.setPointSizeF(9.5);
     QApplication::setFont(font);
+    qApp->installEventFilter(new KeyboardFocus(qApp));
 }
 
 void ui::applyTheme(QWidget& window, bool dark)
@@ -153,6 +177,8 @@ QMainWindow, QStackedWidget { background: %1; color: %5; }
 #surface, #sidebar { background: %2; }
 #surface { border-bottom: 1px solid %4; }
 #sidebar { border-right: 1px solid %4; }
+#nodeContainer { background: %2; border: 1px solid %4; border-radius: 14px; }
+QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: %7; color: %8; }
 #node { background: %3; border: 1px solid %4; border-radius: 14px; }
 QLabel[heading=true] { font-size: 11pt; font-weight: 600; }
 QLabel[muted=true] { color: %6; }
@@ -164,7 +190,7 @@ QToolButton[nodeControl=true] { padding: 2px; min-width: 22px; min-height: 22px;
 QToolButton[nodeControl=true]::menu-indicator { image: none; width: 0; }
 QPushButton:hover, QToolButton:hover { background: %7; }
 QPushButton:disabled, QCheckBox:disabled { color: %6; }
-QPushButton:focus, QToolButton:focus, QComboBox:focus, QLineEdit:focus, QDoubleSpinBox:focus {
+QPushButton[keyboardFocus=true], QToolButton[keyboardFocus=true], QComboBox[keyboardFocus=true], QLineEdit[keyboardFocus=true], QDoubleSpinBox[keyboardFocus=true] {
     border: 1px solid %8;
 }
 QListWidget, QTreeWidget, QPlainTextEdit, QScrollArea { border: 1px solid transparent; }
