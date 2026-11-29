@@ -62,7 +62,10 @@
 - [x] Phase 3-2 Windows 빌드·실행, 활성 출력 2개·입력 1개, 기본 장치 우선 및 장치별 APO 슬롯·전역 미설치 표시 확인
 - [x] Phase 3-2 Windows 60초 유휴 측정 (한 코어 기준 CPU 0%, Working Set 19.27 → 19.23 MiB, Private Bytes 2.65 → 2.59 MiB)
 - [x] Phase 3-3 Endpoint ID 기반 적용 대상 저장 및 읽기 전용 Dry-run 판단 구현
-- [ ] Phase 3-3 Windows 빌드·설정 재로드·재연결·설치 환경 Dry-run 확인
+- [x] Phase 3-3 Windows 빌드·실행, 적용 대상 지정·해제, Manager 재시작 후 설정 재로드, APO 미설치 판단 및 최근 이벤트 확인
+- [ ] Phase 3-3 실제 장치 재연결, APO 설치 환경 Dry-run 및 장시간 자원 측정
+- [x] Phase 3-4 수동 슬롯 복구 Helper, 사용자 승인, 트레이 결과 표시 및 모의 원상복구 테스트
+- [ ] Phase 3-4 Windows 빌드·UAC·실제 슬롯 복구 및 원상복구 검증 (별도 승인과 격리 환경 필요)
 - [ ] Windows 단일 인스턴스 및 COM 정상 종료 검증
 - [ ] 자동 실행
 - [ ] Windows에서 장치 변경 감지 및 APO 읽기 전용 표시 확인

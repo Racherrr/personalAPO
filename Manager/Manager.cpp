@@ -1,5 +1,7 @@
 #include "AudioStatus.h"
 #include "TargetSettings.h"
+#include "RecoveryIdentity.h"
+#include "SlotRepair.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -20,6 +22,7 @@ constexpr wchar_t WindowClass[] = L"personalAPO.Manager.Window";
 constexpr wchar_t MutexName[] = L"Local\\personalAPO.Manager.26D005DD-813D-4DEB-A7D8-11B8723E595E";
 constexpr UINT AudioMessage = WM_APP + 1;
 constexpr UINT TrayMessage = WM_APP + 2;
+constexpr UINT RecoveryFinishedMessage = WM_APP + 3;
 constexpr UINT TrayId = 1;
 constexpr UINT_PTR AudioTimer = 1;
 constexpr UINT_PTR RecoveryTimer = 2;
@@ -28,7 +31,7 @@ constexpr UINT MergeIntervalMs = 250;
 constexpr size_t LogLimit = 32;
 
 enum Change : unsigned { Added = 1, Removed = 2, State = 4, Default = 8, Property = 16 };
-enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit };
+enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit, ManualRecovery };
 
 class Notifications final : public IMMNotificationClient
 {
@@ -183,6 +186,9 @@ private:
         }
         switch (message)
         {
+        case RecoveryFinishedMessage:
+            finishRepair();
+            return 0;
         case AudioMessage:
             if (notifications_ && !SetTimer(window_, AudioTimer, MergeIntervalMs, nullptr)) processChanges();
             return 0;
@@ -268,6 +274,7 @@ private:
         AppendMenuW(menu, MF_STRING, Refresh, L"상태 새로 고침");
         AppendMenuW(menu, MF_STRING, ShowLog, L"최근 이벤트");
         const auto choices = appendTargetMenu(menu);
+        AppendMenuW(menu, MF_STRING | (recoveryProcess_ ? MF_GRAYED : 0), ManualRecovery, L"복구 후보 확인 및 수동 복구");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, Quit, L"종료");
         POINT point{};
@@ -282,6 +289,7 @@ private:
         if (command == ShowStatus) showStatus();
         else if (command == Refresh)
         {
+            if (!recoveryWait_) finishRepair();
             if (!notifications_) startNotifications();
             refreshStatus(L"수동 상태 확인");
             showStatus();
@@ -292,6 +300,7 @@ private:
             for (const auto& line : log_) text += line + L"\n";
             MessageBoxW(window_, text.c_str(), L"personalAPO Manager - 최근 이벤트", MB_OK);
         }
+        else if (command == ManualRecovery) showRecoveryMenu(point);
         else if (command == Quit) PostMessageW(window_, WM_CLOSE, 0, 0);
         else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
             toggleTarget(choices[command - FirstTargetCommand]);
@@ -301,6 +310,11 @@ private:
     {
         using namespace manager;
         std::vector<Target> choices;
+        if (recoveryProcess_)
+        {
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"APO 적용 대상 (복구 진행 중)");
+            return choices;
+        }
         if (!settings_.loaded())
         {
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"APO 적용 대상 (설정 읽기 실패)");
@@ -325,7 +339,8 @@ private:
         };
         for (const auto direction : {Direction::output, Direction::input})
             for (const auto& device : devicesFor(latest_, direction).active)
-                add({direction, device.id}, device.name.empty() ? L"이름 미확인" : device.name);
+                add({direction, device.id,
+                    latest_.registration == Registration::present ? device.observedSlots : 0}, device.name.empty() ? L"이름 미확인" : device.name);
         for (const auto& target : targets_)
             if (std::find(choices.begin(), choices.end(), target) == choices.end())
                 add(target, L"활성 목록에 없음");
@@ -340,6 +355,7 @@ private:
 
     void toggleTarget(const manager::Target& target)
     {
+        if (recoveryProcess_) return;
         auto next = targets_;
         const auto existing = std::find(next.begin(), next.end(), target);
         const bool enabling = existing == next.end();
@@ -354,6 +370,146 @@ private:
         }
         targets_ = std::move(next);
         refreshStatus(enabling ? L"APO 적용 의도 저장" : L"APO 적용 의도 해제");
+    }
+
+    void showRecoveryMenu(POINT point)
+    {
+        using namespace manager;
+        if (recoveryProcess_) return;
+        std::vector<Target> candidates;
+        const HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        for (const auto& entry : assessments_)
+        {
+            if (!entry.shown || entry.shown->state != DryRunState::candidate) continue;
+            const auto& records = devicesFor(latest_, entry.target.direction).active;
+            const auto endpoint = std::find_if(records.begin(), records.end(), [&](const auto& device) {
+                return device.id == entry.target.id;
+            });
+            const auto caption = std::wstring(directionLabel(entry.target.direction)) + L" " +
+                (endpoint == records.end() || endpoint->name.empty() ? entry.target.id : endpoint->name) +
+                L" · " + describeDecision(*entry.shown);
+            if (AppendMenuW(menu, MF_STRING, FirstTargetCommand + candidates.size(), caption.c_str()))
+                candidates.push_back(entry.target);
+        }
+        if (candidates.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"확인된 복구 후보 없음");
+        SetForegroundWindow(window_);
+        const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            point.x, point.y, 0, window_, nullptr);
+        DestroyMenu(menu);
+        if (window_ && command >= FirstTargetCommand && command - FirstTargetCommand < candidates.size())
+            startRepair(candidates[command - FirstTargetCommand]);
+    }
+
+    void repairMessage(const wchar_t* message)
+    {
+        log(message);
+        MessageBoxW(window_, message, AppName, MB_OK | MB_ICONINFORMATION);
+    }
+
+    void startRepair(const manager::Target& target)
+    {
+        using namespace manager;
+        if (recoveryProcess_) return;
+        const auto assessment = std::find_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
+            return entry.target == target;
+        });
+        if (assessment == assessments_.end() || !assessment->shown ||
+            assessment->shown->state != DryRunState::candidate || assessment->shown->faults != SlotMissing)
+        {
+            repairMessage(L"슬롯만 누락된 복구 후보가 아닙니다. 설정 파일과 최근 상태를 확인하십시오.");
+            return;
+        }
+        if (!knownMode(target.observedSlots, target.direction == Direction::input))
+        {
+            repairMessage(L"이전에 확인한 설치 모드가 없어 복구를 중단했습니다.");
+            return;
+        }
+        const auto message = target.id + L"\n" + describeDecision(*assessment->shown) +
+            L"\n\n이 장치의 APO 슬롯만 복구하시겠습니까?";
+        if (MessageBoxW(window_, message.c_str(), AppName, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
+        {
+            log(L"수동 복구 취소");
+            return;
+        }
+        if (!window_) return;
+
+        wchar_t executable[32768]{};
+        const auto length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+        const auto sid = recoveryUserSid();
+        if (!length || length >= ARRAYSIZE(executable) || sid.empty() ||
+            target.id.find_first_of(L"\"\\") != std::wstring::npos)
+        {
+            repairMessage(L"복구 Helper 실행 경로나 요청을 확인할 수 없습니다.");
+            return;
+        }
+        const std::wstring module(executable, length);
+        const auto path = module.substr(0, module.find_last_of(L'\\') + 1) + L"PersonalApoRecovery.exe";
+        const auto args = std::wstring(L"restore-slots ") +
+            (target.direction == Direction::input ? L"input " : L"output ") + L"\"" + target.id +
+            L"\" " + sid;
+        SHELLEXECUTEINFOW launch{};
+        launch.cbSize = sizeof(launch);
+        launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        launch.hwnd = window_;
+        launch.lpVerb = L"runas";
+        launch.lpFile = path.c_str();
+        launch.lpParameters = args.c_str();
+        launch.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&launch) || !launch.hProcess)
+        {
+            repairMessage(GetLastError() == ERROR_CANCELLED ? L"관리자 승인 취소" : L"복구 Helper 실행 실패");
+            return;
+        }
+        if (!window_)
+        {
+            CloseHandle(launch.hProcess);
+            return;
+        }
+        recoveryProcess_ = launch.hProcess;
+        if (!RegisterWaitForSingleObject(&recoveryWait_, recoveryProcess_, recoveryDone, window_,
+                INFINITE, WT_EXECUTEONLYONCE))
+            repairMessage(L"복구 결과 알림을 등록하지 못했습니다. 상태 새로 고침에서 확인하십시오.");
+    }
+
+    static void CALLBACK recoveryDone(void* context, BOOLEAN)
+    {
+        PostMessageW(static_cast<HWND>(context), RecoveryFinishedMessage, 0, 0);
+    }
+
+    void closeRecoveryHandles()
+    {
+        if (recoveryWait_) UnregisterWaitEx(std::exchange(recoveryWait_, nullptr), INVALID_HANDLE_VALUE);
+        if (recoveryProcess_) CloseHandle(std::exchange(recoveryProcess_, nullptr));
+    }
+
+    void finishRepair()
+    {
+        if (!recoveryProcess_ || WaitForSingleObject(recoveryProcess_, 0) != WAIT_OBJECT_0) return;
+        DWORD code{};
+        const bool gotResult = GetExitCodeProcess(recoveryProcess_, &code) != FALSE;
+        closeRecoveryHandles();
+        const wchar_t* message = L"복구 결과를 확인할 수 없습니다.";
+        if (gotResult)
+        {
+            using manager::RepairResult;
+            switch (static_cast<RepairResult>(code))
+            {
+            case RepairResult::success: message = L"APO 슬롯 복구 확인. 실제 음향 처리는 미검증입니다."; break;
+            case RepairResult::cancelled: message = L"수동 복구 취소."; break;
+            case RepairResult::busy: message = L"다른 복구 요청이 진행 중입니다."; break;
+            case RepairResult::notSelected: message = L"동일 계정의 적용 대상 설정을 확인할 수 없습니다."; break;
+            case RepairResult::inactive: message = L"활성 장치 또는 장치 방향을 확인할 수 없습니다."; break;
+            case RepairResult::prerequisites: message = L"APO 전역 등록, 설정 파일 또는 장치 설치 기록을 확인할 수 없습니다."; break;
+            case RepairResult::unclearMode: message = L"이전 설치 모드를 확인할 수 없습니다."; break;
+            case RepairResult::conflictingSlot: message = L"슬롯 충돌, 처리 모드 또는 쓰기 권한 문제로 복구를 시작하지 못했습니다."; break;
+            case RepairResult::rolledBack: message = L"복구 실패. 변경 대상 슬롯을 원상복구했습니다."; break;
+            case RepairResult::rollbackFailed: message = L"복구 실패. 슬롯 원상복구를 확인할 수 없습니다."; break;
+            default: break;
+            }
+        }
+        refreshStatus({});
+        repairMessage(message);
     }
 
     void startNotifications()
@@ -377,6 +533,7 @@ private:
 
     void stopNotifications()
     {
+        closeRecoveryHandles();
         KillTimer(window_, AudioTimer);
         KillTimer(window_, RecoveryTimer);
         if (notifications_)
@@ -500,6 +657,8 @@ private:
         log_.push_back(time + text);
     }
 
+    HANDLE recoveryProcess_{};
+    HANDLE recoveryWait_{};
     HWND window_{};
     UINT taskbarCreated_{};
     ComPtr<IMMDeviceEnumerator> enumerator_;

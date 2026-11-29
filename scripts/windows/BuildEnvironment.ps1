@@ -174,7 +174,7 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     if ($vswhere) {
         $vsArgs = @('-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.Component.MSBuild',
             'Microsoft.VisualStudio.Component.VC.Tools.x86.x64')
-        if ($Target -ne 'Manager') { $vsArgs += 'Microsoft.VisualStudio.Component.VC.ATL' }
+        if ($Target -notin 'Manager','RecoveryHelper') { $vsArgs += 'Microsoft.VisualStudio.Component.VC.ATL' }
         $vsArgs += @('-property','installationPath')
         $vs = & $vswhere @vsArgs | Select-Object -First 1
         if ($vs) {
@@ -183,7 +183,7 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
             $toolset = Get-ChildItem -LiteralPath "$vs\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -match '^14\.(3[0-9]|4[0-9])\.' -and
                     (Test-Files $_.FullName @('bin\Hostx64\x64\cl.exe','bin\Hostx64\x64\link.exe')) -and
-                    ($Target -eq 'Manager' -or (Test-Files $_.FullName @('atlmfc\lib\x64\atls.lib'))) } |
+                    ($Target -in 'Manager','RecoveryHelper' -or (Test-Files $_.FullName @('atlmfc\lib\x64\atls.lib'))) } |
                 Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
         }
     }
@@ -191,13 +191,17 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
     if (!$kits) { $kits = "$programFiles86\Windows Kits\10" }
     $sdkHeaders = @('um\Windows.h','ucrt\stdio.h')
     $sdkLibraries = @('ucrt\x64\ucrt.lib')
-    if ($Target -eq 'Manager') {
+    if ($Target -in 'Manager','RecoveryHelper') {
         $sdkHeaders += @('um\mmdeviceapi.h','winrt\wrl\client.h')
         $sdkLibraries += @('um\x64\Ole32.Lib','um\x64\Shell32.Lib','um\x64\AdvAPI32.Lib','um\x64\User32.Lib')
     } else {
         $sdkHeaders += @('um\audioenginebaseapo.h','um\BaseAudioProcessingObject.h')
         $sdkLibraries += @('um\x64\AudioBaseProcessingObject.lib','um\x64\audiomediatypecrt.lib',
             'um\x64\audioeng.lib','um\x64\wmcodecdspuuid.lib')
+    }
+    if ($Target -eq 'RecoveryHelper') {
+        $sdkHeaders += 'um\ktmw32.h'
+        $sdkLibraries += 'um\x64\KtmW32.Lib'
     }
     $sdk = Get-ChildItem -LiteralPath (Join-Path $kits 'Include') -Directory -ErrorAction SilentlyContinue |
         Where-Object {
@@ -213,7 +217,7 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
         [pscustomobject]@{ Id='vs'; Name='VS 2022 Build Tools / MSBuild / VsDevCmd / MSVC v143 x64'; Path=$(if ($vsReady) { "$msbuild | $($toolset.Name)" }); Mode='승인 후 자동 (관리자 권한)' }
         [pscustomobject]@{ Id='sdk'; Name="Windows SDK 10.0 x64 ($Target, 요청 버전: $SdkVersion)"; Path=$sdk.FullName; Mode='수동 (기존 SDK 재사용)' }
     )
-    if ($Target -eq 'Manager') {
+    if ($Target -in 'Manager','RecoveryHelper') {
         return [pscustomobject]@{ Checks=$rows; DevCmd=$devCmd; MSBuild=$msbuild; Toolset=$toolset.Name; Sdk=$sdk.Name }
     }
     $nativePaths = @{}

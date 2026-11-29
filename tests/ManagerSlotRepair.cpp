@@ -1,0 +1,78 @@
+#include "../Manager/SlotRepair.h"
+
+#include <cstdlib>
+#include <initializer_list>
+
+using manager::RepairResult;
+
+namespace
+{
+void require(bool condition)
+{
+    if (!condition) std::abort();
+}
+
+struct MockRegistry
+{
+    unsigned live{}, staged{}, writes{};
+    bool failWrite{}, failVerify{}, failCommit{}, failRollback{}, failPostCheck{}, failRestore{};
+
+    bool backup(unsigned) { return live == 0; }
+    bool write(unsigned mask)
+    {
+        ++writes;
+        staged = failWrite ? mask & 1U : mask;
+        return !failWrite;
+    }
+    bool verify(unsigned mask) const { return staged == mask && !failVerify; }
+    bool commit()
+    {
+        if (failCommit) return false;
+        live = staged;
+        return true;
+    }
+    bool rollback()
+    {
+        if (failRollback) return false;
+        staged = live;
+        return true;
+    }
+    bool verifyCommitted(unsigned mask) const { return live == mask && !failPostCheck; }
+    bool restoreCommitted(unsigned mask)
+    {
+        if (failRestore || live != mask) return false;
+        live = 0;
+        return true;
+    }
+};
+}
+
+int main()
+{
+    using manager::knownMode;
+    using manager::repairSlots;
+    static_assert(knownMode(1, true) && knownMode(12, false) && knownMode(20, false));
+    static_assert(!knownMode(4, true) && !knownMode(4, false) && !knownMode(128, false));
+    MockRegistry success;
+    require(repairSlots(success, 3) == RepairResult::success && success.live == 3);
+
+    MockRegistry conflict;
+    conflict.live = 8;
+    require(repairSlots(conflict, 3) == RepairResult::conflictingSlot && !conflict.writes && conflict.live == 8);
+
+    for (auto fault : {&MockRegistry::failWrite, &MockRegistry::failVerify, &MockRegistry::failCommit,
+            &MockRegistry::failPostCheck})
+    {
+        MockRegistry mock;
+        mock.*fault = true;
+        require(repairSlots(mock, 3) == RepairResult::rolledBack && mock.live == 0);
+    }
+
+    MockRegistry failedRollback;
+    failedRollback.failWrite = failedRollback.failRollback = true;
+    require(repairSlots(failedRollback, 3) == RepairResult::rollbackFailed);
+
+    MockRegistry failedRestore;
+    failedRestore.failPostCheck = failedRestore.failRestore = true;
+    require(repairSlots(failedRestore, 3) == RepairResult::rollbackFailed && failedRestore.live == 3);
+}

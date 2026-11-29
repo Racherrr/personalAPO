@@ -48,6 +48,8 @@
     <ClInclude Include="AudioStatus.h" />
     <ClInclude Include="DeviceState.h" />
     <ClInclude Include="Recovery.h" />
+    <ClInclude Include="RecoveryIdentity.h" />
+    <ClInclude Include="SlotRepair.h" />
     <ClInclude Include="TargetSettings.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

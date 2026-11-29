@@ -11,6 +11,7 @@ struct Target
 {
     Direction direction;
     std::wstring id;
+    unsigned observedSlots{};
     bool operator==(const Target& other) const { return direction == other.direction && id == other.id; }
 };
 constexpr size_t TargetLimit = 64;

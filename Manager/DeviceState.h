@@ -15,6 +15,7 @@ struct Endpoint
     std::wstring id;
     std::wstring name;
     Presence apoBinding;
+    unsigned observedSlots{};
 };
 
 struct EndpointList

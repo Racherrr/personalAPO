@@ -4,6 +4,7 @@
 #include <knownfolders.h>
 
 #include "TargetSettings.h"
+#include "SlotRepair.h"
 
 #include <algorithm>
 #include <fstream>
@@ -13,7 +14,8 @@
 
 namespace
 {
-constexpr wchar_t Header[] = L"personalAPO-targets-v1";
+constexpr wchar_t Header[] = L"personalAPO-targets-v2";
+constexpr wchar_t LegacyHeader[] = L"personalAPO-targets-v1";
 
 bool validId(const std::wstring& id)
 {
@@ -39,7 +41,7 @@ bool manager::TargetSettings::load(std::vector<Target>& targets)
     }
     std::ifstream file(file_, std::ios::binary | std::ios::ate);
     const auto length = static_cast<std::streamoff>(file.tellg());
-    constexpr size_t MaximumBytes = (TargetLimit * (EndpointIdLimit + 3) + 64) * sizeof(wchar_t);
+    constexpr size_t MaximumBytes = (TargetLimit * (EndpointIdLimit + 7) + 64) * sizeof(wchar_t);
     if (length <= 0 || length > static_cast<std::streamoff>(MaximumBytes) || length % static_cast<std::streamoff>(sizeof(wchar_t)) != 0)
         return false;
     std::wstring contents(static_cast<size_t>(length) / sizeof(wchar_t), L'\0');
@@ -48,13 +50,25 @@ bool manager::TargetSettings::load(std::vector<Target>& targets)
 
     std::wistringstream lines(contents);
     std::wstring line;
-    if (!std::getline(lines, line) || line != Header) return false;
+    if (!std::getline(lines, line) || (line != Header && line != LegacyHeader)) return false;
+    const bool legacy = line == LegacyHeader;
     std::vector<Target> read;
     while (std::getline(lines, line))
     {
         if (read.size() == TargetLimit || line.size() < 3 || line[1] != L'\t' ||
             (line[0] != L'I' && line[0] != L'O')) return false;
         Target target{line[0] == L'I' ? Direction::input : Direction::output, line.substr(2)};
+        if (!legacy)
+        {
+            const auto split = target.id.rfind(L'\t');
+            if (split == std::wstring::npos || split + 3 != target.id.size()) return false;
+            for (size_t i = split + 1; i < target.id.size(); ++i)
+            {
+                if (target.id[i] < L'0' || target.id[i] > L'9') return false;
+                target.observedSlots = target.observedSlots * 10 + static_cast<unsigned>(target.id[i] - L'0');
+            }
+            target.id.resize(split);
+        }
         if (!validId(target.id) || std::find(read.begin(), read.end(), target) != read.end()) return false;
         read.push_back(std::move(target));
     }
@@ -69,8 +83,10 @@ bool manager::TargetSettings::save(const std::vector<Target>& targets) const
     std::wstring data = std::wstring(Header) + L'\n';
     for (const auto& target : targets)
     {
-        if (!validId(target.id)) return false;
-        data += (target.direction == Direction::input ? L"I\t" : L"O\t") + target.id + L'\n';
+        if (!validId(target.id) || (target.observedSlots &&
+            !knownMode(target.observedSlots, target.direction == Direction::input))) return false;
+        data += (target.direction == Direction::input ? L"I\t" : L"O\t") + target.id + L'\t' +
+            (target.observedSlots < 10 ? L"0" : L"") + std::to_wstring(target.observedSlots) + L'\n';
     }
     std::error_code error;
     std::filesystem::create_directories(file_.parent_path(), error);

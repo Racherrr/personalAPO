@@ -1,6 +1,7 @@
 // Instantiate SDK property keys in this translation unit.
 #include <initguid.h>
 #include "AudioStatus.h"
+#include "SlotRepair.h"
 
 #include "../helpers/RegistryHelper.h"
 
@@ -43,10 +44,11 @@ std::wstring guidText(const GUID& guid)
     return buffer;
 }
 
-Presence checkKey(const std::wstring& path)
+Presence checkKey(const std::wstring& path, bool machineOnly)
 {
     HKEY key{};
-    const auto result = RegOpenKeyExW(HKEY_CLASSES_ROOT, path.c_str(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
+    const auto result = RegOpenKeyExW(machineOnly ? HKEY_LOCAL_MACHINE : HKEY_CLASSES_ROOT,
+        (machineOnly ? L"SOFTWARE\\Classes\\" + path : path).c_str(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
     if (key) RegCloseKey(key);
     return presence(result);
 }
@@ -101,39 +103,64 @@ std::wstring deviceId(IMMDevice* device, HRESULT& result)
     return SUCCEEDED(result) && value ? value : L"";
 }
 
-// DeviceAPOInfo.cpp uses the same endpoint GUID property and legacy/modern FX slots.
-Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow)
+}
+
+std::wstring manager::endpointRegistryPath(IMMDevice* device, Direction direction)
 {
-    const auto endpointText = readDeviceProperty(device, PKEY_AudioEndpoint_GUID);
-    GUID endpointGuid{};
-    if (endpointText.empty() || FAILED(IIDFromString(endpointText.c_str(), &endpointGuid))) return Presence::unknown;
-    const std::wstring path = std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\")
-        + (flow == eCapture ? L"Capture\\" : L"Render\\") + guidText(endpointGuid) + L"\\FxProperties";
+    const auto text = readDeviceProperty(device, PKEY_AudioEndpoint_GUID);
+    GUID guid{};
+    if (text.empty() || FAILED(IIDFromString(text.c_str(), &guid))) return {};
+    return std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\")
+        + (direction == Direction::input ? L"Capture\\" : L"Render\\") + guidText(guid);
+}
+
+std::wstring manager::fxValueName(unsigned index)
+{
+    return L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}," + std::to_wstring(FxSlots[index]);
+}
+
+std::wstring manager::apoSlotGuid(unsigned index)
+{
+    return guidText(index == 0 || index == 2 ? EQUALIZERAPO_PRE_MIX_GUID : EQUALIZERAPO_POST_MIX_GUID);
+}
+
+namespace
+{
+Presence checkEndpointBinding(IMMDevice* device, EDataFlow flow, unsigned& observed)
+{
+    using namespace manager;
+    const auto direction = flow == eCapture ? Direction::input : Direction::output;
+    const auto path = endpointRegistryPath(device, direction);
+    if (path.empty()) return Presence::unknown;
     HKEY handle{};
-    const auto opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &handle);
+    const auto opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, (path + L"\\FxProperties").c_str(),
+        0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &handle);
     const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> key(handle, RegCloseKey);
     if (opened != ERROR_SUCCESS) return presence(opened);
-    constexpr int slots[]{1,2,5,6,7,13,14,15};
-    static const auto pre = guidText(EQUALIZERAPO_PRE_MIX_GUID);
-    static const auto post = guidText(EQUALIZERAPO_POST_MIX_GUID);
-    bool unknown = false;
-    for (int slot : slots)
+    const auto pre = apoSlotGuid(0);
+    const auto post = apoSlotGuid(1);
+    bool unknown = false, found = false, ambiguous = false;
+    unsigned mask = 0;
+    for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
     {
-        const std::wstring name = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}," + std::to_wstring(slot);
+        DWORD type{}, size{};
         wchar_t buffer[1024]{};
-        DWORD size = sizeof(buffer);
-        const auto result = RegGetValueW(key.get(), nullptr, name.c_str(),
-            RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, nullptr, buffer, &size);
+        size = sizeof(buffer);
+        const auto result = RegGetValueW(key.get(), nullptr, fxValueName(i).c_str(),
+            RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, &type, buffer, &size);
         if (presence(result) == Presence::unknown) unknown = true;
         if (result != ERROR_SUCCESS) continue;
         const auto end = buffer + size / sizeof(wchar_t);
         for (const wchar_t* value = buffer; value < end && *value; value += wcslen(value) + 1)
         {
-            if (_wcsicmp(value, pre.c_str()) == 0 || _wcsicmp(value, post.c_str()) == 0)
-                return Presence::found;
+            if (_wcsicmp(value, pre.c_str()) && _wcsicmp(value, post.c_str())) continue;
+            found = true;
+            if (i >= 5 || type != REG_SZ || _wcsicmp(value, apoSlotGuid(i).c_str())) ambiguous = true;
+            else mask |= 1U << i;
         }
     }
-    return unknown ? Presence::unknown : Presence::missing;
+    if (!unknown && !ambiguous && knownMode(mask, direction == Direction::input)) observed = mask;
+    return found ? Presence::found : (unknown ? Presence::unknown : Presence::missing);
 }
 
 std::wstring configStatus(Presence& state)
@@ -216,7 +243,9 @@ manager::EndpointList readEndpoints(IMMDeviceEnumerator& enumerator, EDataFlow f
         auto name = readDeviceProperty(device.Get(), PKEY_Device_FriendlyName, &error);
         if (name.empty()) note(context + L" PKEY_Device_FriendlyName: " + error);
         if (!defaultId.empty() && id == defaultId) list.defaultId = id;
-        list.active.push_back({std::move(id), std::move(name), checkEndpointBinding(device.Get(), flow)});
+        unsigned observed{};
+        const auto binding = checkEndpointBinding(device.Get(), flow, observed);
+        list.active.push_back({std::move(id), std::move(name), binding, observed});
     }
     return list;
 }
@@ -241,7 +270,7 @@ void appendEndpoints(std::wstring& text, const manager::EndpointList& list, cons
 }
 }
 
-manager::AudioStatus manager::readAudioStatus(IMMDeviceEnumerator* enumerator)
+manager::AudioStatus manager::readAudioStatus(IMMDeviceEnumerator* enumerator, bool machineOnly)
 {
     AudioStatus snapshot;
     auto& text = snapshot.registrationAndConfig;
@@ -264,8 +293,8 @@ manager::AudioStatus manager::readAudioStatus(IMMDeviceEnumerator* enumerator)
     const auto appendRegistration = [&](const wchar_t* name, const GUID& guid)
     {
         const auto id = guidText(guid);
-        const auto apo = checkKey(L"AudioEngine\\AudioProcessingObjects\\" + id);
-        const auto com = checkKey(L"CLSID\\" + id + L"\\InprocServer32");
+        const auto apo = checkKey(L"AudioEngine\\AudioProcessingObjects\\" + id, machineOnly);
+        const auto com = checkKey(L"CLSID\\" + id + L"\\InprocServer32", machineOnly);
         registrations += (apo == Presence::found ? 1U : 0U) + (com == Presence::found ? 1U : 0U);
         registrationUnknown = registrationUnknown || apo == Presence::unknown || com == Presence::unknown;
         text += std::wstring(L"\n") + name + L" APO 키: " + label(apo) + L" / COM 서버 키: " + label(com);
