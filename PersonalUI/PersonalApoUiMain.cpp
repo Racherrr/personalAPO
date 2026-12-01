@@ -597,11 +597,11 @@ public:
         buttons->setSpacing(0);
         auto* minimize = captionButton(ui::Glyph::minimize, u"최소화"_s, [this] { showMinimized(); });
         maximize_ = captionButton(ui::Glyph::maximize, u"최대화"_s, [this] { toggleMaximize(); });
-        auto* close = captionButton(ui::Glyph::close, u"닫기"_s, [this] { this->close(); });
-        close->setObjectName("captionClose");
+        auto* closeButton = captionButton(ui::Glyph::close, u"닫기"_s, [this] { this->close(); });
+        closeButton->setObjectName("captionClose");
         buttons->addWidget(minimize);
         buttons->addWidget(maximize_);
-        buttons->addWidget(close);
+        buttons->addWidget(closeButton);
         nav->addWidget(controls);
 #endif
         body->addWidget(header);
@@ -649,7 +649,7 @@ public:
                     {
                         if (pendingRefresh_) refreshDevices();
                         if (!pendingApplies_.isEmpty()) applyTimer_.start();
-                        else if (closeAfterApply_ && !applyInFlight_) close();
+                        else if (closeAfterApply_ && !applyInFlight_) this->close();
                     }
                 });
         });
