@@ -35,7 +35,8 @@ public:
             {
                 if (qobject_cast<QAbstractItemView*>(widget)) break;
                 if (qobject_cast<QAbstractSpinBox*>(widget) || qobject_cast<QComboBox*>(widget) ||
-                    (qobject_cast<QAbstractSlider*>(widget) && !qobject_cast<QScrollBar*>(widget)))
+                    (qobject_cast<QAbstractSlider*>(widget) && !qobject_cast<QScrollBar*>(widget)) ||
+                    (widget->property("personalApoPlot").toBool() && !static_cast<QWheelEvent*>(event)->modifiers().testFlag(Qt::ControlModifier)))
                 {
                     auto* wheel = static_cast<QWheelEvent*>(event);
                     for (auto* parent = widget->parentWidget(); parent; parent = parent->parentWidget())
@@ -272,20 +273,22 @@ void ui::applyTheme(QWidget& window, bool dark)
     palette.setColor(QPalette::Highlight, QColor(c.selection));
     palette.setColor(QPalette::Accent, QColor(c.accent));
     QApplication::setPalette(palette);
-    window.setStyleSheet(QStringLiteral(R"(
-QMainWindow, QStackedWidget { background: %1; color: %5; }
+    qApp->setStyleSheet(QStringLiteral(R"(
+QMainWindow, QStackedWidget, QDialog, QMessageBox { background: %1; color: %5; }
+QToolTip { background: %3; color: %5; border: 1px solid %4; padding: 5px; }
 #surface, #sidebar { background: %2; }
 #surface { border-bottom: 1px solid %4; }
 #sidebar { border-right: 1px solid %4; }
-#nodeContainer { background: %2; border: 1px solid %4; border-radius: 14px; }
+#nodeContainer { background: transparent; border: none; }
 QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: %7; color: %8; }
-#node { background: %3; border: 1px solid %4; border-radius: 14px; }
+#node { background: %3; border: 1px solid %4; border-radius: 10px; }
 QLabel[heading=true] { font-size: 11pt; font-weight: 600; }
 QLabel[muted=true] { color: %6; }
 QPushButton, QComboBox, QLineEdit, QDoubleSpinBox {
     padding: 4px 10px; min-height: 21px; border: 1px solid %4; border-radius: 9px; background: %3; color: %5;
 }
 QToolButton { border: 1px solid transparent; border-radius: 9px; padding: 3px 6px; }
+QToolButton#presetAction { min-width: 30px; min-height: 30px; padding: 0; border: 1px solid %4; border-radius: 7px; }
 QToolButton[nodeControl=true] { padding: 2px; min-width: 22px; min-height: 22px; }
 QToolButton#nodeHelp:hover, QToolButton#nodeHelp:pressed { background: transparent; }
 QToolButton[nodeControl=true]::menu-indicator { image: none; width: 0; }

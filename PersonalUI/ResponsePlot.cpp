@@ -87,6 +87,8 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing);
     const auto plot = axes();
     if (plot.width() <= 0 || plot.height() <= 0) return;
+    painter.fillRect(plot, palette().color(QPalette::Base));
+    const auto grid = palette().color(QPalette::Mid);
     std::array<QPointF, 201> response{};
     std::array<double, 201> individual{};
     GainIterator graphicCurve(points);
@@ -113,7 +115,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     const auto y = [&](double db) { return location(20, db).y(); };
     for (int hz : {20, 100, 1000, 10000, 20000})
     {
-        painter.setPen(palette().color(QPalette::Mid));
+        painter.setPen(grid);
         painter.drawLine(QPointF(x(hz), plot.top()), QPointF(x(hz), plot.bottom()));
         painter.setPen(palette().text().color());
         painter.drawText(QPointF(x(hz) - 13, plot.bottom() + 18),
@@ -129,7 +131,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
 
     QPainterPath curve(location(response[0].x(), response[0].y()));
     for (size_t i = 1; i < response.size(); ++i) curve.lineTo(location(response[i].x(), response[i].y()));
-    painter.setPen(QPen(palette().color(QPalette::Accent), 2));
+    painter.setPen(QPen(palette().color(QPalette::Accent), 2.25));
     painter.drawPath(curve);
     if (selectedSection >= 0)
     {
@@ -137,7 +139,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         for (size_t i = 1; i < response.size(); ++i) single.lineTo(location(response[i].x(), individual[i]));
         painter.setPen(QPen(palette().color(QPalette::Text), 1.2, Qt::DashLine));
         painter.drawPath(single);
-        painter.setPen(QPen(palette().color(QPalette::Accent), 2));
+        painter.setPen(QPen(palette().color(QPalette::Accent), 2.25));
     }
     painter.setBrush(palette().base());
     for (int row = 0; row < filters_.size(); ++row)

@@ -10,6 +10,10 @@
 #include "Manager/UiMessage.h"
 
 #include <QApplication>
+#include <QAbstractSpinBox>
+#include <QTextEdit>
+#include <QKeyEvent>
+#include <QScreen>
 #include <QFutureWatcher>
 #include <QPromise>
 #include <QThreadPool>
@@ -270,6 +274,7 @@ public:
         auto initial = readJson(documentPath_);
         writable_ = !QFile::exists(documentPath_) || (initial.isObject() && initial.object().value("version").toInt() == 1);
         data_ = initial.object();
+        if (writable_ && ui::migrateLegacyVst(data_)) save();
         const bool seedDeviceDefaults = writable_ && !QFile::exists(documentPath_);
         if (writable_ && !data_.value("bundlePresetsAdded").toBool())
         {
@@ -285,7 +290,14 @@ public:
         setWindowTitle("personalAPO");
         resize(1220, 730);
         restoreGeometry(QByteArray::fromBase64(data_.value("geometry").toString().toLatin1()));
-        setMinimumSize(900, 560);
+        setMinimumSize(880, 560);
+        if (data_.value("layoutRevision").toInt() < 2 && !isMaximized())
+        {
+            const auto* display = screen();
+            const int target = display ? qMin(1160, display->availableGeometry().width()) : 1160;
+            resize(qMax(width(), target), height());
+        }
+        data_["layoutRevision"] = 2;
 
         auto* central = new QWidget;
         auto* body = new QVBoxLayout(central);
@@ -417,6 +429,33 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override
     {
+        if (event->type() == QEvent::KeyPress && pages_ && pages_->currentIndex() == 0 &&
+            !key_.isEmpty() && !QApplication::activeModalWidget())
+        {
+            const auto* key = static_cast<QKeyEvent*>(event);
+            bool textEditor = false;
+            for (auto* focus = QApplication::focusWidget(); focus && focus != this; focus = focus->parentWidget())
+                if (qobject_cast<QLineEdit*>(focus) || qobject_cast<QAbstractSpinBox*>(focus) ||
+                    qobject_cast<QTextEdit*>(focus) || qobject_cast<QPlainTextEdit*>(focus))
+                    textEditor = true;
+            if (!textEditor)
+            {
+                const bool control = key->modifiers() == Qt::ControlModifier;
+                const bool redo = (control && key->key() == Qt::Key_Y) ||
+                    (key->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier) && key->key() == Qt::Key_Z);
+                if (redo) { step(redo_, undo_); return true; }
+                if (control && key->key() == Qt::Key_Z) { step(undo_, redo_); return true; }
+                if (control && key->key() == Qt::Key_V)
+                {
+                    const auto* clipboard = QApplication::clipboard()->mimeData();
+                    if (clipboard && clipboard->hasFormat("application/x-personalapo-node"))
+                    {
+                        pasteNode();
+                        return true;
+                    }
+                }
+            }
+        }
         if (event->type() == QEvent::MouseButtonPress) gestureUndo_ = false;
         else if (event->type() == QEvent::MouseButtonRelease && gestureUndo_) backupIdle_.start();
         return QMainWindow::eventFilter(watched, event);
@@ -491,7 +530,8 @@ private:
         right->setWidgetResizable(true);
         auto* content = new QWidget;
         details_ = new QVBoxLayout(content);
-        details_->setContentsMargins(18, 14, 18, 14);
+        details_->setContentsMargins(16, 12, 16, 12);
+        details_->setSpacing(8);
         title_ = heading({});
         registration_ = new QLabel;
         title_->setTextFormat(Qt::PlainText);
@@ -508,13 +548,8 @@ private:
 
         auto* presetRow = new QHBoxLayout;
         devicePresets_ = new QComboBox;
-        presetRow->addWidget(new QLabel(u"장치 프리셋"_s));
         presetRow->addWidget(devicePresets_, 1);
-        auto* presetActions = new QToolButton;
-        presetActions->setText(u"프리셋 작업"_s);
-        presetActions->setPopupMode(QToolButton::InstantPopup);
-        auto* presetMenu = new QMenu(presetActions);
-        presetActions->setMenu(presetMenu);
+        auto* presetMenu = new QMenu(devicePresets_);
         connect(devicePresets_, &QComboBox::activated, this, [this](int row) {
             if (devicePresets_->itemData(row).toBool()) createPreset(nodes_);
             else switchPreset(devicePresets_->itemText(row));
@@ -531,22 +566,30 @@ private:
             all[name] = preset;
             storePresets(all);
         });
-        presetRow->addWidget(presetActions);
+        const QList<QStyle::StandardPixmap> icons{QStyle::SP_FileDialogDetailedView, QStyle::SP_FileDialogNewFolder,
+            QStyle::SP_DialogYesButton, QStyle::SP_TrashIcon, QStyle::SP_DialogOpenButton,
+            QStyle::SP_BrowserReload, QStyle::SP_ArrowUp, QStyle::SP_DialogSaveButton};
+        int icon = 0;
+        for (auto* action : presetMenu->actions())
+        {
+            if (action->isSeparator()) continue;
+            auto* button = new QToolButton;
+            button->setObjectName("presetAction");
+            button->setDefaultAction(action);
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            button->setIcon(style()->standardIcon(icons.value(icon++, QStyle::SP_FileIcon)));
+            button->setToolTip(action->text());
+            button->setAccessibleName(action->text());
+            presetRow->addWidget(button);
+        }
+        devicePresets_->setMinimumHeight(32);
+        presetRow->setSpacing(4);
         details_->addLayout(presetRow);
 
         auto* general = new QWidget;
         general->setObjectName("nodeContainer");
         auto* editor = new QVBoxLayout(general);
         auto* toolbar = new QHBoxLayout;
-        auto* otherActions = new QToolButton;
-        otherActions->setIcon(ui::glyph(ui::Glyph::more));
-        otherActions->setAccessibleName(u"노드 편집 작업"_s);
-        otherActions->setPopupMode(QToolButton::InstantPopup);
-        auto* editMenu = new QMenu(otherActions);
-        otherActions->setMenu(editMenu);
-        editMenu->addAction(u"붙여넣기"_s, this, [this] { pasteNode(); });
-        editMenu->addAction(u"실행 취소"_s, this, [this] { step(undo_, redo_); });
-        editMenu->addAction(u"다시 실행"_s, this, [this] { step(redo_, undo_); });
         auto* add = new QToolButton;
         add->setText(u"+ 노드 추가"_s);
         add->setPopupMode(QToolButton::InstantPopup);
@@ -564,15 +607,14 @@ private:
                 change(next);
             });
         menu->addSeparator();
-        menu->addAction(u"설정 불러오기"_s, this, [this] { importApo(); });
+        menu->addAction(u"저장된 파일 불러오기"_s, this, [this] { importApo(); });
         add->setMenu(menu);
         toolbar->addStretch();
-        toolbar->addWidget(otherActions);
         editor->setContentsMargins(0, 0, 0, 0);
         nodePanel_ = new NodePanel;
         auto* nodeStack = new QVBoxLayout(nodePanel_);
         nodeStack->setContentsMargins(0, 0, 0, 0);
-        nodeStack->setSpacing(8);
+        nodeStack->setSpacing(6);
         nodePanel_->moved = [this](int from, int to) { moveNode(from, to); };
         editor->addWidget(nodePanel_);
         toolbar->insertWidget(0, add, 0, Qt::AlignLeft);
@@ -713,6 +755,53 @@ private:
         if (!save()) data_ = previous;
     }
 
+    void reconcileSavedEdits()
+    {
+        if (!writable_ || applyInFlight_ || !snapshot_.registrationReady) return;
+        const auto live = data_.value("liveConfig").toObject();
+        const auto expected = live.value("hash").toString().toLatin1();
+        const auto path = ui::installedConfigPath();
+        if (expected.isEmpty() || path.isEmpty() || live.value("path").toString() != path) return;
+        const auto devices = data_.value("devices").toObject();
+        const auto eligible = [&](const Endpoint& endpoint) {
+            return powered(endpoint.key) && endpoint.slot == u"연결 확인"_s &&
+                !startupReconciled_.contains(endpoint.key) && !pendingApplies_.contains(endpoint.key) &&
+                devices.value(endpoint.key).toObject().value("nodes").isArray();
+        };
+        if (std::none_of(snapshot_.devices.cbegin(), snapshot_.devices.cend(), eligible)) return;
+        const auto file = ui::readConfig(path);
+        if (!file.error.isEmpty() || ui::configHash(file.bytes) != expected) return;
+        const auto stored = ui::inspectManagedConfig(file.bytes);
+        if (!stored.managed || !stored.error.isEmpty()) return;
+        for (const auto& endpoint : snapshot_.devices)
+        {
+            if (!eligible(endpoint)) continue;
+            startupReconciled_.insert(endpoint.key);
+            const auto guid = endpoint.guid.toLower();
+            if (!stored.blocks.contains(guid)) continue;
+            const auto nodes = devices.value(endpoint.key).toObject().value("nodes").toArray();
+            const auto candidate = ui::prepareConfig(file.bytes, expected, guid, nodes, true);
+            if (!candidate.error.isEmpty())
+            {
+                liveErrors_.insert(endpoint.key, candidate.error);
+                continue;
+            }
+            const auto proposed = ui::inspectManagedConfig(candidate.bytes);
+            const auto activeCommands = [](const QByteArray& block) {
+                QByteArray commands;
+                for (const auto& line : block.split('\n'))
+                {
+                    const auto command = line.trimmed();
+                    if (!command.isEmpty() && !command.startsWith('#')) commands += command + '\n';
+                }
+                return commands;
+            };
+            if (activeCommands(stored.blocks.value(guid).commands) != activeCommands(proposed.blocks.value(guid).commands))
+                pendingApplies_.insert(endpoint.key, {true, true});
+        }
+        if (!pendingApplies_.isEmpty()) applyTimer_.start();
+    }
+
     void refreshDevices()
     {
         pendingRefresh_ = false;
@@ -721,6 +810,7 @@ private:
             watcher_.addPath(snapshotPath_);
         snapshot_ = readManager(snapshotPath_);
         recoverManagedState();
+        reconcileSavedEdits();
         const QSignalBlocker outputBlock(outputs_), inputBlock(inputs_);
         applyBundleDefaults();
         powerButtons_.clear();
@@ -791,31 +881,25 @@ private:
             devices.append({endpoint.key, (endpoint.key.startsWith("O:") ? u"출력 · "_s : u"입력 · "_s) + endpoint.name});
         programs_->refreshDevices(devices);
         diagnostics_->setPlainText(snapshot_.ready ? snapshot_.status : u"Manager 상태를 받을 수 없습니다."_s);
-        statusBar()->showMessage(snapshot_.ready ? u"Manager 상태 수신 · 초안 편집 · 실제 DSP 작동 미검증"_s
-            : u"Manager 상태 없음 · 프리셋과 환경 설정 사용 가능"_s);
+        if (!snapshot_.ready) statusBar()->showMessage(u"Manager 상태를 받을 수 없습니다."_s);
+        else statusBar()->clearMessage();
     }
 
     void openBatchDevices(const QString& selected = {})
     {
         requestManager(manager::RefreshStatus);
         const auto current = readManager(snapshotPath_);
-        if (!current.registrationReady || ui::installedDevSelectorPath().isEmpty())
-        {
-            QMessageBox::warning(this, "personalAPO", u"개발용 APO 전역 등록 및 Manager 상태를 확인하세요."_s);
-            return;
-        }
-        if (current.devices.isEmpty())
-        {
-            QMessageBox::information(this, "personalAPO", current.deviceReadIncomplete ?
-                u"장치 목록 조회에 실패했습니다. 환경 설정의 장치 진단을 확인하세요."_s :
-                u"활성 입출력 장치가 없습니다."_s);
-            return;
-        }
+        const bool canApply = current.registrationReady && !ui::installedDevSelectorPath().isEmpty();
         QDialog dialog(this);
         dialog.setWindowTitle(u"장치 APO 관리"_s);
         dialog.resize(560, 460);
         auto* layout = new QVBoxLayout(&dialog);
         layout->addWidget(new QLabel(u"체크된 장치에 APO를 설치합니다. 메인 화면 전원은 EQ 적용을 제어합니다."_s));
+        if (!canApply)
+            layout->addWidget(new QLabel(u"등록을 적용하려면 보호된 Device Selector와 전역 APO 등록이 필요합니다."_s));
+        if (current.devices.isEmpty())
+            layout->addWidget(new QLabel(current.ready && !current.deviceReadIncomplete ? u"활성 입출력 장치가 없습니다."_s :
+                u"Manager에서 장치 목록을 읽지 못했습니다."_s));
         auto* area = new QScrollArea;
         area->setWidgetResizable(true);
         auto* content = new QWidget;
@@ -881,6 +965,7 @@ private:
             advanced->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
         });
         auto* actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        actions->button(QDialogButtonBox::Ok)->setEnabled(canApply && !current.devices.isEmpty());
         actions->button(QDialogButtonBox::Ok)->setText(u"적용"_s);
         actions->button(QDialogButtonBox::Cancel)->setText(u"취소"_s);
         layout->addWidget(actions);
@@ -1209,7 +1294,7 @@ private:
         }
         liveErrors_.remove(id);
         updateLiveControls();
-        statusBar()->showMessage(u"설정 파일 교체 완료 · 실제 음향 처리는 미검증"_s, 5000);
+
     }
 
     void select(const QString& key)
@@ -1229,11 +1314,12 @@ private:
                 if (device.key == key)
                 {
                     title_->setText(device.name);
-                    registration_->setText(u"APO 슬롯: %1  ·  자동 복구 적용 대상: %2 (트레이에서 설정)"_s
-                        .arg(device.slot, device.target ? u"지정됨"_s : u"지정되지 않음"_s));
+                    registration_->setText(device.slot == u"연결 확인"_s ? QString{} :
+                        u"장치 관리에서 APO 등록 상태를 확인하세요."_s);
                     break;
                 }
         }
+        registration_->setVisible(!registration_->text().isEmpty());
         if (changed)
         {
             renderedNodes_ = {};
@@ -1335,7 +1421,9 @@ private:
             }
         }
         preset["nodes"] = nodes;
-        return preset;
+        QJsonObject imported{{"presets", QJsonObject{{"imported", preset}}}};
+        ui::migrateLegacyVst(imported);
+        return imported.value("presets").toObject().value("imported").toObject();
     }
 
     void importApo()
@@ -1465,6 +1553,10 @@ private:
                 next.removeAt(i);
                 change(next);
             });
+            card->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(card, &QWidget::customContextMenuRequested, menu, [card, menu](const QPoint& position) {
+                menu->popup(card->mapToGlobal(position));
+            });
             if (expanded) nodeDetails(outer, i, kind, node, value);
             panel->insertWidget(i, card);
         }
@@ -1482,8 +1574,7 @@ private:
         auto* name = new QLabel(plugin.isEmpty() ? u"선택한 플러그인 없음"_s : plugin);
         name->setTextFormat(Qt::PlainText);
         layout->addWidget(name);
-        auto* select = new QPushButton(u"보호된 VST2 DLL 선택…"_s);
-        layout->addWidget(select);
+        auto* select = new QPushButton(u"플러그인 파일 변경"_s);
         connect(select, &QPushButton::clicked, this, [this, index] {
             const auto root = ui::protectedVstRoot();
             if (root.isEmpty()) { QMessageBox::warning(this, "personalAPO", u"개발용 APO 설치를 확인하세요."_s); return; }
@@ -1525,6 +1616,7 @@ private:
                     : u"저장된 VST 파라미터 또는 ChunkData 형식이 유효하지 않습니다."_s);
             });
         }
+        layout->addWidget(select);
     }
 
     void nodeDetails(QVBoxLayout* layout, int index, int kind, const QJsonObject& node, QLabel* summary)
@@ -2142,6 +2234,7 @@ private:
     QString writingDevice_;
     bool writingEnabled_{};
     QHash<QString, QString> liveErrors_;
+    QSet<QString> startupReconciled_;
     QHash<QString, QToolButton*> powerButtons_;
     QVBoxLayout* details_{};
     NodePanel* nodePanel_{};
@@ -2152,6 +2245,7 @@ private:
 
 int main(int argc, char** argv)
 {
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     QApplication::setStyle("Fusion");
     ui::setSystemFont();

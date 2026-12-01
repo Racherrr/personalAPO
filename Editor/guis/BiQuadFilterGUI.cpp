@@ -24,6 +24,9 @@
 #endif
 
 #include <QStandardItemModel>
+#ifdef PERSONAL_APO_INLINE_EDITOR
+#include <QGridLayout>
+#endif
 #include <cmath>
 
 #include "Editor/helpers/GUIHelper.h"
@@ -50,9 +53,24 @@ BiQuadFilterGUI::BiQuadFilterGUI(BiQuad::Type type, double gain, double freq, do
 	ui->setupUi(this);
 
 #ifdef PERSONAL_APO_INLINE_EDITOR
-	ui->freqDial->setFixedSize(GUIHelper::scale(QSize(76, 54)));
-	ui->gainDial->setFixedSize(GUIHelper::scale(QSize(76, 54)));
-	ui->qDial->setFixedSize(GUIHelper::scale(QSize(76, 54)));
+	auto* grid = qobject_cast<QGridLayout*>(layout());
+	while (auto* item = grid->takeAt(0)) delete item;
+	grid->setHorizontalSpacing(8);
+	grid->setVerticalSpacing(4);
+	grid->addWidget(ui->typeComboBox, 0, 0, 1, 3);
+	grid->addWidget(ui->freqComboBox, 1, 0);
+	grid->addWidget(ui->gainLabel, 1, 1, Qt::AlignCenter);
+	grid->addWidget(ui->qComboBox, 1, 2);
+	grid->addWidget(ui->freqDial, 2, 0, Qt::AlignCenter);
+	grid->addWidget(ui->gainDial, 2, 1, Qt::AlignCenter);
+	grid->addWidget(ui->qDial, 2, 2, Qt::AlignCenter);
+	grid->addWidget(ui->freqSpinBox, 3, 0);
+	grid->addWidget(ui->gainSpinBox, 3, 1);
+	grid->addWidget(ui->qSpinBox, 3, 2);
+	for (int column = 0; column < 3; ++column) grid->setColumnStretch(column, 1);
+	ui->freqDial->setFixedSize(GUIHelper::scale(QSize(64, 48)));
+	ui->gainDial->setFixedSize(GUIHelper::scale(QSize(64, 48)));
+	ui->qDial->setFixedSize(GUIHelper::scale(QSize(64, 48)));
 #else
 	ui->freqDial->setFixedSize(GUIHelper::scale(QSize(100, 66)));
 	ui->gainDial->setFixedSize(GUIHelper::scale(QSize(100, 66)));

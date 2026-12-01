@@ -4,6 +4,7 @@
 #include <QJsonObject>
 namespace ui
 {
+bool migrateLegacyVst(QJsonObject& document);
 QJsonArray importNodes(const QByteArray& bytes);
 QJsonArray importFile(const QString& path);
 QJsonObject builtinPresets();

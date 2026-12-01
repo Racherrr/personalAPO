@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
+#include <algorithm>
 
 QJsonArray ui::importNodes(const QByteArray& bytes)
 {
@@ -295,4 +296,62 @@ ui::ConfigResult ui::exportPresetText(const QJsonObject& preset, const QString& 
         }
     }
     return {{}, bytes};
+}
+
+bool ui::migrateLegacyVst(QJsonObject& document)
+{
+    bool changed = false;
+    for (const auto& section : {"devices", "presets"})
+    {
+        auto collection = document.value(section).toObject();
+        bool sectionChanged = false;
+        for (auto item = collection.begin(); item != collection.end(); ++item)
+        {
+            auto entry = item.value().toObject();
+            auto nodes = entry.value("nodes").toArray();
+            bool entryChanged = false;
+            for (qsizetype i = 0; i < nodes.size(); ++i)
+            {
+                auto node = nodes.at(i).toObject();
+                const auto kind = node.value("kind").toInt(-1);
+                if ((kind != 8 && kind != 11) || !node.value("pluginFile").toString().isEmpty()) continue;
+                const auto original = node.value("text").toString();
+                const auto converted = importNodes(original.toUtf8());
+                const bool hasVst = std::any_of(converted.cbegin(), converted.cend(), [](const QJsonValue& value) {
+                    return value.toObject().value("kind").toInt(-1) == 8;
+                });
+                if (!hasVst || (kind == 8 && converted.size() != 1)) continue;
+                nodes.removeAt(i);
+                for (qsizetype j = 0; j < converted.size(); ++j)
+                {
+                    auto replacement = converted.at(j).toObject();
+                    if (converted.size() == 1 && !node.value("name").toString().isEmpty())
+                        replacement["name"] = node.value("name");
+                    if (j == 0)
+                    {
+                        for (const auto* name : {"sourcePath", "sourceBytes", "expanded"})
+                            if (node.contains(name)) replacement[name] = node.value(name);
+                        replacement["legacyVstText"] = original;
+                    }
+                    replacement["enabled"] = node.value("enabled").toBool(true) &&
+                        replacement.value("enabled").toBool(true);
+                    nodes.insert(i + j, replacement);
+                }
+                i += converted.size() - 1;
+                entryChanged = true;
+            }
+            if (entryChanged)
+            {
+                entry["nodes"] = nodes;
+                item.value() = entry;
+                sectionChanged = true;
+            }
+        }
+        if (sectionChanged)
+        {
+            document[section] = collection;
+            changed = true;
+        }
+    }
+    return changed;
 }

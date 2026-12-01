@@ -37,6 +37,9 @@ using namespace std;
 FrequencyPlotView::FrequencyPlotView(QWidget* parent)
 	: QGraphicsView(parent)
 {
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	setProperty("personalApoPlot", true);
+#endif
 	setViewportMargins(GUIHelper::scale(32), 0, 0, GUIHelper::scale(20));
 	hRuler = new FrequencyPlotHRuler(this);
 	vRuler = new FrequencyPlotVRuler(this);
