@@ -12,6 +12,13 @@
 #include <QApplication>
 #include <QAbstractSpinBox>
 #include <QTextEdit>
+#include <QTextDocument>
+#include <QTextBrowser>
+#include <QUrl>
+#include <QtMath>
+#include <QWindow>
+#include <QPropertyAnimation>
+#include <QGraphicsOpacityEffect>
 #include <QKeyEvent>
 #include <QScreen>
 #include <QFutureWatcher>
@@ -42,7 +49,6 @@
 #include <QLineEdit>
 #include <QCursor>
 #include <cmath>
-#include <QRubberBand>
 #include <QPointer>
 #include <QStringEncoder>
 #include <QListWidget>
@@ -192,6 +198,93 @@ ManagerSnapshot readManager(const QString& path)
     return state;
 }
 
+class CommentText final : public QTextBrowser
+{
+public:
+    explicit CommentText(const QString& text, QWidget* parent) : QTextBrowser(parent), original_(text)
+    {
+        setObjectName("commentText");
+        setFrameShape(QFrame::NoFrame);
+        setOpenLinks(false);
+        setOpenExternalLinks(false);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        connect(document(), &QTextDocument::contentsChanged, this, [this] { fit(); });
+        render();
+    }
+    std::function<void(const QString&)> saved;
+    void finish()
+    {
+        if (isReadOnly() || !isVisible()) return;
+        const auto next = toPlainText();
+        if (next != original_ && saved) saved(next);
+        original_ = next;
+        render();
+    }
+protected:
+    QVariant loadResource(int, const QUrl&) override { return {}; }
+    void mouseDoubleClickEvent(QMouseEvent* event) override
+    {
+        if (isReadOnly() && event->button() == Qt::LeftButton) begin();
+        else QTextBrowser::mouseDoubleClickEvent(event);
+    }
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (isReadOnly() && (event->key() == Qt::Key_Return || event->key() == Qt::Key_F2))
+        {
+            begin();
+            return;
+        }
+        if (!isReadOnly() && event->key() == Qt::Key_Escape)
+        {
+            render();
+            return;
+        }
+        QTextBrowser::keyPressEvent(event);
+    }
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        QTextBrowser::focusOutEvent(event);
+        if (event->reason() != Qt::PopupFocusReason) finish();
+    }
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QTextBrowser::resizeEvent(event);
+        fit();
+    }
+private:
+    void begin()
+    {
+        setReadOnly(false);
+        setPlainText(original_);
+        setFocus();
+        moveCursor(QTextCursor::End);
+    }
+    void render()
+    {
+        setReadOnly(true);
+        // Markdown has no HTML interpretation, and the browser denies all resources.
+        document()->setMarkdown(original_.isEmpty() ? tr("더블클릭하여 주석 작성") : original_,
+            QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+        fit();
+    }
+    void fit()
+    {
+        if (document()->textWidth() != viewport()->width()) document()->setTextWidth(viewport()->width());
+        const int height = qMax(30, qCeil(document()->size().height()) + 3);
+        if (height != minimumHeight()) setFixedHeight(height);
+    }
+    QString original_;
+};
+
+QJsonArray audioNodes(const QJsonArray& nodes)
+{
+    QJsonArray audio;
+    for (const auto& value : nodes)
+        if (value.toObject().value("kind").toInt(-1) != 10) audio.append(value);
+    return audio;
+}
+
 class AliasEdit final : public QLineEdit
 {
 protected:
@@ -216,10 +309,173 @@ protected:
 const QStringList filterNames{u"Low-pass filter"_s, u"High-pass filter"_s, u"Band-pass filter"_s,
     u"Notch filter"_s, u"All-pass filter"_s, u"Peaking filter"_s, u"Low-shelf filter"_s, u"High-shelf filter"_s};
 
+class NodePanel : public QWidget
+{
+public:
+    NodePanel() { setAcceptDrops(true); }
+    std::function<void(int, int)> moved;
+
+    void dragRow(int row, const QPoint& pointer)
+    {
+        if (row < 0 || row >= layout()->count() || sourceRow_ >= 0) return;
+        sourceRow_ = row;
+        for (int i = 0; i < layout()->count(); ++i)
+        {
+            auto* item = layout()->itemAt(i)->widget();
+            original_.append(item->geometry());
+            widgets_.append(item);
+        }
+        auto* source = layout()->itemAt(row)->widget();
+        auto* host = window();
+        const QPoint origin = source->mapTo(host, QPoint{});
+        const auto hotspot = source->mapFromGlobal(pointer);
+        auto preview = source->grab();
+        {
+            QPainter painter(&preview);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(QPen(palette().color(QPalette::Accent), 2));
+            painter.drawRoundedRect(QRectF(QPointF(1, 1), preview.deviceIndependentSize() - QSizeF(2, 2)), 8, 8);
+        }
+        auto* opacity = new QGraphicsOpacityEffect;
+        opacity->setOpacity(1);
+        source->setGraphicsEffect(opacity);
+        auto* fade = new QPropertyAnimation(opacity, "opacity", source);
+        fade->setDuration(100);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        fade->setEndValue(.14);
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+
+        const QPointer<NodePanel> guard(this);
+        auto* drag = new QDrag(this);
+        auto* mime = new QMimeData;
+        mime->setData("application/x-personalapo-row", QByteArray::number(row));
+        drag->setMimeData(mime);
+        drag->setPixmap(preview);
+        drag->setHotSpot(hotspot);
+        const auto action = drag->exec(Qt::MoveAction);
+        if (!guard) return;
+        if (!sameRows())
+        {
+            for (const auto& motion : motions_)
+                if (motion) { motion->stop(); motion->deleteLater(); }
+            if (widgets_[row]) widgets_[row]->setGraphicsEffect(nullptr);
+            motions_.clear();
+            widgets_.clear();
+            original_.clear();
+            sourceRow_ = drop_ = -1;
+            hover_ = -2;
+            return;
+        }
+        const int insertion = action == Qt::MoveAction ? drop_ : -1;
+        const bool changed = insertion >= 0 && insertion != row && insertion != row + 1;
+        QPoint landing = origin;
+        if (changed && insertion > row)
+            landing.ry() += original_[insertion - 1].bottom() - original_[row].bottom();
+        else if (changed)
+            landing.ry() += original_[insertion].top() - original_[row].top();
+        if (!changed) previewPositions(-1);
+        else
+        {
+            for (const auto& motion : motions_)
+                if (motion) { motion->stop(); motion->deleteLater(); }
+            for (int i = 0; i < original_.size(); ++i)
+                layout()->itemAt(i)->widget()->move(original_[i].topLeft());
+            motions_.clear();
+        }
+        original_.clear();
+        widgets_.clear();
+        sourceRow_ = drop_ = -1;
+        hover_ = -2;
+        source->setGraphicsEffect(nullptr);
+        if (changed && moved) moved(row, insertion);
+
+        auto* ghost = new QLabel(host);
+        ghost->setAttribute(Qt::WA_TransparentForMouseEvents);
+        ghost->setPixmap(preview);
+        ghost->resize(preview.deviceIndependentSize().toSize());
+        ghost->move(host->mapFromGlobal(QCursor::pos()) - hotspot);
+        ghost->raise();
+        ghost->show();
+        auto* settle = new QPropertyAnimation(ghost, "pos", ghost);
+        settle->setDuration(180);
+        settle->setEasingCurve(QEasingCurve::OutCubic);
+        settle->setEndValue(landing);
+        connect(settle, &QPropertyAnimation::finished, ghost, &QWidget::deleteLater);
+        settle->start();
+    }
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if (event->source() == this && sourceRow_ >= 0)
+            event->acceptProposedAction();
+    }
+    void dragMoveEvent(QDragMoveEvent* event) override
+    {
+        if (event->source() != this || sourceRow_ < 0) return;
+        previewPositions(insertion(event->position().y()));
+        event->acceptProposedAction();
+    }
+    void dragLeaveEvent(QDragLeaveEvent*) override { if (sourceRow_ >= 0) previewPositions(-1); }
+    void dropEvent(QDropEvent* event) override
+    {
+        if (event->source() != this || sourceRow_ < 0) return;
+        drop_ = insertion(event->position().y());
+        event->acceptProposedAction();
+    }
+private:
+    bool sameRows() const
+    {
+        if (layout()->count() != widgets_.size()) return false;
+        for (int i = 0; i < widgets_.size(); ++i)
+            if (!widgets_[i] || widgets_[i] != layout()->itemAt(i)->widget()) return false;
+        return true;
+    }
+    int insertion(qreal y) const
+    {
+        int row = 0;
+        while (row < original_.size() && y > original_[row].center().y()) ++row;
+        return row;
+    }
+    void previewPositions(int to)
+    {
+        if (hover_ == to || !sameRows()) return;
+        hover_ = to;
+        const int spacing = static_cast<QVBoxLayout*>(layout())->spacing();
+        const int step = original_[sourceRow_].height() + spacing;
+        motions_.resize(original_.size());
+        for (int i = 0; i < original_.size(); ++i)
+        {
+            if (i == sourceRow_) continue;
+            auto* item = layout()->itemAt(i)->widget();
+            QPoint goal = original_[i].topLeft();
+            if (to >= 0 && i >= to && i < sourceRow_) goal.ry() += step;
+            if (to >= 0 && i > sourceRow_ && i < to) goal.ry() -= step;
+            if (motions_[i])
+            {
+                motions_[i]->stop();
+                motions_[i]->deleteLater();
+            }
+            auto* motion = new QPropertyAnimation(item, "pos", item);
+            motions_[i] = motion;
+            motion->setDuration(180);
+            motion->setEasingCurve(QEasingCurve::OutCubic);
+            motion->setEndValue(goal);
+            motion->start(QAbstractAnimation::DeleteWhenStopped);
+        }
+    }
+    int sourceRow_{-1};
+    int drop_{-1};
+    int hover_{-2};
+    QList<QRect> original_;
+    QList<QPointer<QWidget>> widgets_;
+    QList<QPointer<QPropertyAnimation>> motions_;
+};
+
 class DragHandle : public QLabel
 {
 public:
-    DragHandle(int row, QWidget* source) : QLabel(source), row_(row), source_(source)
+    DragHandle(int row, NodePanel* source) : QLabel(source), row_(row), source_(source)
     {
         setFixedSize(24, 24);
         setAlignment(Qt::AlignCenter);
@@ -237,57 +493,12 @@ protected:
     {
         if (!(event->buttons() & Qt::LeftButton) ||
             (event->position().toPoint() - start_).manhattanLength() < QApplication::startDragDistance()) return;
-        QDrag drag(source_);
-        auto* mime = new QMimeData;
-        mime->setData("application/x-personalapo-row", QByteArray::number(row_));
-        drag.setMimeData(mime);
-        drag.exec(Qt::MoveAction);
+        source_->dragRow(row_, event->globalPosition().toPoint());
     }
 private:
     int row_;
-    QWidget* source_;
+    NodePanel* source_;
     QPoint start_;
-};
-
-class NodePanel : public QWidget
-{
-public:
-    NodePanel() : indicator_(QRubberBand::Line, this) { setAcceptDrops(true); }
-    std::function<void(int, int)> moved;
-protected:
-    void dragEnterEvent(QDragEnterEvent* event) override
-    {
-        if (event->source() == this && event->mimeData()->hasFormat("application/x-personalapo-row"))
-            event->acceptProposedAction();
-    }
-    void dragMoveEvent(QDragMoveEvent* event) override
-    {
-        if (event->source() != this || !layout()->count()) return;
-        const int to = insertion(event->position().y());
-        const int y = to == layout()->count() ? layout()->itemAt(to - 1)->geometry().bottom()
-            : layout()->itemAt(to)->geometry().top();
-        indicator_.setGeometry(0, y, width(), 3);
-        indicator_.show();
-        event->acceptProposedAction();
-    }
-    void dragLeaveEvent(QDragLeaveEvent*) override { indicator_.hide(); }
-    void dropEvent(QDropEvent* event) override
-    {
-        indicator_.hide();
-        if (event->source() != this) return;
-        const auto from = event->mimeData()->data("application/x-personalapo-row").toInt();
-        if (moved) moved(from, insertion(event->position().y()));
-        event->acceptProposedAction();
-    }
-private:
-    int insertion(qreal y) const
-    {
-        int row = 0;
-        while (row < layout()->count() && y > layout()->itemAt(row)->geometry().center().y()) ++row;
-        return row;
-    }
-    QRubberBand indicator_;
-
 };
 
 QLabel* heading(const QString& text)
@@ -350,10 +561,11 @@ public:
         body->setContentsMargins(0, 0, 0, 0);
         body->setSpacing(0);
         auto* header = new QWidget;
+        header->setFixedHeight(40);
         header->setObjectName("surface");
         auto* nav = new QHBoxLayout(header);
-        nav->setContentsMargins(18, 0, 18, 0);
-        nav->setSpacing(26);
+        nav->setContentsMargins(14, 0, 0, 0);
+        nav->setSpacing(12);
         nav->addWidget(heading("personalAPO"));
         pages_ = new QStackedWidget;
         auto* tabs = new QTabBar;
@@ -364,6 +576,34 @@ public:
         for (const auto& title : {u"장치 설정"_s, u"프로그램 설정"_s, u"환경 설정"_s}) tabs->addTab(title);
         nav->addWidget(tabs);
         nav->addStretch();
+#ifdef Q_OS_WIN
+        caption_ = header;
+        const auto captionButton = [this](ui::Glyph icon, const QString& label, auto action) {
+            auto* button = new QToolButton;
+            button->setProperty("captionButton", true);
+            button->setFixedSize(44, 40);
+            button->setIcon(ui::glyph(icon));
+            button->setIconSize(QSize(16, 16));
+            button->setFocusPolicy(Qt::StrongFocus);
+            button->setToolTip(label);
+            button->setAccessibleName(label);
+            connect(button, &QToolButton::clicked, this, action);
+            return button;
+        };
+        // Keep the native window styles for the system menu, resize, and Snap.
+        auto* controls = new QWidget;
+        auto* buttons = new QHBoxLayout(controls);
+        buttons->setContentsMargins(0, 0, 0, 0);
+        buttons->setSpacing(0);
+        auto* minimize = captionButton(ui::Glyph::minimize, u"최소화"_s, [this] { showMinimized(); });
+        maximize_ = captionButton(ui::Glyph::maximize, u"최대화"_s, [this] { toggleMaximize(); });
+        auto* close = captionButton(ui::Glyph::close, u"닫기"_s, [this] { this->close(); });
+        close->setObjectName("captionClose");
+        buttons->addWidget(minimize);
+        buttons->addWidget(maximize_);
+        buttons->addWidget(close);
+        nav->addWidget(controls);
+#endif
         body->addWidget(header);
         body->addWidget(pages_, 1);
         connect(tabs, &QTabBar::currentChanged, pages_, &QStackedWidget::setCurrentIndex);
@@ -385,6 +625,11 @@ public:
         applyTimer_.setInterval(0);
         connect(&applyTimer_, &QTimer::timeout, this, [this] { applyPending(); });
         setCentralWidget(central);
+#ifdef Q_OS_WIN
+        SetWindowPos(reinterpret_cast<HWND>(winId()), nullptr, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        updateMaximizeButton();
+#endif
         statusBar()->setSizeGripEnabled(false);
         dark_ = data_.value("theme").toString() == "Dark";
         theme_->setCurrentIndex(dark_ ? 1 : 0);
@@ -426,9 +671,93 @@ public:
     }
 
 #ifdef Q_OS_WIN
+    void toggleMaximize()
+    {
+        if (isMaximized()) showNormal();
+        else showMaximized();
+    }
+
+    void updateMaximizeButton()
+    {
+        if (!maximize_) return;
+        const auto label = isMaximized() ? u"복원"_s : u"최대화"_s;
+        maximize_->setIcon(ui::glyph(isMaximized() ? ui::Glyph::restore : ui::Glyph::maximize));
+        maximize_->setToolTip(label);
+        maximize_->setAccessibleName(label);
+    }
+
+    void changeEvent(QEvent* event) override
+    {
+        QMainWindow::changeEvent(event);
+        if (event->type() == QEvent::WindowStateChange) updateMaximizeButton();
+    }
+
+    int captionHit(const MSG& event) const
+    {
+        if (!caption_ || isFullScreen()) return HTCLIENT;
+        POINT point{static_cast<short>(LOWORD(event.lParam)), static_cast<short>(HIWORD(event.lParam))};
+        RECT bounds{};
+        GetWindowRect(event.hwnd, &bounds);
+        if (!IsZoomed(event.hwnd))
+        {
+            const auto dpi = GetDpiForWindow(event.hwnd);
+            const int padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            const int x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padding;
+            const int y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padding;
+            const bool left = point.x < bounds.left + x, right = point.x >= bounds.right - x;
+            if (point.y < bounds.top + y) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+            if (point.y >= bounds.bottom - y) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+            if (left) return HTLEFT;
+            if (right) return HTRIGHT;
+        }
+        ScreenToClient(event.hwnd, &point);
+        const auto dpr = devicePixelRatioF();
+        const QPoint local(qFloor(point.x / dpr), qFloor(point.y / dpr));
+        if (maximize_ && maximize_->rect().contains(maximize_->mapFrom(this, local))) return HTMAXBUTTON;
+        const auto at = caption_->mapFrom(this, local);
+        if (!caption_->rect().contains(at)) return HTCLIENT;
+        for (auto* child = caption_->childAt(at); child && child != caption_; child = child->parentWidget())
+            if (qobject_cast<QTabBar*>(child) || qobject_cast<QAbstractButton*>(child)) return HTCLIENT;
+        return HTCAPTION;
+    }
+
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override
     {
         const auto* event = static_cast<const MSG*>(message);
+        if (caption_ && event->message == WM_NCCALCSIZE && event->wParam)
+        {
+            auto& area = reinterpret_cast<NCCALCSIZE_PARAMS*>(event->lParam)->rgrc[0];
+            if (IsZoomed(event->hwnd))
+            {
+                MONITORINFO info{sizeof(MONITORINFO)};
+                if (GetMonitorInfoW(MonitorFromWindow(event->hwnd, MONITOR_DEFAULTTONEAREST), &info))
+                    area = info.rcWork;
+            }
+            *result = 0;
+            return true;
+        }
+        if (caption_ && event->message == WM_NCACTIVATE)
+        {
+            *result = DefWindowProcW(event->hwnd, event->message, event->wParam, -1);
+            return true;
+        }
+        if (caption_ && event->message == WM_NCHITTEST)
+        {
+            *result = captionHit(*event);
+            return true;
+        }
+        if (caption_ && event->message == WM_NCLBUTTONDOWN && event->wParam == HTMAXBUTTON)
+        {
+            // Leave non-client hover to Windows for Snap Layouts.
+            *result = 0;
+            return true;
+        }
+        if (caption_ && event->message == WM_NCLBUTTONUP && event->wParam == HTMAXBUTTON)
+        {
+            toggleMaximize();
+            *result = 0;
+            return true;
+        }
         if (event->message == WM_COPYDATA &&
             reinterpret_cast<HWND>(event->wParam) == FindWindowW(manager::ManagerWindowClass, nullptr))
         {
@@ -514,6 +843,7 @@ protected:
             event->ignore();
         else
         {
+            finishComment();
             applyPending();
             if (applyInFlight_ || !pendingApplies_.isEmpty())
             {
@@ -632,21 +962,11 @@ private:
         presetRow->addWidget(devicePresets_, 1);
         auto* presetMenu = new QMenu(devicePresets_);
         connect(devicePresets_, &QComboBox::activated, this, [this](int row) {
-            if (devicePresets_->itemData(row).toBool()) createPreset(nodes_);
+            if (devicePresets_->itemData(row).toBool()) savePresetFile(true);
             else switchPreset(devicePresets_->itemText(row));
             rebuildDevicePresets();
         });
         addPresetActions(presetMenu);
-        presetMenu->addAction(ui::glyph(ui::Glyph::save), u"선택 프리셋 덮어쓰기"_s, this, [this] {
-            const auto name = currentPreset();
-            auto all = presets();
-            if (!all.contains(name) || QMessageBox::question(this, "personalAPO",
-                    u"선택 프리셋을 현재 초안으로 덮어쓸까요?"_s) != QMessageBox::Yes) return;
-            auto preset = all.value(name).toObject();
-            preset["nodes"] = nodes_;
-            all[name] = preset;
-            storePresets(all);
-        });
         for (auto* action : presetMenu->actions())
         {
             if (action->isSeparator()) continue;
@@ -659,6 +979,17 @@ private:
             button->setAccessibleName(action->text());
             presetRow->addWidget(button);
         }
+        auto* saveButton = new QToolButton;
+        saveButton->setObjectName("presetSave");
+        saveButton->setIcon(ui::glyph(ui::Glyph::save));
+        saveButton->setToolTip(u"프리셋 저장"_s);
+        saveButton->setAccessibleName(saveButton->toolTip());
+        saveButton->setPopupMode(QToolButton::MenuButtonPopup);
+        auto* saveMenu = new QMenu(saveButton);
+        saveMenu->addAction(u"다른 이름으로 저장"_s, this, [this] { savePresetFile(true); });
+        saveButton->setMenu(saveMenu);
+        connect(saveButton, &QToolButton::clicked, this, [this] { savePresetFile(false); });
+        presetRow->addWidget(saveButton);
         devicePresets_->setMinimumHeight(32);
         presetRow->setSpacing(4);
         details_->addLayout(presetRow);
@@ -910,8 +1241,9 @@ private:
             layout->setSpacing(4);
             auto* power = new QToolButton;
             power->setObjectName("devicePower");
-            power->setFixedSize(30, 30);
-            power->setText(u"⏻"_s);
+            power->setFixedSize(26, 26);
+            power->setIcon(ui::glyph(ui::Glyph::power));
+            power->setIconSize(QSize(18, 18));
             power->setCheckable(true);
             power->setAccessibleName(u"%1 음향 처리 전원"_s.arg(deviceName(device)));
             power->setFocusPolicy(Qt::StrongFocus);
@@ -1405,9 +1737,20 @@ private:
 
     }
 
+    void finishComment()
+    {
+        for (auto* widget = QApplication::focusWidget(); widget && widget != this; widget = widget->parentWidget())
+            if (auto* note = dynamic_cast<CommentText*>(widget))
+            {
+                if (isAncestorOf(note)) note->finish();
+                break;
+            }
+    }
+
     void select(const QString& key)
     {
         const bool changed = key_ != key;
+        if (changed) finishComment();
         key_ = key;
         detailControls_->setVisible(!key.isEmpty());
         updateLiveControls();
@@ -1446,10 +1789,12 @@ private:
         auto devices = data_.value("devices").toObject();
         auto entry = draft();
         if (field == "nodes" || field == "preset") entry.remove("bundlePending");
+        const bool audioChanged = field == "preset" ||
+            (field == "nodes" && audioNodes(entry.value(field).toArray()) != audioNodes(value.toArray()));
         entry[field] = value;
         devices[key_] = entry;
         data_["devices"] = devices;
-        if (save() && (field == "nodes" || field == "preset")) queueApply();
+        if (save() && audioChanged) queueApply();
     }
 
     void change(const QJsonArray& next, bool rebuild = true, bool continuous = false)
@@ -1517,6 +1862,8 @@ private:
         if (incoming.value("version").toInt() != 1) return {};
         auto preset = incoming.value("preset").toObject();
         if (!preset.value("nodes").isArray()) return {};
+        preset.remove("savePath");
+        preset.remove("saveHash");
         auto nodes = preset.value("nodes").toArray();
         for (qsizetype i = nodes.size(); i > 0;)
         {
@@ -1588,6 +1935,34 @@ private:
             auto* header = new QHBoxLayout;
             auto* handle = new DragHandle(i, nodePanel_);
             header->addWidget(handle);
+            if (kind == 10)
+            {
+                card->setObjectName("commentNode");
+                auto* note = new CommentText(node.value("text").toString(), card);
+                auto* remove = new QToolButton;
+                remove->setIcon(ui::glyph(ui::Glyph::remove));
+                remove->setToolTip(u"주석 삭제"_s);
+                remove->setAccessibleName(remove->toolTip());
+                header->addWidget(note, 1);
+                header->addWidget(remove, 0, Qt::AlignTop);
+                outer->addLayout(header);
+                note->saved = [this, i](const QString& text) {
+                    if (i >= nodes_.size() || nodes_.at(i).toObject().value("kind").toInt() != 10) return;
+                    auto next = nodes_;
+                    auto entry = next.at(i).toObject();
+                    entry["text"] = text;
+                    next.replace(i, entry);
+                    change(next, false);
+                    if (i < renderedNodes_.size()) renderedNodes_.replace(i, entry);
+                };
+                connect(remove, &QToolButton::clicked, this, [this, i] {
+                    auto next = nodes_;
+                    next.removeAt(i);
+                    change(next);
+                });
+                panel->insertWidget(i, card);
+                continue;
+            }
             auto* enabled = new ui::ToggleSwitch;
             enabled->setProperty("nodeControl", true);
             enabled->setChecked(node.value("enabled").toBool(true));
@@ -1608,7 +1983,8 @@ private:
             auto* value = new QLabel(ui::nodeSummary(node));
             value->setTextFormat(Qt::PlainText);
             value->setProperty("muted", true);
-            header->addWidget(value);
+            if (kind != 8) header->addWidget(value);
+            else value->hide();
             header->addStretch();
             auto* fold = new QToolButton;
             const bool expanded = node.value("expanded").toBool();
@@ -1686,7 +2062,7 @@ private:
     {
         const auto plugin = node.value("pluginFile").toString();
         const auto path = ui::trustedPluginPath(plugin);
-        auto* select = new QPushButton(ui::glyph(ui::Glyph::folder), u"플러그인 파일 변경"_s);
+        auto* select = new QPushButton(ui::glyph(ui::Glyph::folder), u"파일 선택"_s);
         select->setToolTip(path.isEmpty() ? plugin : QDir::toNativeSeparators(path));
         connect(select, &QPushButton::clicked, this, [this, index] {
             const auto root = ui::protectedVstRoot();
@@ -1717,19 +2093,45 @@ private:
         if (!path.isEmpty() && ui::validPluginState(node.value("pluginState").toString()))
         {
             if (auto* editor = ui::inlineVst(path, node.value("pluginState").toString(), store))
-                layout->addWidget(editor);
+                layout->addWidget(editor, 0, Qt::AlignLeft);
         }
-        else if (!plugin.isEmpty())
+        else
         {
             auto* settings = new QPushButton(ui::glyph(ui::Glyph::settings), u"플러그인 설정 열기"_s);
-            layout->addWidget(settings);
+            settings->setObjectName("vstSettings");
+            settings->setEnabled(!plugin.isEmpty());
+            layout->addWidget(settings, 0, Qt::AlignLeft);
             connect(settings, &QPushButton::clicked, this, [this, plugin, path] {
                 QMessageBox::warning(this, "personalAPO", path.isEmpty()
                     ? u"보호 경로에서 호환되는 VST2 x64 DLL을 찾지 못했습니다: %1"_s.arg(plugin)
                     : u"저장된 VST 파라미터 또는 ChunkData 형식이 유효하지 않습니다."_s);
             });
         }
-        layout->addWidget(select);
+        auto* row = new QHBoxLayout;
+        const auto shownPath = QDir::toNativeSeparators(path.isEmpty() ? plugin : path);
+        class ElidePath final : public QLabel
+        {
+        public:
+            using QLabel::QLabel;
+        protected:
+            void paintEvent(QPaintEvent*) override
+            {
+                QPainter painter(this);
+                painter.setPen(palette().color(foregroundRole()));
+                painter.drawText(contentsRect(), Qt::AlignVCenter,
+                    fontMetrics().elidedText(text(), Qt::ElideMiddle, contentsRect().width()));
+            }
+        };
+        // Keep the path's full text for accessibility while painting only what fits.
+        auto* pathLabel = new ElidePath(shownPath.isEmpty() ? u"선택한 파일 없음"_s : shownPath);
+        pathLabel->setObjectName("vstPath");
+        pathLabel->setTextFormat(Qt::PlainText);
+        pathLabel->setToolTip(shownPath);
+        pathLabel->setAccessibleName(shownPath);
+        pathLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        row->addWidget(pathLabel, 1);
+        row->addWidget(select);
+        layout->addLayout(row);
     }
 
     void nodeDetails(QVBoxLayout* layout, int index, int kind, const QJsonObject& node, QLabel* summary)
@@ -1988,15 +2390,7 @@ private:
         devicePresets_->clear();
         const auto saved = presets();
         for (auto it = saved.begin(); it != saved.end(); ++it)
-        {
             devicePresets_->addItem(it.key());
-            if (it.value().toObject().value("favorite").toBool())
-            {
-                auto font = devicePresets_->font();
-                font.setBold(true);
-                devicePresets_->setItemData(devicePresets_->count() - 1, font, Qt::FontRole);
-            }
-        }
         devicePresets_->addItem(u"+ 프리셋 추가"_s, true);
         devicePresets_->setPlaceholderText(u"프리셋 선택"_s);
         devicePresets_->setCurrentIndex(selected.isEmpty() ? -1 : devicePresets_->findText(selected));
@@ -2034,24 +2428,6 @@ private:
         return name;
     }
 
-    void createPreset(const QJsonArray& nodes)
-    {
-        const auto name = newPresetName();
-        if (name.isEmpty()) return;
-        auto all = presets();
-        all[name] = QJsonObject{{"nodes", nodes}, {"favorite", false}};
-        if (!key_.isEmpty() && pages_->currentIndex() == 0)
-        {
-            auto devices = data_.value("devices").toObject();
-            auto entry = draft();
-            entry["preset"] = name;
-            devices[key_] = entry;
-            data_["devices"] = devices;
-        }
-        storePresets(all);
-        if (pages_->currentIndex() == 0) queueApply();
-    }
-
     void switchPreset(const QString& name)
     {
         if (key_.isEmpty() || name == draft().value("preset").toString()) return;
@@ -2074,7 +2450,7 @@ private:
             if (choice == QMessageBox::Cancel) return;
             if (choice == QMessageBox::Save)
             {
-                createPreset(nodes_);
+                savePresetFile(true);
                 if (draft().value("preset").toString() == before) return;
             }
         }
@@ -2131,16 +2507,10 @@ private:
             const auto name = newPresetName(old + u" 복사본"_s);
             if (name.isEmpty()) return;
             auto all = presets();
-            all[name] = all.value(old);
-            storePresets(all);
-        });
-        menu->addAction(ui::glyph(ui::Glyph::favorite), u"즐겨찾기"_s, this, [this] {
-            const auto name = currentPreset();
-            if (name.isEmpty()) return;
-            auto all = presets();
-            auto preset = all.value(name).toObject();
-            preset["favorite"] = !preset.value("favorite").toBool();
-            all[name] = preset;
+            auto copy = all.value(old).toObject();
+            copy.remove("savePath");
+            copy.remove("saveHash");
+            all[name] = copy;
             storePresets(all);
         });
         menu->addAction(ui::glyph(ui::Glyph::remove), u"삭제"_s, this, [this] {
@@ -2168,30 +2538,68 @@ private:
             all[name] = preset;
             storePresets(all);
         });
-        menu->addAction(ui::glyph(ui::Glyph::refresh), u"내장 프리셋 복원…"_s, this, [this] {
-            const auto builtin = ui::builtinPresets();
-            bool ok = false;
-            const auto chosen = QInputDialog::getItem(this, u"내장 프리셋 복원"_s, u"복원할 프리셋"_s,
-                builtin.keys(), 0, false, &ok);
-            if (!ok || chosen.isEmpty()) return;
-            auto saved = presets();
-            const auto name = saved.contains(chosen) ? newPresetName(chosen + u" 원본"_s) : chosen;
-            if (name.isEmpty()) return;
-            saved[name] = builtin.value(chosen);
-            storePresets(saved);
-        });
-        menu->addAction(ui::glyph(ui::Glyph::exportFile), u"내보내기"_s, this, [this] {
-            const auto name = currentPreset();
-            if (name.isEmpty()) return;
-            auto path = QFileDialog::getSaveFileName(this, u"프리셋 내보내기"_s, {}, "Equalizer APO (*.txt)");
+    }
+
+    void savePresetFile(bool saveAs)
+    {
+        const auto selected = currentPreset();
+        if (!saveAs && selected.isEmpty()) saveAs = true;
+        auto all = presets();
+        auto preset = all.value(selected).toObject();
+        const auto savedPath = preset.value("savePath").toString();
+        auto path = QString{};
+        if (!saveAs && !savedPath.isEmpty())
+        {
+            const auto previous = ui::readConfig(savedPath);
+            if (previous.error.isEmpty() &&
+                ui::configHash(previous.bytes) == preset.value("saveHash").toString().toLatin1())
+                path = savedPath;
+        }
+        if (path.isEmpty())
+        {
+            const auto initial = savedPath.isEmpty() ?
+                (selected.isEmpty() ? QString{} : selected + ".txt") : savedPath;
+            path = QFileDialog::getSaveFileName(this, saveAs ? u"다른 이름으로 저장"_s : u"프리셋 저장"_s,
+                initial, "Equalizer APO (*.txt)");
             if (path.isEmpty()) return;
-            if (QFileInfo(path).suffix().compare("txt", Qt::CaseInsensitive) != 0) path += ".txt";
-            const auto result = ui::exportPresetText(presets().value(name).toObject(), path);
-            QSaveFile file(path);
-            if (!result.error.isEmpty() || !file.open(QIODevice::WriteOnly) ||
-                file.write(result.bytes) != result.bytes.size() || !file.commit())
-                QMessageBox::warning(this, "personalAPO", result.error.isEmpty() ? u"프리셋을 내보내지 못했습니다."_s : result.error);
-        });
+        }
+        if (!path.endsWith(".txt", Qt::CaseInsensitive))
+        {
+            path += ".txt";
+            if (QFile::exists(path) && QMessageBox::question(this, u"프리셋 저장"_s,
+                u"%1 파일을 덮어쓸까요?"_s.arg(path)) != QMessageBox::Yes) return;
+        }
+        const QFileInfo dest(path);
+        const QFileInfo live(ui::installedConfigPath());
+        if (!live.filePath().isEmpty() && (dest.absoluteFilePath().compare(live.absoluteFilePath(), Qt::CaseInsensitive) == 0 ||
+            (!dest.canonicalFilePath().isEmpty() && dest.canonicalFilePath().compare(live.canonicalFilePath(), Qt::CaseInsensitive) == 0)))
+        {
+            QMessageBox::warning(this, "personalAPO", u"현재 적용 중인 config.txt와 다른 경로를 선택하세요."_s);
+            return;
+        }
+        const auto name = saveAs ? newPresetName(QFileInfo(path).completeBaseName()) : selected;
+        if (name.isEmpty()) return;
+        preset["nodes"] = nodes_;
+        const auto result = ui::exportPresetText(preset, path);
+        QSaveFile file(path);
+        if (!result.error.isEmpty() || !file.open(QIODevice::WriteOnly) ||
+            file.write(result.bytes) != result.bytes.size() || !file.commit())
+        {
+            QMessageBox::warning(this, "personalAPO", result.error.isEmpty() ? u"프리셋을 저장하지 못했습니다."_s : result.error);
+            return;
+        }
+        preset["savePath"] = path;
+        preset["saveHash"] = QString::fromLatin1(ui::configHash(result.bytes));
+        all[name] = preset;
+        if (saveAs && !key_.isEmpty())
+        {
+            auto devices = data_.value("devices").toObject();
+            auto entry = draft();
+            entry["preset"] = name;
+            devices[key_] = entry;
+            data_["devices"] = devices;
+        }
+        storePresets(all);
     }
 
     QString backupDirectory() const { return QFileInfo(documentPath_).absolutePath() + "/config-backups"; }
@@ -2354,6 +2762,10 @@ private:
     bool managerRequestedExit_{};
     QList<QJsonArray> undo_, redo_;
     bool dark_{}, writable_{}, pendingRefresh_{};
+#ifdef Q_OS_WIN
+    QWidget* caption_{};
+    QToolButton* maximize_{};
+#endif
     QStackedWidget* pages_{};
     QListWidget *outputs_{}, *inputs_{};
     ui::Programs* programs_{};

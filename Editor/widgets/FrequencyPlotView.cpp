@@ -71,6 +71,9 @@ void FrequencyPlotView::drawBackground(QPainter* painter, const QRectF& drawRect
 	FrequencyPlotScene* s = scene();
 	QPointF topLeft = mapToScene(0, 0);
 	QPointF bottomRight = mapToScene(viewport()->width(), viewport()->height());
+	#ifdef PERSONAL_APO_INLINE_EDITOR
+	double dbStep = 6;
+#else
 	double dbStep = abs(s->yToDb(0) - s->yToDb(GUIHelper::scale(30)));
 
 	double dbBase = pow(10, floor(log10(dbStep)));
@@ -80,6 +83,7 @@ void FrequencyPlotView::drawBackground(QPainter* painter, const QRectF& drawRect
 		dbStep = 2 * dbBase;
 	else
 		dbStep = dbBase;
+#endif
 
 	double fromDb = floor(s->yToDb(rect.top() + rect.height()) / dbStep) * dbStep;
 	double toDb = ceil(s->yToDb(rect.top()) / dbStep) * dbStep;
@@ -92,9 +96,13 @@ void FrequencyPlotView::drawBackground(QPainter* painter, const QRectF& drawRect
 #endif
 	for (double db = fromDb; db <= toDb; db += dbStep)
 	{
-		double y = floor(s->dbToY(db)) + 0.5;
-		if (y != -1)
-			painter->drawLine(topLeft.x(), y, bottomRight.x(), y);
+		double y = s->dbToY(db);
+		if (y < 0) continue;
+#ifdef PERSONAL_APO_INLINE_EDITOR
+		painter->setPen(QPen(palette().color(db == 0 ? QPalette::Text : QPalette::Mid),
+			1, static_cast<int>(db) % 12 ? Qt::DotLine : Qt::SolidLine));
+#endif
+		painter->drawLine(topLeft.x(), floor(y) + 0.5, bottomRight.x(), floor(y) + 0.5);
 	}
 
 	double fromHz = s->xToHz(rect.left());
@@ -151,6 +159,12 @@ void FrequencyPlotView::setLastMousePos(QPoint pos)
 
 void FrequencyPlotView::zoom(int deltaX, int deltaY, int mouseX, int mouseY)
 {
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	Q_UNUSED(deltaX);
+	Q_UNUSED(deltaY);
+	Q_UNUSED(mouseX);
+	Q_UNUSED(mouseY);
+#else
 	FrequencyPlotScene* s = scene();
 	QPointF scenePos = mapToScene(mouseX, mouseY);
 	double hz = s->xToHz(scenePos.x());
@@ -182,6 +196,7 @@ void FrequencyPlotView::zoom(int deltaX, int deltaY, int mouseX, int mouseY)
 		hRuler->update();
 	if (deltaY != 0)
 		vRuler->update();
+#endif
 }
 
 void FrequencyPlotView::setScrollOffsets(int x, int y)
@@ -193,8 +208,12 @@ void FrequencyPlotView::setScrollOffsets(int x, int y)
 void FrequencyPlotView::wheelEvent(QWheelEvent* event)
 {
 	event->accept();
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	event->ignore();
+#else
 	int delta = event->angleDelta().y();
 	zoom(delta, delta, event->position().x(), event->position().y());
+#endif
 }
 
 void FrequencyPlotView::scrollContentsBy(int dx, int dy)

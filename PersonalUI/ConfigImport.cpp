@@ -22,9 +22,31 @@ QJsonArray ui::importNodes(const QByteArray& bytes)
     static const QRegularExpression filter(R"(\A(ON|OFF) (LPQ?|HPQ?|BP|NO|AP|PK|LSC?|HSC?)(?: ([-+.0-9eE]+) dB)? Fc ([-+.0-9eE]+) Hz(?: Gain ([-+.0-9eE]+) dB)?(?: (Q|BW Oct) ([-+.0-9eE]+))?\z)");
     static const QRegularExpression library(R"re(\ALibrary +(?:"([^"]+)"|([^ "]+))(.*)\z)re");
     const QStringList types{"LP", "HP", "BP", "NO", "AP", "PK", "LS", "HS"};
-    for (auto line : text.split('\n'))
+    const auto lines = text.split(u'\n');
+    for (qsizetype i = 0; i < lines.size(); ++i)
     {
+        auto line = lines[i];
+        if (line.endsWith(u'\r')) line.chop(1);
         if (!line.isEmpty() && line.front() == QChar(0xfeff)) line.remove(0, 1);
+        if (line == "# personalAPO markdown v1")
+        {
+            QStringList content;
+            auto end = i + 1;
+            for (; end < lines.size(); ++end)
+            {
+                auto part = lines[end];
+                if (part.endsWith(u'\r')) part.chop(1);
+                if (!part.startsWith("#| ")) break;
+                content.append(part.mid(3));
+            }
+            if (!content.isEmpty() && end < lines.size() && lines[end].chopped(lines[end].endsWith(u'\r') ? 1 : 0) == "# personalAPO markdown end")
+            {
+                flush();
+                nodes.append(QJsonObject{{"kind", 10}, {"text", content.join(u'\n')}});
+                i = end;
+                continue;
+            }
+        }
         line = line.trimmed();
         if (line.isEmpty()) continue;
         const auto match = command.match(line);
@@ -222,6 +244,15 @@ ui::ConfigResult ui::exportPresetText(const QJsonObject& preset, const QString& 
         auto node = value.toObject();
         const auto kind = node.value("kind").toInt(-1);
         const bool enabled = node.value("enabled").toBool(true);
+        if (kind == 10)
+        {
+            bytes += "# personalAPO markdown v1\n";
+            auto normalized = node.value("text").toString();
+            normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(u'\r', u'\n').replace(QChar::Null, u' ');
+            for (const auto& line : normalized.split(u'\n')) bytes += "#| " + line.toUtf8() + '\n';
+            bytes += "# personalAPO markdown end\n";
+            continue;
+        }
         if (kind == 8)
         {
             auto path = node.value("pluginFile").toString();

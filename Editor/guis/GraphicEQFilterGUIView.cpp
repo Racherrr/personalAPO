@@ -41,15 +41,26 @@ void GraphicEQFilterGUIView::drawBackground(QPainter* painter, const QRectF& rec
 	GainIterator gainIterator(nodes);
 	QPainterPath path;
 	bool first = true;
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	painter->setClipRect(s->sceneRect(), Qt::IntersectClip);
+#else
 	double lastDb = -1000;
+#endif
 	for (int x = rect.left() - 1; x <= rect.right() + 1; x++)
 	{
 		double hz = s->xToHz(x);
 		double db = gainIterator.gainAt(hz);
+#ifdef PERSONAL_APO_INLINE_EDITOR
+		// Project the true response outside the visible range and clip only the painting.
+		const double y = s->dbToY(0) + db * (s->dbToY(12) - s->dbToY(0)) / 12;
+#else
 		double y = s->dbToY(db);
+#endif
+		#ifndef PERSONAL_APO_INLINE_EDITOR
 		if (db == lastDb)
 			y = floor(y) + 0.5;
 		lastDb = db;
+#endif
 		if (first)
 		{
 			path.moveTo(x, y);

@@ -1,6 +1,7 @@
 #pragma once
 #include <QJsonArray>
 #include <QWidget>
+#include <QPainterPath>
 #include <functional>
 
 class ResponsePlot : public QWidget
@@ -21,15 +22,22 @@ protected:
     void contextMenuEvent(QContextMenuEvent*) override;
     void paintEvent(QPaintEvent*) override;
 private:
+    void rebuildCurves(const QRectF& plot, int columns);
     int hit(QPointF) const;
     QPointF values(QPointF) const;
     QRectF axes() const;
     QPointF location(double hz, double db) const;
     QJsonArray filters_;
+    QJsonArray plottedFilters_;
+    QRectF plottedArea_;
+    int plottedColumns_{};
+    int plottedSelection_{-2};
+    QPainterPath responseCurve_;
+    QPainterPath selectedCurve_;
     QPointF dragStart_;
     QPointF dragLast_;
     QPointF original_;
-    double range_{12};
+    static constexpr double range_ = 24;
     int selected_{-1};
     int moving_{-1};
     bool graphic_{};

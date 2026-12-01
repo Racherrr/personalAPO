@@ -21,14 +21,20 @@
 ResponsePlot::ResponsePlot(QJsonArray filters, QWidget* parent, bool graphic)
     : QWidget(parent), filters_(std::move(filters)), graphic_(graphic)
 {
-    setMinimumHeight(145);
+    setMinimumHeight(180);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAccessibleName(graphic ? QStringLiteral("그래픽 EQ 목표 응답") : QStringLiteral("노드 주파수 응답, 48 kHz 기준"));
 }
 
-void ResponsePlot::paintEvent(QPaintEvent*)
+void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
 {
+    plottedArea_ = plot;
+    plottedColumns_ = columns;
+    plottedSelection_ = selected_;
+    plottedFilters_ = filters_;
+    responseCurve_ = {};
+    selectedCurve_ = {};
     constexpr double sampleRate = 48000;
     std::vector<BiQuad> sections;
     std::vector<FilterNode> points;
@@ -96,25 +102,11 @@ void ResponsePlot::paintEvent(QPaintEvent*)
             gain, frequency, sampleRate, width, isBandwidthOrSlope);
     }
 
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    const auto plot = axes();
-    if (plot.width() <= 0 || plot.height() <= 0) return;
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(palette().color(QPalette::AlternateBase));
-    painter.drawRoundedRect(plot, 6, 6);
-    painter.setBrush(Qt::NoBrush);
-    const auto grid = palette().color(QPalette::Mid);
-    const auto axisLabel = palette().color(QPalette::Disabled, QPalette::Text);
-    const int columns = qMax(200, qCeil(plot.width() * devicePixelRatioF()));
     for (int i = 0; i <= columns; ++i)
         frequencies.push_back(20 * std::pow(1000.0, static_cast<double>(i) / columns));
     std::sort(frequencies.begin(), frequencies.end());
     frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
-    std::vector<QPointF> response;
-    std::vector<double> individual;
     GainIterator graphicCurve(points);
-    double maximum = 12;
     const auto gainAt = [sampleRate](BiQuad& section, double hz) {
         auto db = section.gainAt(hz, sampleRate);
         if (!std::isfinite(db))
@@ -129,21 +121,34 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     {
         double db = graphic_ ? graphicCurve.gainAt(hz) : 0;
         for (auto& section : sections) db += gainAt(section, hz);
-        response.emplace_back(hz, db);
-        maximum = qMax(maximum, std::fabs(db));
+        const auto point = location(hz, db);
+        if (responseCurve_.elementCount() == 0) responseCurve_.moveTo(point);
+        else responseCurve_.lineTo(point);
         if (selectedSection >= 0)
         {
-            individual.push_back(gainAt(sections[selectedSection], hz));
-            maximum = qMax(maximum, std::fabs(individual.back()));
+            const auto selected = location(hz, gainAt(sections[selectedSection], hz));
+            if (selectedCurve_.elementCount() == 0) selectedCurve_.moveTo(selected);
+            else selectedCurve_.lineTo(selected);
         }
     }
-    for (const auto& entry : filters_)
-    {
-        const auto filter = entry.toObject();
-        if (filter.value("enabled").toBool(true))
-            maximum = qMax(maximum, std::fabs(filter.value("gain").toDouble()));
-    }
-    if (moving_ < 0) range_ = 12 * std::exp2(std::ceil(std::log2(maximum / 12)));
+}
+
+void ResponsePlot::paintEvent(QPaintEvent*)
+{
+    const auto plot = axes();
+    if (plot.width() <= 0 || plot.height() <= 0) return;
+    const int columns = qMax(200, qCeil(plot.width() * devicePixelRatioF()));
+    if (plottedArea_ != plot || plottedColumns_ != columns ||
+        plottedSelection_ != selected_ || plottedFilters_ != filters_)
+        rebuildCurves(plot, columns);
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(palette().color(QPalette::AlternateBase));
+    painter.drawRoundedRect(plot, 6, 6);
+    painter.setBrush(Qt::NoBrush);
+    const auto grid = palette().color(QPalette::Mid);
+    const auto axisLabel = palette().color(QPalette::Disabled, QPalette::Text);
     const auto x = [&](double hz) { return location(hz, 0).x(); };
     const auto y = [&](double db) { return location(20, db).y(); };
     for (int hz : {20, 100, 1000, 10000, 20000})
@@ -154,26 +159,25 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         painter.drawText(QPointF(x(hz) - 13, plot.bottom() + 18),
             hz >= 1000 ? QString::number(hz / 1000) + "k" : QString::number(hz));
     }
-    for (double db : {-range_, -range_ / 2, 0.0, range_ / 2, range_})
+    for (int db = -24; db <= 24; db += 6)
     {
-        painter.setPen(palette().color(db == 0 ? QPalette::Text : QPalette::Mid));
+        painter.setPen(QPen(palette().color(db == 0 ? QPalette::Text : QPalette::Mid), 1,
+            db % 12 ? Qt::DotLine : Qt::SolidLine));
         painter.drawLine(QPointF(plot.left(), y(db)), QPointF(plot.right(), y(db)));
         painter.setPen(axisLabel);
-        painter.drawText(QPointF(4, y(db) + 4), QString::number(db));
+        if (db % 12 == 0) painter.drawText(QPointF(4, y(db) + 4), QString::number(db));
     }
 
-    QPainterPath curve(location(response[0].x(), response[0].y()));
-    for (size_t i = 1; i < response.size(); ++i) curve.lineTo(location(response[i].x(), response[i].y()));
+    painter.save();
+    painter.setClipRect(plot);
     painter.setPen(QPen(palette().color(QPalette::Accent), 2.25));
-    painter.drawPath(curve);
-    if (selectedSection >= 0)
+    painter.drawPath(responseCurve_);
+    if (!selectedCurve_.isEmpty())
     {
-        QPainterPath single(location(response[0].x(), individual[0]));
-        for (size_t i = 1; i < response.size(); ++i) single.lineTo(location(response[i].x(), individual[i]));
         painter.setPen(QPen(palette().color(QPalette::Text), 1.2, Qt::DashLine));
-        painter.drawPath(single);
-        painter.setPen(QPen(palette().color(QPalette::Accent), 2.25));
+        painter.drawPath(selectedCurve_);
     }
+    painter.restore();
     for (int row = 0; row < filters_.size(); ++row)
     {
         const auto filter = filters_.at(row).toObject();
@@ -183,8 +187,9 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         const bool selected = row == selected_;
         painter.setPen(QPen(palette().color(QPalette::Accent), selected ? 2 : 1.5));
         painter.setBrush(selected ? palette().color(QPalette::Accent) : palette().color(QPalette::Base));
-        painter.drawEllipse(location(filter.value("hz").toDouble(1000),
-            variableGain ? filter.value("gain").toDouble() : 0), selected ? 5 : 4, selected ? 5 : 4);
+        const auto point = location(filter.value("hz").toDouble(1000), variableGain ? filter.value("gain").toDouble() : 0);
+        if (point.y() >= plot.top() && point.y() <= plot.bottom())
+            painter.drawEllipse(point, selected ? 5 : 4, selected ? 5 : 4);
     }
 }
 
@@ -197,7 +202,7 @@ QPointF ResponsePlot::location(double hz, double db) const
 {
     const auto plot = axes();
     return {plot.left() + plot.width() * std::log10(std::clamp(hz, 20.0, 20000.0) / 20) / 3,
-        plot.center().y() - std::clamp(db, -range_, range_) * plot.height() / (2 * range_)};
+        plot.center().y() - db * plot.height() / (2 * range_)};
 }
 
 QPointF ResponsePlot::values(QPointF at) const
@@ -220,6 +225,7 @@ int ResponsePlot::hit(QPointF at) const
         const bool variableGain = graphic_ || filter.value("type").toInt(5) >= 5;
         const auto point = location(filter.value("hz").toDouble(1000),
             variableGain ? filter.value("gain").toDouble() : 0);
+        if (point.y() < axes().top() || point.y() > axes().bottom()) continue;
         const auto distance = QLineF(point, at).length();
         if (distance < closest) { closest = distance; result = i; }
     }

@@ -69,8 +69,10 @@ double FrequencyPlotScene::yToDb(double y)
 
 double FrequencyPlotScene::dbToY(double db)
 {
+#ifndef PERSONAL_APO_INLINE_EDITOR
 	if (db < minDb || db > maxDb)
 		return -1;
+#endif
 
 	return (1 - (db - minDb) / (maxDb - minDb)) * maxY * zoomY;
 }

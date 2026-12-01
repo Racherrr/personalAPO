@@ -44,6 +44,9 @@ void FrequencyPlotVRuler::paintEvent(QPaintEvent*)
 
 	QPointF topLeft = view->mapToScene(0, 0);
 	QPointF bottomRight = view->mapToScene(view->viewport()->width(), view->viewport()->height());
+	#ifdef PERSONAL_APO_INLINE_EDITOR
+	const double dbStep = 12;
+#else
 	double dbStep = abs(s->yToDb(0) - s->yToDb(GUIHelper::scale(30)));
 
 	double dbBase = pow(10, floor(log10(dbStep)));
@@ -53,12 +56,17 @@ void FrequencyPlotVRuler::paintEvent(QPaintEvent*)
 		dbStep = 2 * dbBase;
 	else
 		dbStep = dbBase;
+#endif
 
 	double fromDb = floor(s->yToDb(topLeft.y()) / dbStep) * dbStep;
 	double toDb = ceil(s->yToDb(bottomRight.y()) / dbStep) * dbStep;
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	painter.setPen(palette().color(QPalette::Text));
+#else
 	bool dark = GUIHelper::isDarkMode();
 	painter.setPen(dark ? QColor(200, 200, 200) : QColor(50, 50, 50));
+#endif
 	for (double db = toDb; db <= fromDb; db += dbStep)
 	{
 		if (abs(db) < 1e-6)
@@ -92,10 +100,17 @@ void FrequencyPlotVRuler::paintEvent(QPaintEvent*)
 			rightTriangle.lineTo(QPoint(rect.right() + 4, center + 1));
 			path = path.united(rightTriangle);
 
+#ifdef PERSONAL_APO_INLINE_EDITOR
+			painter.setPen(palette().color(QPalette::Text));
+			painter.setBrush(palette().color(QPalette::Base));
+			painter.drawPath(path);
+			painter.setPen(palette().color(QPalette::Accent));
+#else
 			painter.setPen(dark ? QColor(200, 200, 200) : Qt::black);
 			painter.setBrush(dark ? Qt::black : Qt::white);
 			painter.drawPath(path);
 			painter.setPen(dark ? QColor(147, 161, 229) : Qt::blue);
+#endif
 			painter.drawText(0, center, width() - 2, 0, Qt::TextDontClip | Qt::AlignCenter, text);
 		}
 	}

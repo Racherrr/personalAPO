@@ -35,6 +35,7 @@
 #ifdef PERSONAL_APO_INLINE_EDITOR
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QMessageBox>
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <cmath>
@@ -149,6 +150,12 @@ void VSTPluginFilterGUI::on_openPanelButton_clicked()
 {
 	initPlugin();
 #ifdef PERSONAL_APO_INLINE_EDITOR
+	if (!effect)
+	{
+		QMessageBox::warning(this, QStringLiteral("VST"), ui->statusLabel->text().isEmpty() ?
+			QStringLiteral("플러그인을 초기화하지 못했습니다.") : ui->statusLabel->text());
+		return;
+	}
 	if (effect && !effect->hasEditor())
 	{
 		effect->writeToEffect(chunkData, paramMap);
@@ -182,7 +189,7 @@ void VSTPluginFilterGUI::on_openPanelButton_clicked()
 			});
 		}
 		if (form->rowCount() == 0)
-			ui->statusLabel->setText(QStringLiteral("이 플러그인에서 편집 가능한 파라미터를 찾지 못했습니다."));
+			QMessageBox::information(this, QStringLiteral("VST"), QStringLiteral("이 플러그인에서 편집 가능한 파라미터를 찾지 못했습니다."));
 		else dialog.exec();
 		return;
 	}
@@ -196,7 +203,7 @@ void VSTPluginFilterGUI::on_openPanelButton_clicked()
 #ifdef PERSONAL_APO_INLINE_EDITOR
 		if (!dialog.editorOpened())
 		{
-			ui->statusLabel->setText(QStringLiteral("플러그인의 전용 설정창을 열지 못했습니다."));
+			QMessageBox::warning(this, QStringLiteral("VST"), QStringLiteral("플러그인의 전용 설정창을 열지 못했습니다."));
 			return;
 		}
 #endif

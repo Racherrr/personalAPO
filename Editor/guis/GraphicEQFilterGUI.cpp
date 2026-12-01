@@ -154,15 +154,7 @@ bool GraphicEQFilterGUI::eventFilter(QObject* watched, QEvent* event)
 void GraphicEQFilterGUI::fitInlinePlot()
 {
 	if (scene->mouseGrabberItem()) return;
-	double low = 20, high = 20000, range = 12;
-	for (const auto& point : scene->getNodes())
-	{
-		if (point.freq > 0) low = std::min(low, point.freq);
-		high = std::max(high, point.freq);
-		range = std::max(range, std::abs(point.dbGain));
-	}
-	scene->fitRange(low, high, 12 * std::exp2(std::ceil(std::log2(range / 12))),
-		ui->graphicsView->viewport()->size());
+	scene->fitRange(20, 20000, 24, ui->graphicsView->viewport()->size());
 }
 #endif
 

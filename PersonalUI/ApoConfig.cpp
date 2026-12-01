@@ -389,11 +389,7 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
                 if (!state.isEmpty()) block += ' ' + state.toUtf8();
                 block += '\n';
             }
-            else if (kind == 10)
-            {
-                for (const auto& line : node.value("text").toString().toUtf8().split('\n'))
-                    block += "# " + QByteArray(line).replace('\r', ' ').replace('\0', ' ') + '\n';
-            }
+            else if (kind == 10) continue;
             else return {u"라이브 변환을 지원하지 않는 활성 노드가 있습니다. 초안과 원본은 유지됩니다."_s, {}};
         }
         block += end;

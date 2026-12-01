@@ -205,11 +205,13 @@ QWidget* ui::inlineVst(const QString& path, const QString& state, std::function<
         else params[parts[i]] = std::wcstof(parts[i + 1].c_str(), nullptr);
     auto* editor = new VSTPluginFilterGUI(VSTPluginLibrary::getInstance(path.toStdWString()), chunk, params);
     if (auto* pathField = editor->findChild<QLineEdit*>("pathLineEdit")) pathField->hide();
+    if (auto* status = editor->findChild<QLabel*>("statusLabel")) status->hide();
     if (auto* pathLabel = editor->findChild<QLabel*>("label")) pathLabel->hide();
     if (auto* panel = editor->findChild<QPushButton*>("openPanelButton"))
     {
         panel->setText(QStringLiteral("플러그인 설정 열기"));
         panel->setIcon(ui::glyph(ui::Glyph::settings));
+        panel->setObjectName("vstSettings");
         panel->setToolTip(path);
     }
     QObject::connect(editor, &IFilterGUI::updateModel, editor, [editor, changed = std::move(changed)] {
