@@ -15,7 +15,11 @@
 #include <QWidget>
 #include <QFocusEvent>
 #include <QStyleOptionButton>
+#include <QStyleOptionComboBox>
 #include <QProxyStyle>
+#include <QDial>
+#include <QMouseEvent>
+#include <QPointer>
 #include <cmath>
 
 #ifdef Q_OS_WIN
@@ -30,6 +34,21 @@ class ControlStyle final : public QProxyStyle
 public:
     ControlStyle() : QProxyStyle(QStringLiteral("Fusion")) {}
 
+    void drawControl(ControlElement element, const QStyleOption* option, QPainter* painter,
+        const QWidget* widget) const override
+    {
+        const auto* combo = qstyleoption_cast<const QStyleOptionComboBox*>(option);
+        if (element == CE_ComboBoxLabel && combo && widget && widget->property("parameterLabel").toBool())
+        {
+            const auto labelRect = combo->rect.adjusted(14, 0, -14, 0);
+            drawItemText(painter, labelRect, Qt::AlignCenter | Qt::TextSingleLine,
+                combo->palette, true, combo->fontMetrics.elidedText(combo->currentText, Qt::ElideRight, labelRect.width()),
+                QPalette::Text);
+            return;
+        }
+        QProxyStyle::drawControl(element, option, painter, widget);
+    }
+
     void drawComplexControl(ComplexControl control, const QStyleOptionComplex* option,
         QPainter* painter, const QWidget* widget) const override
     {
@@ -43,7 +62,7 @@ public:
         const QPointF center = QRectF(dial->rect).center();
         const qreal radius = qMax(1.0, qMin(dial->rect.width(), dial->rect.height()) * 0.5 - 4.0);
         const qreal fraction = sliderPositionFromValue(dial->minimum, dial->maximum,
-            dial->sliderPosition, 1000, dial->upsideDown) / 1000.0;
+            dial->sliderPosition, 1000, false) / 1000.0;
         const auto& palette = dial->palette;
         const auto accent = palette.color(dial->state.testFlag(State_Enabled) ? QPalette::Accent : QPalette::Mid);
         const QRectF track(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius);
@@ -70,6 +89,42 @@ public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override
     {
+        if (auto* dial = qobject_cast<QDial*>(watched))
+        {
+            const auto type = event->type();
+            if (type == QEvent::UngrabMouse && dial == dragged_)
+            {
+                dragged_.clear();
+                dial->setSliderDown(false);
+            }
+            if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick)
+            {
+                const auto* mouse = static_cast<QMouseEvent*>(event);
+                if (mouse->button() == Qt::LeftButton)
+                {
+                    dragged_ = dial;
+                    startX_ = mouse->globalPosition().x();
+                    startValue_ = dial->value();
+                    dial->setFocus(Qt::MouseFocusReason);
+                    dial->setSliderDown(true);
+                    return true;
+                }
+            }
+            if (dial == dragged_ && (type == QEvent::MouseMove || type == QEvent::MouseButtonRelease))
+            {
+                const auto* mouse = static_cast<QMouseEvent*>(event);
+                if (type == QEvent::MouseButtonRelease && mouse->button() != Qt::LeftButton) return false;
+                const double range = static_cast<double>(dial->maximum()) - dial->minimum();
+                const double value = startValue_ + (mouse->globalPosition().x() - startX_) * range / 280.0;
+                dial->setSliderPosition(qRound(qBound<double>(dial->minimum(), value, dial->maximum())));
+                if (type == QEvent::MouseButtonRelease)
+                {
+                    dragged_.clear();
+                    dial->setSliderDown(false);
+                }
+                return true;
+            }
+        }
         if (event->type() == QEvent::Wheel)
         {
             for (auto* widget = qobject_cast<QWidget*>(watched); widget; widget = widget->parentWidget())
@@ -113,6 +168,11 @@ public:
         }
         return false;
     }
+private:
+    QPointer<QDial> dragged_;
+    qreal startX_{};
+    int startValue_{};
+
 };
 
 class LineIcon final : public QIconEngine
@@ -394,6 +454,19 @@ QPushButton, QComboBox, QLineEdit, QAbstractSpinBox {
     padding: 4px 10px; min-height: 21px; border: 1px solid %4; border-radius: 9px; background: %3; color: %5;
 }
 QComboBox::drop-down { width: 25px; border: none; }
+QComboBox[parameterLabel=true], QLabel[parameterLabel=true] {
+    background: transparent; border: none; min-height: 20px; padding: 0; color: %5;
+}
+QComboBox[parameterLabel=true]::drop-down { width: 14px; }
+QComboBox[parameterLabel=true]::down-arrow { image: url(:/theme/arrow-down.png); width: 7px; height: 4px; }
+QComboBox[parameterLabel=true]::down-arrow:disabled { image: none; }
+QComboBox[parameterLabel=true]:hover, QComboBox[parameterLabel=true][keyboardFocus=true] { color: %8; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+    subcontrol-origin: border; width: 18px; border: none; background: transparent;
+}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background: %7; }
+QAbstractSpinBox::up-arrow { image: url(:/theme/arrow-up.png); width: 8px; height: 5px; }
+QAbstractSpinBox::down-arrow { image: url(:/theme/arrow-down.png); width: 8px; height: 5px; }
 QToolButton { border: 1px solid transparent; border-radius: 9px; padding: 3px 6px; }
 QToolButton#presetAction { min-width: 30px; min-height: 30px; padding: 0; border: 1px solid %4; border-radius: 7px; }
 QToolButton[nodeControl=true] { padding: 2px; min-width: 22px; min-height: 22px; }
@@ -413,7 +486,7 @@ QListWidget::item { padding: 6px 9px; border-radius: 11px; }
 QListWidget#devices::item { padding: 0; border-radius: 7px; }
 QToolButton#devicePower, QToolButton#devicePower:hover, QToolButton#devicePower:pressed,
 QToolButton#devicePower:focus, QToolButton#devicePower[keyboardFocus=true] {
-    background: transparent; border: none; outline: none; padding: 0; color: %6;
+    background: transparent; border: none; outline: none; padding: 0; color: %6; font-size: 19px; font-weight: 700;
 }
 QToolButton#devicePower:checked, QToolButton#devicePower:checked:hover,
 QToolButton#devicePower:checked:pressed, QToolButton#devicePower:checked:focus { color: %8; }

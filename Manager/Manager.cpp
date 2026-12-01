@@ -8,6 +8,9 @@
 
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <knownfolders.h>
+#include <unordered_map>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -441,6 +444,30 @@ private:
         return enabled;
     }
 
+    static std::unordered_map<std::wstring, std::wstring> readAliases()
+    {
+        PWSTR raw{};
+        if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &raw))) return {};
+        const std::filesystem::path path = std::filesystem::path(raw) / L"personalAPO" / L"device-aliases.txt";
+        CoTaskMemFree(raw);
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const auto size = file.tellg();
+        if (size <= 0 || size > 1024 * 1024 || static_cast<std::streamoff>(size) % sizeof(wchar_t)) return {};
+        std::wstring text(static_cast<size_t>(size) / sizeof(wchar_t), L'\0');
+        file.seekg(0);
+        if (!file.read(reinterpret_cast<char*>(text.data()), static_cast<std::streamsize>(size))) return {};
+        std::unordered_map<std::wstring, std::wstring> aliases;
+        std::wistringstream lines(text);
+        std::wstring line;
+        while (std::getline(lines, line))
+        {
+            const auto tab = line.find(L'\t');
+            if (tab != std::wstring::npos && tab + 1 < line.size())
+                aliases.emplace(line.substr(0, tab), line.substr(tab + 1));
+        }
+        return aliases;
+    }
+
     void showMenu(POINT point)
     {
         if (closing_) return;
@@ -448,7 +475,8 @@ private:
         if (!menu) return;
         AppendMenuW(menu, MF_STRING, OpenUi, L"메인 설정창 열기");
         const auto eq = configuredEq();
-        const auto appendDefault = [&](const wchar_t* label, const manager::EndpointList& endpoints) {
+        const auto aliases = readAliases();
+        const auto appendDefault = [&](const wchar_t* label, const wchar_t* prefix, const manager::EndpointList& endpoints) {
             std::wstring caption = label;
             if (!endpoints.defaultId) caption += L" · 조회 실패";
             else if (endpoints.defaultId->empty()) caption += L" · 미연결";
@@ -460,6 +488,8 @@ private:
                 else
                 {
                     std::wstring name = device->name.empty() ? L"이름 미확인" : device->name;
+                    const auto alias = aliases.find(prefix + device->id);
+                    if (alias != aliases.end()) name = alias->second;
                     if (name.size() > 40)
                     {
                         name.resize(40);
@@ -481,8 +511,8 @@ private:
             }
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, caption.c_str());
         };
-        appendDefault(L"출력", latest_.outputs);
-        appendDefault(L"입력", latest_.inputs);
+        appendDefault(L"출력", L"O:", latest_.outputs);
+        appendDefault(L"입력", L"I:", latest_.inputs);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (recoveryProcess_ ? MF_GRAYED : 0), ManualRecovery, L"수동 복구");
         AppendMenuW(menu, MF_STRING, OpenSettings, L"설정");

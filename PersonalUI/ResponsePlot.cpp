@@ -10,7 +10,8 @@
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QPointer>
-#include <array>
+#include <QtMath>
+
 #include <QPainterPath>
 #include <algorithm>
 #include <cmath>
@@ -32,6 +33,10 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     std::vector<BiQuad> sections;
     std::vector<FilterNode> points;
     int selectedSection = -1;
+    std::vector<double> frequencies;
+    const auto addFrequency = [&](double hz) {
+        if (std::isfinite(hz) && hz >= 20 && hz <= 20000) frequencies.push_back(hz);
+    };
     for (int row = 0; row < filters_.size(); ++row)
     {
         const auto filter = filters_.at(row).toObject();
@@ -39,6 +44,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         if (graphic_)
         {
             const double hz = filter.value("hz").toDouble();
+            addFrequency(hz);
             if (hz >= 20 && hz <= 20000 && (points.empty() || hz > points.back().freq))
                 points.emplace_back(hz, filter.value("gain").toDouble());
             continue;
@@ -50,6 +56,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         auto width = filter.value("q").toDouble(1);
         bool isBandwidthOrSlope = false;
         bool corner = false;
+        if (command.isEmpty() && shelf) corner = true;
         if (!command.isEmpty())
         {
             const auto mode = command.section(' ', 1, 1);
@@ -78,6 +85,12 @@ void ResponsePlot::paintEvent(QPaintEvent*)
             frequency = type == BiQuad::LOW_SHELF ? frequency * adjustment : frequency / adjustment;
         }
         if (frequency <= 0 || frequency >= sampleRate / 2 || width <= 0) continue;
+        addFrequency(frequency);
+        // Sample around each resonance as well as across the visible pixel grid.
+        const double span = isBandwidthOrSlope && !shelf ? width * std::log(2.0) :
+            1.0 / (isBandwidthOrSlope ? 1.0 : width);
+        for (const double offset : {-2., -1., -.5, -.25, -.125, .125, .25, .5, 1., 2.})
+            addFrequency(frequency * std::exp(span * offset));
         if (row == selected_) selectedSection = static_cast<int>(sections.size());
         sections.emplace_back(static_cast<BiQuad::Type>(type),
             gain, frequency, sampleRate, width, isBandwidthOrSlope);
@@ -93,27 +106,43 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     painter.setBrush(Qt::NoBrush);
     const auto grid = palette().color(QPalette::Mid);
     const auto axisLabel = palette().color(QPalette::Disabled, QPalette::Text);
-    std::array<QPointF, 201> response{};
-    std::array<double, 201> individual{};
+    const int columns = qMax(200, qCeil(plot.width() * devicePixelRatioF()));
+    for (int i = 0; i <= columns; ++i)
+        frequencies.push_back(20 * std::pow(1000.0, static_cast<double>(i) / columns));
+    std::sort(frequencies.begin(), frequencies.end());
+    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
+    std::vector<QPointF> response;
+    std::vector<double> individual;
     GainIterator graphicCurve(points);
     double maximum = 12;
-    for (size_t i = 0; i < response.size(); ++i)
+    const auto gainAt = [sampleRate](BiQuad& section, double hz) {
+        auto db = section.gainAt(hz, sampleRate);
+        if (!std::isfinite(db))
+        {
+            // At an exact transfer-function zero the dB response has no finite value.
+            db = section.gainAt(hz * (1 + 1e-5), sampleRate);
+            if (!std::isfinite(db)) db = -160;
+        }
+        return db;
+    };
+    for (const auto hz : frequencies)
     {
-        const double hz = 20 * std::pow(1000.0, i / 200.0);
         double db = graphic_ ? graphicCurve.gainAt(hz) : 0;
-        for (auto& section : sections) db += section.gainAt(hz, sampleRate);
-        if (!std::isfinite(db)) db = 0;
-        response[i] = {hz, db};
+        for (auto& section : sections) db += gainAt(section, hz);
+        response.emplace_back(hz, db);
         maximum = qMax(maximum, std::fabs(db));
         if (selectedSection >= 0)
         {
-            const auto selected = sections[selectedSection].gainAt(hz, sampleRate);
-            individual[i] = std::isfinite(selected) ? selected : 0;
-            maximum = qMax(maximum, std::fabs(individual[i]));
+            individual.push_back(gainAt(sections[selectedSection], hz));
+            maximum = qMax(maximum, std::fabs(individual.back()));
         }
     }
     for (const auto& entry : filters_)
-        maximum = qMax(maximum, std::fabs(entry.toObject().value("gain").toDouble()));
+    {
+        const auto filter = entry.toObject();
+        if (filter.value("enabled").toBool(true))
+            maximum = qMax(maximum, std::fabs(filter.value("gain").toDouble()));
+    }
     if (moving_ < 0) range_ = 12 * std::exp2(std::ceil(std::log2(maximum / 12)));
     const auto x = [&](double hz) { return location(hz, 0).x(); };
     const auto y = [&](double db) { return location(20, db).y(); };

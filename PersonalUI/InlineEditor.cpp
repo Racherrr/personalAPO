@@ -128,8 +128,31 @@ QWidget* ui::inlineEditor(const QJsonObject& node, const QString& configPath, Ha
                 !node.value("editorParameters").toString().endsWith(" samples")); break;
     default: return nullptr;
     }
+    for (const auto name : {"gainLabel", "delayLabel"})
+        if (auto* label = editor->findChild<QLabel*>(name)) label->setProperty("parameterLabel", true);
+    if (auto* units = editor->findChild<QComboBox*>("unitComboBox"))
+        units->setProperty("parameterLabel", true);
     observe(editor, node, std::move(changed));
     return editor;
+}
+
+QJsonObject ui::newFilter(int type, double hz, double gain)
+{
+    const auto kind = static_cast<BiQuad::Type>(type);
+    const bool shelf = kind == BiQuad::LOW_SHELF || kind == BiQuad::HIGH_SHELF;
+    const double width = shelf ? 0.9 : kind == BiQuad::NOTCH ? 30.0 :
+        kind <= BiQuad::BAND_PASS ? std::sqrt(0.5) : 1.0;
+    const double level = qBound(-24.0, gain, 24.0);
+    BiQuadFilterGUI editor(kind, level, hz, width, shelf, false);
+    QString command, parameters;
+    editor.store(command, parameters);
+    const auto combo = [&](const char* name) { return editor.findChild<QComboBox*>(name)->currentIndex(); };
+    const auto value = [&](const char* name) { return editor.findChild<QDoubleSpinBox*>(name)->value(); };
+    QJsonObject state;
+    for (const auto name : {"typeComboBox", "freqComboBox", "qComboBox"}) state[name] = combo(name);
+    for (const auto name : {"freqSpinBox", "gainSpinBox", "qSpinBox"}) state[name] = value(name);
+    return QJsonObject{{"enabled", true}, {"type", type}, {"hz", value("freqSpinBox")},
+        {"gain", value("gainSpinBox")}, {"q", value("qSpinBox")}, {"editorParameters", parameters}, {"editorState", state}};
 }
 
 QWidget* ui::inlineFilter(const QJsonObject& filter, Handler changed)
@@ -149,6 +172,13 @@ QWidget* ui::inlineFilter(const QJsonObject& filter, Handler changed)
         for (const auto name : {"freqSpinBox", "gainSpinBox", "qSpinBox"})
             field(name)->setValue(state.value(name).toDouble());
     }
+    combo("typeComboBox")->hide();
+    for (const auto name : {"freqComboBox", "qComboBox"})
+    {
+        auto* label = combo(name);
+        label->setProperty("parameterLabel", true);
+    }
+    editor->findChild<QLabel*>("gainLabel")->setProperty("parameterLabel", true);
     observe(editor, filter, std::move(changed), [field, combo](QJsonObject& output, IFilterGUI*) {
         QJsonObject options;
         for (const auto name : {"typeComboBox", "freqComboBox", "qComboBox"})

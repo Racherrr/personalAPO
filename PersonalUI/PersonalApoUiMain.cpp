@@ -40,6 +40,11 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QCursor>
+#include <cmath>
+#include <QRubberBand>
+#include <QPointer>
+#include <QStringEncoder>
 #include <QListWidget>
 #include <QLockFile>
 #include <QMainWindow>
@@ -187,6 +192,30 @@ ManagerSnapshot readManager(const QString& path)
     return state;
 }
 
+class AliasEdit final : public QLineEdit
+{
+protected:
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        QLineEdit::focusOutEvent(event);
+        Q_EMIT editingFinished();
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() == Qt::Key_Escape)
+        {
+            setProperty("cancelled", true);
+            Q_EMIT editingFinished();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+};
+
+const QStringList filterNames{u"Low-pass filter"_s, u"High-pass filter"_s, u"Band-pass filter"_s,
+    u"Notch filter"_s, u"All-pass filter"_s, u"Peaking filter"_s, u"Low-shelf filter"_s, u"High-shelf filter"_s};
+
 class DragHandle : public QLabel
 {
 public:
@@ -223,7 +252,7 @@ private:
 class NodePanel : public QWidget
 {
 public:
-    NodePanel() { setAcceptDrops(true); }
+    NodePanel() : indicator_(QRubberBand::Line, this) { setAcceptDrops(true); }
     std::function<void(int, int)> moved;
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override
@@ -231,16 +260,34 @@ protected:
         if (event->source() == this && event->mimeData()->hasFormat("application/x-personalapo-row"))
             event->acceptProposedAction();
     }
-    void dropEvent(QDropEvent* event) override
+    void dragMoveEvent(QDragMoveEvent* event) override
     {
-        if (event->source() != this) return;
-        const auto from = event->mimeData()->data("application/x-personalapo-row").toInt();
-        int to = 0;
-        while (to < layout()->count() &&
-            event->position().y() > layout()->itemAt(to)->geometry().center().y()) ++to;
-        if (moved) moved(from, to);
+        if (event->source() != this || !layout()->count()) return;
+        const int to = insertion(event->position().y());
+        const int y = to == layout()->count() ? layout()->itemAt(to - 1)->geometry().bottom()
+            : layout()->itemAt(to)->geometry().top();
+        indicator_.setGeometry(0, y, width(), 3);
+        indicator_.show();
         event->acceptProposedAction();
     }
+    void dragLeaveEvent(QDragLeaveEvent*) override { indicator_.hide(); }
+    void dropEvent(QDropEvent* event) override
+    {
+        indicator_.hide();
+        if (event->source() != this) return;
+        const auto from = event->mimeData()->data("application/x-personalapo-row").toInt();
+        if (moved) moved(from, insertion(event->position().y()));
+        event->acceptProposedAction();
+    }
+private:
+    int insertion(qreal y) const
+    {
+        int row = 0;
+        while (row < layout()->count() && y > layout()->itemAt(row)->geometry().center().y()) ++row;
+        return row;
+    }
+    QRubberBand indicator_;
+
 };
 
 QLabel* heading(const QString& text)
@@ -287,17 +334,16 @@ public:
             data_["bundleMapPending"] = seedDeviceDefaults;
             save();
         }
+        loadAliases();
         setWindowTitle("personalAPO");
-        resize(1220, 730);
-        restoreGeometry(QByteArray::fromBase64(data_.value("geometry").toString().toLatin1()));
         setMinimumSize(880, 560);
-        if (data_.value("layoutRevision").toInt() < 2 && !isMaximized())
+        if (!restoreGeometry(QByteArray::fromBase64(data_.value("geometry").toString().toLatin1())))
         {
-            const auto* display = screen();
-            const int target = display ? qMin(1160, display->availableGeometry().width()) : 1160;
-            resize(qMax(width(), target), height());
+            // Sidebar, scroll bar and margins leave room for the channel matrix.
+            const auto available = screen()->availableGeometry().size();
+            resize(QSize(1120, 700).boundedTo(available));
         }
-        data_["layoutRevision"] = 2;
+
 
         auto* central = new QWidget;
         auto* body = new QVBoxLayout(central);
@@ -482,6 +528,41 @@ protected:
     }
 
 private:
+    QString deviceName(const Endpoint& device) const
+    {
+        return aliases_.value(device.key).toString(device.name);
+    }
+
+    bool saveAlias(const QString& key, const QString& alias)
+    {
+        auto next = aliases_;
+        if (alias.isEmpty()) next.remove(key);
+        else next[key] = alias;
+        QString text;
+        for (auto it = next.begin(); it != next.end(); ++it)
+            text += it.key() + u'\t' + it.value().toString() + u'\n';
+        const QByteArray bytes = QStringEncoder(QStringEncoder::Utf16LE)(text);
+        QSaveFile file(dataDirectory() + "/device-aliases.txt");
+        if (bytes.size() > 1024 * 1024 || !file.open(QIODevice::WriteOnly) ||
+            file.write(bytes) != bytes.size() || !file.commit()) return false;
+        aliases_ = next;
+        return true;
+    }
+
+    void loadAliases()
+    {
+        QFile file(dataDirectory() + "/device-aliases.txt");
+        if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024) return;
+        const QString text = QStringDecoder(QStringDecoder::Utf16LE)(file.readAll());
+        for (const auto& line : text.split(u'\n'))
+        {
+            const auto tab = line.indexOf(u'\t');
+            if (tab > 2 && tab + 1 < line.size()) aliases_[line.left(tab)] = line.mid(tab + 1);
+        }
+    }
+
+    QJsonObject aliases_;
+
     bool save()
     {
         data_["version"] = 1;
@@ -595,7 +676,7 @@ private:
         for (int i = 0; i < kinds.size(); ++i)
             menu->addAction(kinds[i], this, [this, i] {
                 auto next = nodes_;
-                QJsonObject node{{"kind", i}, {"name", kinds[i]}, {"enabled", true}};
+                QJsonObject node{{"kind", i}, {"name", kinds[i]}, {"enabled", true}, {"expanded", true}};
                 if (i == 8 || i == 9 || i == 11) node["enabled"] = false;
                 if (i == 2) node["points"] = QJsonArray{};
                 if (i == 4) node["channels"] = QJsonArray{};
@@ -818,21 +899,21 @@ private:
         QListWidgetItem* first = nullptr;
         for (const auto& device : snapshot_.devices)
         {
-            const auto caption = device.name + (device.isDefault ? u" · 기본"_s : QString{});
+            const auto caption = deviceName(device) + (device.isDefault ? u" · 기본"_s : QString{});
             auto* item = new QListWidgetItem(device.key.startsWith("O:") ? outputs_ : inputs_);
             item->setData(Qt::AccessibleTextRole, caption);
             item->setData(Qt::UserRole, device.key);
-            item->setToolTip(device.name + '\n' + device.key.mid(2));
+            item->setToolTip(deviceName(device) + '\n' + device.key.mid(2));
             auto* row = new QWidget;
             auto* layout = new QHBoxLayout(row);
             layout->setContentsMargins(2, 0, 3, 0);
             layout->setSpacing(4);
             auto* power = new QToolButton;
             power->setObjectName("devicePower");
-            power->setFixedSize(28, 30);
+            power->setFixedSize(30, 30);
             power->setText(u"⏻"_s);
             power->setCheckable(true);
-            power->setAccessibleName(u"%1 음향 처리 전원"_s.arg(device.name));
+            power->setAccessibleName(u"%1 음향 처리 전원"_s.arg(deviceName(device)));
             power->setFocusPolicy(Qt::StrongFocus);
             powerButtons_.insert(device.key, power);
             layout->addWidget(power);
@@ -853,13 +934,42 @@ private:
                 else QMessageBox::warning(this, "personalAPO", u"APO 슬롯을 조회할 수 없습니다. Manager 상태를 확인하세요."_s);
             });
             row->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(row, &QWidget::customContextMenuRequested, this, [this, row, device](QPoint point) {
+            connect(row, &QWidget::customContextMenuRequested, this, [this, row, layout, label, power, item, device](QPoint point) {
                 QMenu menu;
-                auto* manage = menu.addAction(u"APO 등록 및 설치 모드…"_s);
-                auto* remove = menu.addAction(u"APO 등록 해제…"_s);
-                remove->setEnabled(device.slot == u"연결 확인"_s);
-                const auto* chosen = menu.exec(row->mapToGlobal(point));
-                if (chosen == manage || chosen == remove) openDeviceSelector(device.key, chosen == remove);
+                auto* rename = menu.addAction(ui::glyph(ui::Glyph::edit), u"이름 변경"_s);
+                const QPointer<QWidget> guard(row);
+                if (menu.exec(row->mapToGlobal(point)) != rename || !guard || !label->isVisible()) return;
+                auto* edit = new AliasEdit;
+                edit->setMaxLength(150);
+                edit->setText(deviceName(device));
+                layout->addWidget(edit, 1);
+                label->hide();
+                connect(edit, &QLineEdit::editingFinished, row, [this, edit, label, power, item, row, device] {
+                    if (edit->isHidden()) return;
+                    const auto alias = edit->text().trimmed().replace(u'\t', u' ').replace(u'\r', u' ').replace(u'\n', u' ');
+                    const QSignalBlocker block(edit);
+                    edit->hide();
+                    edit->deleteLater();
+                    label->show();
+                    if (edit->property("cancelled").toBool() || alias == deviceName(device)) return;
+                    if (!saveAlias(device.key, alias == device.name ? QString{} : alias))
+                    {
+                        QMessageBox::warning(this, "personalAPO", u"장치 이름을 저장하지 못했습니다."_s);
+                        return;
+                    }
+                    const auto name = deviceName(device);
+                    const auto caption = name + (device.isDefault ? u" · 기본"_s : QString{});
+                    label->setText(caption);
+                    item->setData(Qt::AccessibleTextRole, caption);
+                    item->setToolTip(name + u'\n' + device.key.mid(2));
+                    label->setToolTip(item->toolTip());
+                    row->setToolTip(item->toolTip());
+                    power->setAccessibleName(u"%1 음향 처리 전원"_s.arg(name));
+                    if (key_ == device.key) title_->setText(name);
+                });
+                connect(edit, &QLineEdit::returnPressed, edit, [edit] { Q_EMIT edit->editingFinished(); });
+                edit->setFocus(Qt::OtherFocusReason);
+                edit->selectAll();
             });
             if (!first) first = item;
             if (device.key == preferred_ || (preferred_.isEmpty() && device.key == key_)) choice = item;
@@ -876,7 +986,7 @@ private:
         select(choice ? choice->data(Qt::UserRole).toString() : QString{});
         QList<QPair<QString, QString>> devices;
         for (const auto& endpoint : snapshot_.devices)
-            devices.append({endpoint.key, (endpoint.key.startsWith("O:") ? u"출력 · "_s : u"입력 · "_s) + endpoint.name});
+            devices.append({endpoint.key, (endpoint.key.startsWith("O:") ? u"출력 · "_s : u"입력 · "_s) + deviceName(endpoint)});
         programs_->refreshDevices(devices);
         diagnostics_->setPlainText(snapshot_.ready ? snapshot_.status : u"Manager 상태를 받을 수 없습니다."_s);
         if (!snapshot_.ready) statusBar()->showMessage(u"Manager 상태를 받을 수 없습니다."_s);
@@ -923,7 +1033,7 @@ private:
                 const bool known = guidSyntax.match(endpoint.guid).hasMatch() &&
                     (installed || endpoint.slot == u"연결 없음"_s);
                 auto* row = new QHBoxLayout;
-                auto* enabled = new ui::KeyboardCheckBox(endpoint.name + u" · "_s + endpoint.slot);
+                auto* enabled = new ui::KeyboardCheckBox(deviceName(endpoint) + u" · "_s + endpoint.slot);
                 enabled->setEnabled(known);
                 enabled->setChecked(installed || (known && endpoint.key == selected));
                 row->addWidget(enabled, 1);
@@ -937,7 +1047,7 @@ private:
                 updatePlanned();
                 connect(enabled, &QCheckBox::toggled, planned, updatePlanned);
                 row->addWidget(planned);
-                mode->setAccessibleName(u"%1 설치 모드"_s.arg(endpoint.name));
+                mode->setAccessibleName(u"%1 설치 모드"_s.arg(deviceName(endpoint)));
                 mode->setVisible(false);
                 mode->setEnabled(known && enabled->isChecked());
                 connect(advanced, &QToolButton::toggled, mode, &QWidget::setVisible);
@@ -1311,7 +1421,7 @@ private:
             for (const auto& device : snapshot_.devices)
                 if (device.key == key)
                 {
-                    title_->setText(device.name);
+                    title_->setText(deviceName(device));
                     registration_->setText(device.slot == u"연결 확인"_s ? QString{} :
                         u"장치 관리에서 APO 등록 상태를 확인하세요."_s);
                     break;
@@ -1732,19 +1842,33 @@ private:
                 layout->addWidget(plot);
             }
             QList<QWidget*> editors;
-            const auto add = [editList](double hz, double gain) {
+            const auto add = [editList](int type, double hz, double gain) {
                 editList([&](QJsonArray& next) {
-                    next.append(QJsonObject{{"enabled", true}, {"type", 5}, {"hz", hz},
-                        {"gain", std::clamp(gain, -24.0, 24.0)}, {"q", 1}});
+                    next.append(ui::newFilter(type, hz, gain));
                 });
             };
             if (kind == 1 || filters.isEmpty())
             {
-                if (plot) plot->pointAdded = add;
+                const auto chooseType = [this, add](double hz, double gain) {
+                    QMenu menu(this);
+                    for (int type = 0; type < filterNames.size(); ++type)
+                        menu.addAction(filterNames[type], this, [add, type, hz, gain] { add(type, hz, gain); });
+                    menu.exec(QCursor::pos());
+                };
+                if (plot) plot->pointAdded = chooseType;
                 auto* addFilter = new QPushButton(ui::glyph(ui::Glyph::add), u"필터 추가"_s);
-                connect(addFilter, &QPushButton::clicked, this, [add] { add(1000, 0); });
+                connect(addFilter, &QPushButton::clicked, this, [chooseType] { chooseType(1000, 0); });
                 layout->addWidget(addFilter, 0, Qt::AlignLeft);
             }
+            auto* filterPanel = new NodePanel;
+            auto* filterRows = new QVBoxLayout(filterPanel);
+            filterRows->setContentsMargins(0, 0, 0, 0);
+            filterRows->setSpacing(5);
+            layout->addWidget(filterPanel);
+            filterPanel->moved = [editList, count = filters.size()](int from, int to) {
+                if (from < 0 || from >= count || to < 0 || to > count || from == to || from + 1 == to) return;
+                editList([&](QJsonArray& next) { next.insert(to > from ? to - 1 : to, next.takeAt(from)); });
+            };
             for (int row = 0; row < filters.size(); ++row)
             {
                 const auto filter = filters.at(row).toObject();
@@ -1754,27 +1878,30 @@ private:
                 filterLayout->setContentsMargins(8, 5, 8, 7);
                 filterLayout->setSpacing(4);
                 auto* actions = new QHBoxLayout;
-                auto* enabled = new ui::ToggleSwitch(u"필터 %1 활성화"_s.arg(row + 1));
+                auto* enabled = new ui::ToggleSwitch;
+                const auto type = filter.value("type").toInt(5);
+                enabled->setAccessibleName(filterNames.value(type) + u" 활성화"_s);
                 enabled->setChecked(filter.value("enabled").toBool(true));
                 actions->addWidget(enabled);
-                connect(enabled, &QCheckBox::clicked, this, [this, editList, row, enabled, plot](bool on) {
+                actions->addWidget(new QLabel(filterNames.value(type)));
+                connect(enabled, &QCheckBox::clicked, this, [editList, row, plot, active = node.value("enabled").toBool(true)](bool on) {
                     editList([&](QJsonArray& next) {
                         auto entry = next.at(row).toObject();
                         entry["enabled"] = on;
                         next.replace(row, entry);
+                        if (active && plot) plot->setFilters(next);
                     }, false);
-                    if (plot) QTimer::singleShot(150, enabled, [this] { rebuildNodes(); });
                 });
-                if (kind == 1)
-                    for (const int direction : {-1, 1})
-                        tool(actions, direction < 0 ? u"위로"_s : u"아래로"_s, [editList, row, direction] {
-                            editList([&](QJsonArray& next) {
-                                if (row + direction >= 0 && row + direction < next.size())
-                                    next.insert(row + direction, next.takeAt(row));
-                            });
-                        });
-                tool(actions, u"삭제"_s, [editList, row] { editList([&](QJsonArray& next) { next.removeAt(row); }); });
                 actions->addStretch();
+                auto* remove = new QToolButton;
+                remove->setIcon(ui::glyph(ui::Glyph::remove));
+                remove->setToolTip(u"필터 삭제"_s);
+                remove->setAccessibleName(remove->toolTip());
+                actions->addWidget(remove);
+                connect(remove, &QToolButton::clicked, this, [editList, row] {
+                    editList([&](QJsonArray& next) { next.removeAt(row); });
+                });
+                if (kind == 1) actions->addWidget(new DragHandle(row, filterPanel));
                 filterLayout->addLayout(actions);
                 auto* editor = ui::inlineFilter(filter, [editList, row, plot, active = node.value("enabled").toBool(true), owner = layout->parentWidget()](const QJsonObject& edited) {
                     if (owner->isHidden()) return;
@@ -1787,7 +1914,7 @@ private:
                     }, false, true);
                 });
                 filterLayout->addWidget(editor);
-                layout->addWidget(filterCard);
+                filterRows->addWidget(filterCard);
                 editors.append(editor);
             }
             if (plot) plot->pointMoved = [editors](int row, double hz, double gain) {
