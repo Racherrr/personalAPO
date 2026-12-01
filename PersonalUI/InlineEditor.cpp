@@ -1,4 +1,5 @@
 #include "InlineEditor.h"
+#include "Theme.h"
 
 #include <cfloat>
 #include <cmath>
@@ -9,6 +10,9 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
 
 #include "Editor/guis/BiQuadFilterGUI.h"
 #include "Editor/guis/DelayFilterGUI.h"
@@ -170,6 +174,14 @@ QWidget* ui::inlineVst(const QString& path, const QString& state, std::function<
         if (parts[i] == L"ChunkData") chunk = parts[i + 1];
         else params[parts[i]] = std::wcstof(parts[i + 1].c_str(), nullptr);
     auto* editor = new VSTPluginFilterGUI(VSTPluginLibrary::getInstance(path.toStdWString()), chunk, params);
+    if (auto* pathField = editor->findChild<QLineEdit*>("pathLineEdit")) pathField->hide();
+    if (auto* pathLabel = editor->findChild<QLabel*>("label")) pathLabel->hide();
+    if (auto* panel = editor->findChild<QPushButton*>("openPanelButton"))
+    {
+        panel->setText(QStringLiteral("플러그인 설정 열기"));
+        panel->setIcon(ui::glyph(ui::Glyph::settings));
+        panel->setToolTip(path);
+    }
     QObject::connect(editor, &IFilterGUI::updateModel, editor, [editor, changed = std::move(changed)] {
         QString command, parameters;
         editor->store(command, parameters);

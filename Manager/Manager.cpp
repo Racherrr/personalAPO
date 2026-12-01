@@ -9,6 +9,9 @@
 #include <objbase.h>
 #include <shellapi.h>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unordered_set>
 #include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
@@ -33,12 +36,12 @@ constexpr UINT_PTR AudioTimer = 1;
 constexpr UINT_PTR RecoveryTimer = 2;
 constexpr UINT_PTR ShutdownTimer = 3;
 constexpr UINT FirstTargetCommand = 100;
-constexpr UINT FirstDeviceCommand = 10000;
+constexpr UINT FirstRecoveryCommand = 10000;
 constexpr UINT MergeIntervalMs = 250;
 constexpr size_t LogLimit = 32;
 
 enum Change : unsigned { Added = 1, Removed = 2, State = 4, Default = 8, Property = 16 };
-enum Menu : UINT { ShowStatus = 1, Refresh, ShowLog, Quit, ManualRecovery, OpenUi, OpenSettings };
+enum Menu : UINT { Quit = 1, ManualRecovery, OpenUi, OpenSettings };
 
 class Notifications final : public IMMNotificationClient
 {
@@ -288,6 +291,11 @@ private:
             if (wParam == ShutdownTimer)
             {
                 KillTimer(window_, ShutdownTimer);
+                if (!editorWindow() && (!editorProcess_ || WaitForSingleObject(editorProcess_, 0) == WAIT_OBJECT_0))
+                {
+                    DestroyWindow(window_);
+                    return 0;
+                }
                 closing_ = false;
                 MessageBoxW(window_, L"편집기가 아직 종료되지 않았습니다. 편집기를 닫고 다시 시도하십시오.",
                     AppName, MB_OK | MB_ICONWARNING);
@@ -308,7 +316,7 @@ private:
             {
             case WM_CONTEXTMENU:
             case WM_RBUTTONUP:
-                showMenu();
+                showMenu({static_cast<short>(LOWORD(wParam)), static_cast<short>(HIWORD(wParam))});
                 break;
             case NIN_SELECT:
             case NIN_KEYSELECT:
@@ -361,42 +369,125 @@ private:
         return true;
     }
 
-    void showStatus() const
+    std::optional<std::unordered_set<std::string>> configuredEq() const
     {
-        const auto text = status_;
-        MessageBoxW(window_, text.c_str(), AppName, MB_OK | MB_ICONINFORMATION);
+        // Read only when the menu opens. External or malformed configurations
+        // cannot establish personalAPO's per-device EQ state.
+        if (latest_.configFile.empty()) return std::nullopt;
+        std::ifstream file(std::filesystem::path(latest_.configFile), std::ios::binary);
+        if (!file) return std::nullopt;
+        std::string bytes(1024 * 1024 + 1, '\0');
+        file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!file.eof() || file.bad()) return std::nullopt;
+        bytes.resize(static_cast<size_t>(file.gcount()));
+        if (bytes.find('\0') != std::string::npos) return std::nullopt;
+        if (bytes.compare(0, 3, "\xef\xbb\xbf") == 0) bytes.erase(0, 3);
+
+        constexpr char begin[] = "# begin personalapo ";
+        constexpr char end[] = "# end personalapo ";
+        std::unordered_set<std::string> enabled;
+        std::istringstream lines(std::move(bytes));
+        std::string line, guid;
+        bool managed = false;
+        bool expectDevice = false;
+        while (std::getline(lines, line))
+        {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            for (auto& ch : line)
+                if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+            if (expectDevice)
+            {
+                if (line != "device: " + guid) return std::nullopt;
+                expectDevice = false;
+            }
+            else if (line.compare(0, sizeof(begin) - 1, begin) == 0)
+            {
+                if (!managed || !guid.empty()) return std::nullopt;
+                guid = line.substr(sizeof(begin) - 1);
+                if (guid.size() != 38 || guid.front() != '{' || guid.back() != '}' ||
+                    !enabled.insert(guid).second) return std::nullopt;
+                expectDevice = true;
+            }
+            else if (line.compare(0, sizeof(end) - 1, end) == 0)
+            {
+                if (guid.empty() || line != end + guid) return std::nullopt;
+                guid.clear();
+            }
+            else if (line == "# personalapo managed blocks v1")
+            {
+                if (managed || !guid.empty()) return std::nullopt;
+                managed = true;
+            }
+            else
+            {
+                const auto start = line.find_first_not_of(" \t");
+                if (start == std::string::npos) continue;
+                if (line[start] == '#')
+                {
+                    if (line.compare(start, sizeof(begin) - 2, "# begin personalapo") == 0 ||
+                        line.compare(start, sizeof(end) - 2, "# end personalapo") == 0) return std::nullopt;
+                    continue;
+                }
+                if (guid.empty()) return std::nullopt;
+                const auto colon = line.find(':', start);
+                const auto command = line.substr(start, colon - start);
+                if (colon == std::string::npos || line.find_first_not_of(" \t", colon + 1) == std::string::npos || (command != "preamp" && command != "filter" &&
+                    command != "graphiceq" && command != "channel" && command != "copy" &&
+                    command != "delay" && command != "convolution" && command != "vstplugin"))
+                    return std::nullopt;
+            }
+        }
+        if (!guid.empty() || !managed) return std::nullopt;
+        return enabled;
     }
 
-    void showMenu()
+    void showMenu(POINT point)
     {
+        if (closing_) return;
         const HMENU menu = CreatePopupMenu();
         if (!menu) return;
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"personalAPO · 실제 음향 처리 미확인");
+        AppendMenuW(menu, MF_STRING, OpenUi, L"메인 설정창 열기");
+        const auto eq = configuredEq();
+        const auto appendDefault = [&](const wchar_t* label, const manager::EndpointList& endpoints) {
+            std::wstring caption = label;
+            if (!endpoints.defaultId) caption += L" · 조회 실패";
+            else if (endpoints.defaultId->empty()) caption += L" · 미연결";
+            else
+            {
+                const auto device = std::find_if(endpoints.active.begin(), endpoints.active.end(),
+                    [&](const auto& entry) { return entry.id == *endpoints.defaultId; });
+                if (device == endpoints.active.end()) caption += L" · 장치 확인 대기";
+                else
+                {
+                    std::wstring name = device->name.empty() ? L"이름 미확인" : device->name;
+                    if (name.size() > 40)
+                    {
+                        name.resize(40);
+                        if (name.back() >= 0xD800 && name.back() <= 0xDBFF) name.pop_back();
+                        name += L"…";
+                    }
+                    caption += L" · ";
+                    for (const auto ch : name)
+                    {
+                        if (ch == L'&') caption += L'&';
+                        caption += ch == L'\t' || ch == L'\n' || ch == L'\r' ? L' ' : ch;
+                    }
+                    std::string guid;
+                    for (auto ch : device->guid)
+                        guid += static_cast<char>(ch >= L'A' && ch <= L'F' ? ch + (L'a' - L'A') : ch);
+                    caption += !eq || guid.empty() ? L" · EQ 미확인" :
+                        eq->count(guid) ? L" · EQ 켜짐" : L" · EQ 꺼짐";
+                }
+            }
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, caption.c_str());
+        };
+        appendDefault(L"출력", latest_.outputs);
+        appendDefault(L"입력", latest_.inputs);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, OpenUi, L"personalAPO 열기");
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"음향 처리 활성화 (준비 중)");
-        std::vector<std::wstring> deviceRequests;
-        appendUiDevices(menu, L"출력 장치", L"O:", latest_.outputs, deviceRequests);
-        appendUiDevices(menu, L"입력 장치", L"I:", latest_.inputs, deviceRequests);
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-
-        std::vector<manager::Target> choices;
-        if (const auto diagnostics = CreatePopupMenu())
-        {
-            AppendMenuW(diagnostics, MF_STRING, ShowStatus, L"장치 및 APO 상태");
-            AppendMenuW(diagnostics, MF_STRING, Refresh, L"상태 새로 고침");
-            AppendMenuW(diagnostics, MF_STRING, ShowLog, L"최근 이벤트");
-            choices = appendTargetMenu(diagnostics);
-            AppendMenuW(diagnostics, MF_STRING | (recoveryProcess_ ? MF_GRAYED : 0), ManualRecovery, L"복구 후보 확인 및 수동 복구");
-            if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(diagnostics), L"장치 및 복구 상태"))
-                DestroyMenu(diagnostics);
-        }
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (recoveryProcess_ ? MF_GRAYED : 0), ManualRecovery, L"수동 복구");
         AppendMenuW(menu, MF_STRING, OpenSettings, L"설정");
-        AppendMenuW(menu, MF_STRING, Quit, L"완전 종료");
-        POINT point{};
-        GetCursorPos(&point);
+        AppendMenuW(menu, MF_STRING, Quit, L"종료");
+        if (point.x == -1 && point.y == -1) GetCursorPos(&point);
         SetForegroundWindow(window_);
         const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
             point.x, point.y, 0, window_, nullptr);
@@ -406,29 +497,8 @@ private:
 
         if (command == OpenUi) openUi({});
         else if (command == OpenSettings) openUi(L"--settings");
-        else if (command >= FirstDeviceCommand && command - FirstDeviceCommand < deviceRequests.size())
-            openUi(deviceRequests[command - FirstDeviceCommand]);
-        else if (command == ShowStatus) showStatus();
-        else if (command == Refresh)
-        {
-            if (!recoveryWait_) finishRepair();
-            if (!notifications_) startNotifications();
-            refreshStatus(L"수동 상태 확인");
-            showStatus();
-        }
-        else if (command == ShowLog)
-        {
-            std::wstring text;
-            for (const auto& line : log_) text += line + L"\n";
-            MessageBoxW(window_, text.c_str(), L"personalAPO Manager - 최근 이벤트", MB_OK);
-        }
         else if (command == ManualRecovery) showRecoveryMenu(point);
-        else if (command == Quit)
-        {
-            PostMessageW(window_, WM_CLOSE, 0, 0);
-        }
-        else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
-            toggleTarget(choices[command - FirstTargetCommand]);
+        else if (command == Quit) PostMessageW(window_, WM_CLOSE, 0, 0);
     }
 
     HWND editorWindow() const
@@ -515,33 +585,6 @@ private:
                 AppName, MB_OK | MB_ICONINFORMATION);
     }
 
-    void appendUiDevices(HMENU menu, const wchar_t* label, const wchar_t* prefix,
-        const manager::EndpointList& endpoints, std::vector<std::wstring>& requests)
-    {
-        const auto submenu = CreatePopupMenu();
-        if (!submenu) return;
-        const auto initialCount = requests.size();
-        for (const auto& device : endpoints.active)
-        {
-            const auto name = device.name.empty() ? L"이름 미확인" : device.name;
-            std::wstring caption;
-            for (const auto ch : name)
-            {
-                if (ch == L'&') caption += L'&';
-                caption += ch == L'\t' || ch == L'\n' || ch == L'\r' ? L' ' : ch;
-            }
-            if (endpoints.defaultId && *endpoints.defaultId == device.id) caption += L" · 기본";
-            if (AppendMenuW(submenu, MF_STRING, FirstDeviceCommand + requests.size(), caption.c_str()))
-                requests.push_back(prefix + device.id);
-        }
-        if (requests.size() == initialCount) AppendMenuW(submenu, MF_STRING | MF_GRAYED, 0, L"활성 장치 없음");
-        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), label))
-        {
-            DestroyMenu(submenu);
-            requests.resize(initialCount);
-        }
-    }
-
     std::vector<manager::Target> appendTargetMenu(HMENU menu) const
     {
         using namespace manager;
@@ -625,16 +668,22 @@ private:
             const auto caption = std::wstring(directionLabel(entry.target.direction)) + L" " +
                 (endpoint == records.end() || endpoint->name.empty() ? entry.target.id : endpoint->name) +
                 L" · " + describeDecision(*entry.shown);
-            if (AppendMenuW(menu, MF_STRING, FirstTargetCommand + candidates.size(), caption.c_str()))
+            if (AppendMenuW(menu, MF_STRING, FirstRecoveryCommand + candidates.size(), caption.c_str()))
                 candidates.push_back(entry.target);
         }
         if (candidates.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"확인된 복구 후보 없음");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        const auto choices = appendTargetMenu(menu);
         SetForegroundWindow(window_);
         const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
             point.x, point.y, 0, window_, nullptr);
         DestroyMenu(menu);
-        if (window_ && command >= FirstTargetCommand && command - FirstTargetCommand < candidates.size())
-            startRepair(candidates[command - FirstTargetCommand]);
+        if (!window_) return;
+        PostMessageW(window_, WM_NULL, 0, 0);
+        if (command >= FirstRecoveryCommand && command - FirstRecoveryCommand < candidates.size())
+            startRepair(candidates[command - FirstRecoveryCommand]);
+        else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
+            toggleTarget(choices[command - FirstTargetCommand]);
     }
 
     void repairMessage(const wchar_t* message)

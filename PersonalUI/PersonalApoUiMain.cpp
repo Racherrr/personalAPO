@@ -514,7 +514,7 @@ private:
             list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
             list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         }
-        auto* manage = new QPushButton(u"장치 관리"_s);
+        auto* manage = new QPushButton(ui::glyph(ui::Glyph::devices), u"장치 관리"_s);
         connect(manage, &QPushButton::clicked, this, [this] { openBatchDevices(); });
         lists->addWidget(manage);
         lists->addWidget(heading(u"출력 장치"_s));
@@ -556,7 +556,7 @@ private:
             rebuildDevicePresets();
         });
         addPresetActions(presetMenu);
-        presetMenu->addAction(u"선택 프리셋 덮어쓰기"_s, this, [this] {
+        presetMenu->addAction(ui::glyph(ui::Glyph::save), u"선택 프리셋 덮어쓰기"_s, this, [this] {
             const auto name = currentPreset();
             auto all = presets();
             if (!all.contains(name) || QMessageBox::question(this, "personalAPO",
@@ -566,10 +566,6 @@ private:
             all[name] = preset;
             storePresets(all);
         });
-        const QList<QStyle::StandardPixmap> icons{QStyle::SP_FileDialogDetailedView, QStyle::SP_FileDialogNewFolder,
-            QStyle::SP_DialogYesButton, QStyle::SP_TrashIcon, QStyle::SP_DialogOpenButton,
-            QStyle::SP_BrowserReload, QStyle::SP_ArrowUp, QStyle::SP_DialogSaveButton};
-        int icon = 0;
         for (auto* action : presetMenu->actions())
         {
             if (action->isSeparator()) continue;
@@ -577,7 +573,7 @@ private:
             button->setObjectName("presetAction");
             button->setDefaultAction(action);
             button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-            button->setIcon(style()->standardIcon(icons.value(icon++, QStyle::SP_FileIcon)));
+            button->setIconSize(QSize(16, 16));
             button->setToolTip(action->text());
             button->setAccessibleName(action->text());
             presetRow->addWidget(button);
@@ -591,7 +587,9 @@ private:
         auto* editor = new QVBoxLayout(general);
         auto* toolbar = new QHBoxLayout;
         auto* add = new QToolButton;
-        add->setText(u"+ 노드 추가"_s);
+        add->setText(u"노드 추가"_s);
+        add->setIcon(ui::glyph(ui::Glyph::add));
+        add->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         add->setPopupMode(QToolButton::InstantPopup);
         auto* menu = new QMenu(add);
         for (int i = 0; i < kinds.size(); ++i)
@@ -1487,6 +1485,13 @@ private:
             header->addWidget(enabled);
             const auto title = node.value("name").toString(kinds.value(kind, kinds.last()));
             auto* name = new QLabel(title);
+            name->setProperty("nodeTitle", true);
+            name->setProperty("inactive", !enabled->isChecked());
+            connect(enabled, &QCheckBox::toggled, name, [name](bool on) {
+                name->setProperty("inactive", !on);
+                name->style()->unpolish(name);
+                name->style()->polish(name);
+            });
             name->setTextFormat(Qt::PlainText);
             header->addWidget(name);
             header->addWidget(new ui::HelpButton(ui::nodeHelp(kind, node.value("pluginFile").toString())));
@@ -1528,7 +1533,7 @@ private:
                 if (expanded && kind == 1)
                     QTimer::singleShot(150, card, [this] { rebuildNodes(); });
             });
-            menu->addAction(u"이름 변경"_s, this, [this, i, node, title] {
+            menu->addAction(ui::glyph(ui::Glyph::edit), u"이름 변경"_s, this, [this, i, node, title] {
                 bool ok = false;
                 const auto name = QInputDialog::getText(this, u"이름 변경"_s, u"노드 이름"_s, QLineEdit::Normal, title, &ok);
                 if (!ok || name.trimmed().isEmpty()) return;
@@ -1536,19 +1541,19 @@ private:
                 updated["name"] = clipName(name);
                 replace(i, updated);
             });
-            menu->addAction(u"복제"_s, this, [this, i, node] {
+            menu->addAction(ui::glyph(ui::Glyph::copy), u"복제"_s, this, [this, i, node] {
                 auto next = nodes_;
                 next.insert(i + 1, nodes_.at(i));
                 change(next);
             });
-            menu->addAction(u"복사"_s, this, [this, i] {
+            menu->addAction(ui::glyph(ui::Glyph::copy), u"복사"_s, this, [this, i] {
                 auto* mime = new QMimeData;
                 mime->setData("application/x-personalapo-node", QJsonDocument(nodes_.at(i).toObject()).toJson());
                 QApplication::clipboard()->setMimeData(mime);
             });
-            menu->addAction(u"위로 이동"_s, this, [this, i] { moveNode(i, i - 1); });
-            menu->addAction(u"아래로 이동"_s, this, [this, i] { moveNode(i, i + 2); });
-            menu->addAction(u"삭제"_s, this, [this, i] {
+            menu->addAction(ui::glyph(ui::Glyph::up), u"위로 이동"_s, this, [this, i] { moveNode(i, i - 1); });
+            menu->addAction(ui::glyph(ui::Glyph::down), u"아래로 이동"_s, this, [this, i] { moveNode(i, i + 2); });
+            menu->addAction(ui::glyph(ui::Glyph::remove), u"삭제"_s, this, [this, i] {
                 auto next = nodes_;
                 next.removeAt(i);
                 change(next);
@@ -1571,10 +1576,8 @@ private:
     {
         const auto plugin = node.value("pluginFile").toString();
         const auto path = ui::trustedPluginPath(plugin);
-        auto* name = new QLabel(plugin.isEmpty() ? u"선택한 플러그인 없음"_s : plugin);
-        name->setTextFormat(Qt::PlainText);
-        layout->addWidget(name);
-        auto* select = new QPushButton(u"플러그인 파일 변경"_s);
+        auto* select = new QPushButton(ui::glyph(ui::Glyph::folder), u"플러그인 파일 변경"_s);
+        select->setToolTip(path.isEmpty() ? plugin : QDir::toNativeSeparators(path));
         connect(select, &QPushButton::clicked, this, [this, index] {
             const auto root = ui::protectedVstRoot();
             if (root.isEmpty()) { QMessageBox::warning(this, "personalAPO", u"개발용 APO 설치를 확인하세요."_s); return; }
@@ -1608,7 +1611,7 @@ private:
         }
         else if (!plugin.isEmpty())
         {
-            auto* settings = new QPushButton(u"플러그인 설정 열기"_s);
+            auto* settings = new QPushButton(ui::glyph(ui::Glyph::settings), u"플러그인 설정 열기"_s);
             layout->addWidget(settings);
             connect(settings, &QPushButton::clicked, this, [this, plugin, path] {
                 QMessageBox::warning(this, "personalAPO", path.isEmpty()
@@ -1738,13 +1741,18 @@ private:
             if (kind == 1 || filters.isEmpty())
             {
                 if (plot) plot->pointAdded = add;
-                auto* addFilter = new QPushButton(u"필터 추가"_s);
+                auto* addFilter = new QPushButton(ui::glyph(ui::Glyph::add), u"필터 추가"_s);
                 connect(addFilter, &QPushButton::clicked, this, [add] { add(1000, 0); });
                 layout->addWidget(addFilter, 0, Qt::AlignLeft);
             }
             for (int row = 0; row < filters.size(); ++row)
             {
                 const auto filter = filters.at(row).toObject();
+                auto* filterCard = new QWidget;
+                filterCard->setObjectName("filterCard");
+                auto* filterLayout = new QVBoxLayout(filterCard);
+                filterLayout->setContentsMargins(8, 5, 8, 7);
+                filterLayout->setSpacing(4);
                 auto* actions = new QHBoxLayout;
                 auto* enabled = new ui::ToggleSwitch(u"필터 %1 활성화"_s.arg(row + 1));
                 enabled->setChecked(filter.value("enabled").toBool(true));
@@ -1767,7 +1775,7 @@ private:
                         });
                 tool(actions, u"삭제"_s, [editList, row] { editList([&](QJsonArray& next) { next.removeAt(row); }); });
                 actions->addStretch();
-                layout->addLayout(actions);
+                filterLayout->addLayout(actions);
                 auto* editor = ui::inlineFilter(filter, [editList, row, plot, active = node.value("enabled").toBool(true), owner = layout->parentWidget()](const QJsonObject& edited) {
                     if (owner->isHidden()) return;
                     editList([&](QJsonArray& next) {
@@ -1778,7 +1786,8 @@ private:
                         if (active && plot) plot->setFilters(next);
                     }, false, true);
                 });
-                layout->addWidget(editor);
+                filterLayout->addWidget(editor);
+                layout->addWidget(filterCard);
                 editors.append(editor);
             }
             if (plot) plot->pointMoved = [editors](int row, double hz, double gain) {
@@ -1979,7 +1988,7 @@ private:
 
     void addPresetActions(QMenu* menu)
     {
-        menu->addAction(u"이름 변경"_s, this, [this] {
+        menu->addAction(ui::glyph(ui::Glyph::edit), u"이름 변경"_s, this, [this] {
             const auto old = currentPreset();
             if (old.isEmpty()) return;
             const auto next = newPresetName(old);
@@ -1989,7 +1998,7 @@ private:
             updatePresetReferences(old, next);
             storePresets(all);
         });
-        menu->addAction(u"복제"_s, this, [this] {
+        menu->addAction(ui::glyph(ui::Glyph::copy), u"복제"_s, this, [this] {
             const auto old = currentPreset();
             if (old.isEmpty()) return;
             const auto name = newPresetName(old + u" 복사본"_s);
@@ -1998,7 +2007,7 @@ private:
             all[name] = all.value(old);
             storePresets(all);
         });
-        menu->addAction(u"즐겨찾기"_s, this, [this] {
+        menu->addAction(ui::glyph(ui::Glyph::favorite), u"즐겨찾기"_s, this, [this] {
             const auto name = currentPreset();
             if (name.isEmpty()) return;
             auto all = presets();
@@ -2007,7 +2016,7 @@ private:
             all[name] = preset;
             storePresets(all);
         });
-        menu->addAction(u"삭제"_s, this, [this] {
+        menu->addAction(ui::glyph(ui::Glyph::remove), u"삭제"_s, this, [this] {
             const auto name = currentPreset();
             if (name.isEmpty() || QMessageBox::question(this, "personalAPO", u"선택한 프리셋을 삭제할까요?"_s) != QMessageBox::Yes)
                 return;
@@ -2017,7 +2026,7 @@ private:
             storePresets(all);
         });
         menu->addSeparator();
-        menu->addAction(u"가져오기"_s, this, [this] {
+        menu->addAction(ui::glyph(ui::Glyph::folder), u"가져오기"_s, this, [this] {
             const auto path = QFileDialog::getOpenFileName(this, u"프리셋 가져오기"_s, {}, "APO / personalAPO (*.txt *.json)");
             if (path.isEmpty()) return;
             const auto preset = readImportedPreset(path);
@@ -2032,7 +2041,7 @@ private:
             all[name] = preset;
             storePresets(all);
         });
-        menu->addAction(u"내장 프리셋 복원…"_s, this, [this] {
+        menu->addAction(ui::glyph(ui::Glyph::refresh), u"내장 프리셋 복원…"_s, this, [this] {
             const auto builtin = ui::builtinPresets();
             bool ok = false;
             const auto chosen = QInputDialog::getItem(this, u"내장 프리셋 복원"_s, u"복원할 프리셋"_s,
@@ -2044,7 +2053,7 @@ private:
             saved[name] = builtin.value(chosen);
             storePresets(saved);
         });
-        menu->addAction(u"내보내기"_s, this, [this] {
+        menu->addAction(ui::glyph(ui::Glyph::exportFile), u"내보내기"_s, this, [this] {
             const auto name = currentPreset();
             if (name.isEmpty()) return;
             auto path = QFileDialog::getSaveFileName(this, u"프리셋 내보내기"_s, {}, "Equalizer APO (*.txt)");
@@ -2247,7 +2256,7 @@ int main(int argc, char** argv)
 {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
-    QApplication::setStyle("Fusion");
+    ui::installStyle();
     ui::setSystemFont();
     app.setWindowIcon(QIcon(":/theme/app.png"));
     const auto directory = dataDirectory();

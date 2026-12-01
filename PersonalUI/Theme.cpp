@@ -15,6 +15,8 @@
 #include <QWidget>
 #include <QFocusEvent>
 #include <QStyleOptionButton>
+#include <QProxyStyle>
+#include <cmath>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -23,6 +25,45 @@
 
 namespace
 {
+class ControlStyle final : public QProxyStyle
+{
+public:
+    ControlStyle() : QProxyStyle(QStringLiteral("Fusion")) {}
+
+    void drawComplexControl(ComplexControl control, const QStyleOptionComplex* option,
+        QPainter* painter, const QWidget* widget) const override
+    {
+        const auto* dial = qstyleoption_cast<const QStyleOptionSlider*>(option);
+        if (control != CC_Dial || !dial)
+        {
+            QProxyStyle::drawComplexControl(control, option, painter, widget);
+            return;
+        }
+
+        const QPointF center = QRectF(dial->rect).center();
+        const qreal radius = qMax(1.0, qMin(dial->rect.width(), dial->rect.height()) * 0.5 - 4.0);
+        const qreal fraction = sliderPositionFromValue(dial->minimum, dial->maximum,
+            dial->sliderPosition, 1000, dial->upsideDown) / 1000.0;
+        const auto& palette = dial->palette;
+        const auto accent = palette.color(dial->state.testFlag(State_Enabled) ? QPalette::Accent : QPalette::Mid);
+        const QRectF track(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius);
+        const auto angle = (225.0 - 270.0 * fraction) * 0.017453292519943295;
+        const QPointF tick(std::cos(angle), -std::sin(angle));
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(dial->state.testFlag(State_MouseOver) ||
+            (widget && widget->property("keyboardFocus").toBool()) ? palette.highlight() : palette.alternateBase());
+        painter->drawEllipse(center, qMax(0.0, radius - 4), qMax(0.0, radius - 4));
+        painter->setPen(QPen(palette.mid(), 2.5, Qt::SolidLine, Qt::RoundCap));
+        painter->drawArc(track, 225 * 16, -270 * 16);
+        painter->setPen(QPen(accent, 2.5, Qt::SolidLine, Qt::RoundCap));
+        painter->drawArc(track, 225 * 16, qRound(-270 * 16 * fraction));
+        painter->drawLine(center + tick * (radius * 0.42), center + tick * (radius - 5));
+        painter->restore();
+    }
+};
+
 class KeyboardFocus final : public QObject
 {
 public:
@@ -127,6 +168,63 @@ public:
             break;
         case Glyph::collapse:
             path.moveTo(6, 9); path.lineTo(12, 15); path.lineTo(18, 9);
+            break;
+        case Glyph::add:
+            painter->drawLine(5, 12, 19, 12);
+            painter->drawLine(12, 5, 12, 19);
+            break;
+        case Glyph::edit:
+            path.moveTo(5, 15); path.lineTo(16, 4); path.lineTo(20, 8);
+            path.lineTo(9, 19); path.lineTo(4, 20); path.closeSubpath();
+            break;
+        case Glyph::copy:
+            painter->drawRoundedRect(QRectF(8, 8, 12, 12), 2, 2);
+            path.moveTo(4, 15); path.lineTo(4, 4); path.lineTo(15, 4);
+            break;
+        case Glyph::remove:
+            path.moveTo(4, 7); path.lineTo(20, 7);
+            path.moveTo(9, 7); path.lineTo(9, 4); path.lineTo(15, 4); path.lineTo(15, 7);
+            path.moveTo(6, 7); path.lineTo(7, 20); path.lineTo(17, 20); path.lineTo(18, 7);
+            break;
+        case Glyph::folder:
+            path.moveTo(3, 19); path.lineTo(3, 5); path.lineTo(10, 5); path.lineTo(13, 8);
+            path.lineTo(21, 8); path.lineTo(21, 19); path.closeSubpath();
+            break;
+        case Glyph::refresh:
+            painter->drawArc(QRectF(4, 4, 16, 16), 35 * 16, 295 * 16);
+            path.moveTo(14, 8); path.lineTo(20, 8); path.lineTo(20, 3);
+            break;
+        case Glyph::exportFile:
+        case Glyph::up:
+        case Glyph::down:
+            if (symbol_ == Glyph::down) { painter->translate(0, 24); painter->scale(1, -1); }
+            path.moveTo(7, 10); path.lineTo(12, 5); path.lineTo(17, 10);
+            path.moveTo(12, 5); path.lineTo(12, 17);
+            if (symbol_ == Glyph::exportFile) { path.moveTo(5, 20); path.lineTo(19, 20); }
+            break;
+        case Glyph::save:
+            painter->drawRoundedRect(QRectF(4, 4, 16, 16), 2, 2);
+            path.moveTo(8, 4); path.lineTo(8, 9); path.lineTo(16, 9); path.lineTo(16, 4);
+            path.moveTo(8, 20); path.lineTo(8, 14); path.lineTo(16, 14); path.lineTo(16, 20);
+            break;
+        case Glyph::favorite:
+            path.moveTo(12, 3); path.lineTo(15, 9); path.lineTo(22, 10); path.lineTo(17, 15);
+            path.lineTo(18, 21); path.lineTo(12, 18); path.lineTo(6, 21); path.lineTo(7, 15);
+            path.lineTo(2, 10); path.lineTo(9, 9); path.closeSubpath();
+            break;
+        case Glyph::settings:
+            for (int y : {5, 12, 19})
+            {
+                const int x = y == 12 ? 15 : 9;
+                painter->drawEllipse(QPointF(x, y), 2, 2);
+                painter->drawLine(3, y, x - 2, y);
+                painter->drawLine(x + 2, y, 21, y);
+            }
+            break;
+        case Glyph::devices:
+            painter->drawRoundedRect(QRectF(3, 4, 18, 13), 2, 2);
+            painter->drawLine(8, 21, 16, 21);
+            painter->drawLine(12, 17, 12, 21);
             break;
         case Glyph::more:
             for (int x : {6, 12, 18}) painter->drawPoint(QPoint(x, 12));
@@ -246,6 +344,11 @@ void ui::ToggleSwitch::paintEvent(QPaintEvent*)
             | Qt::TextShowMnemonic, option.palette, isEnabled(), text(), QPalette::WindowText);
 }
 
+void ui::installStyle()
+{
+    QApplication::setStyle(new ControlStyle);
+}
+
 void ui::setSystemFont()
 {
     auto font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
@@ -282,17 +385,21 @@ QToolTip { background: %3; color: %5; border: 1px solid %4; padding: 5px; }
 #nodeContainer { background: transparent; border: none; }
 QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: %7; color: %8; }
 #node { background: %3; border: 1px solid %4; border-radius: 10px; }
+#filterCard { background: %2; border-radius: 8px; }
+QLabel[nodeTitle=true] { font-weight: 600; }
+QLabel[nodeTitle=true][inactive=true] { color: %6; }
 QLabel[heading=true] { font-size: 11pt; font-weight: 600; }
 QLabel[muted=true] { color: %6; }
-QPushButton, QComboBox, QLineEdit, QDoubleSpinBox {
+QPushButton, QComboBox, QLineEdit, QAbstractSpinBox {
     padding: 4px 10px; min-height: 21px; border: 1px solid %4; border-radius: 9px; background: %3; color: %5;
 }
+QComboBox::drop-down { width: 25px; border: none; }
 QToolButton { border: 1px solid transparent; border-radius: 9px; padding: 3px 6px; }
 QToolButton#presetAction { min-width: 30px; min-height: 30px; padding: 0; border: 1px solid %4; border-radius: 7px; }
 QToolButton[nodeControl=true] { padding: 2px; min-width: 22px; min-height: 22px; }
 QToolButton#nodeHelp:hover, QToolButton#nodeHelp:pressed { background: transparent; }
 QToolButton[nodeControl=true]::menu-indicator { image: none; width: 0; }
-QPushButton:hover, QToolButton:hover { background: %7; }
+QPushButton:hover, QToolButton:hover, QComboBox:hover { background: %7; }
 QPushButton:disabled, QCheckBox:disabled { color: %6; }
 QPushButton[keyboardFocus=true], QToolButton[keyboardFocus=true], QComboBox[keyboardFocus=true], QLineEdit[keyboardFocus=true], QDoubleSpinBox[keyboardFocus=true] {
     background: %7;

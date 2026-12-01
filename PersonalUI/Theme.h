@@ -32,8 +32,9 @@ private:
     qreal position_{};
 };
 
-enum class Glyph { speaker, mic, grip, expand, collapse, more };
+enum class Glyph { speaker, mic, grip, expand, collapse, more, add, edit, copy, remove, folder, refresh, exportFile, save, up, down, settings, devices, favorite };
 QIcon glyph(Glyph symbol);
+void installStyle();
 void setSystemFont();
 void applyTheme(QWidget& window, bool dark);
 }

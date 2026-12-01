@@ -11,6 +11,7 @@ struct AudioStatus
     EndpointList outputs;
     EndpointList inputs;
     std::wstring registrationAndConfig;
+    std::wstring configFile;
     Registration registration{Registration::unknown};
     Presence config{Presence::unknown};
     std::vector<std::wstring> diagnostics;

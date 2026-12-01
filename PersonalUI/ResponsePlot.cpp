@@ -87,8 +87,12 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing);
     const auto plot = axes();
     if (plot.width() <= 0 || plot.height() <= 0) return;
-    painter.fillRect(plot, palette().color(QPalette::Base));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(palette().color(QPalette::AlternateBase));
+    painter.drawRoundedRect(plot, 6, 6);
+    painter.setBrush(Qt::NoBrush);
     const auto grid = palette().color(QPalette::Mid);
+    const auto axisLabel = palette().color(QPalette::Disabled, QPalette::Text);
     std::array<QPointF, 201> response{};
     std::array<double, 201> individual{};
     GainIterator graphicCurve(points);
@@ -117,7 +121,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     {
         painter.setPen(grid);
         painter.drawLine(QPointF(x(hz), plot.top()), QPointF(x(hz), plot.bottom()));
-        painter.setPen(palette().text().color());
+        painter.setPen(axisLabel);
         painter.drawText(QPointF(x(hz) - 13, plot.bottom() + 18),
             hz >= 1000 ? QString::number(hz / 1000) + "k" : QString::number(hz));
     }
@@ -125,7 +129,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     {
         painter.setPen(palette().color(db == 0 ? QPalette::Text : QPalette::Mid));
         painter.drawLine(QPointF(plot.left(), y(db)), QPointF(plot.right(), y(db)));
-        painter.setPen(palette().text().color());
+        painter.setPen(axisLabel);
         painter.drawText(QPointF(4, y(db) + 4), QString::number(db));
     }
 
@@ -141,16 +145,17 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         painter.drawPath(single);
         painter.setPen(QPen(palette().color(QPalette::Accent), 2.25));
     }
-    painter.setBrush(palette().base());
     for (int row = 0; row < filters_.size(); ++row)
     {
         const auto filter = filters_.at(row).toObject();
         const int type = filter.value("type").toInt(5);
         if (!filter.value("enabled").toBool(true)) continue;
         const bool variableGain = graphic_ || (type >= 5 && type <= 7);
-        painter.setBrush(row == selected_ ? palette().color(QPalette::Accent) : palette().color(QPalette::Base));
+        const bool selected = row == selected_;
+        painter.setPen(QPen(palette().color(QPalette::Accent), selected ? 2 : 1.5));
+        painter.setBrush(selected ? palette().color(QPalette::Accent) : palette().color(QPalette::Base));
         painter.drawEllipse(location(filter.value("hz").toDouble(1000),
-            variableGain ? filter.value("gain").toDouble() : 0), 4, 4);
+            variableGain ? filter.value("gain").toDouble() : 0), selected ? 5 : 4, selected ? 5 : 4);
     }
 }
 

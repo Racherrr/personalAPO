@@ -394,9 +394,8 @@ manager::AudioStatus manager::readAudioStatus(IMMDeviceEnumerator* enumerator, b
     else if (registrations == 0) { snapshot.registration = Registration::absent; text += L"미설치 (등록 키 없음)"; }
     else if (registrations == 4) { snapshot.registration = Registration::present; text += L"등록 키 확인됨"; }
     else { snapshot.registration = Registration::partial; text += L"일부 등록 키만 확인됨"; }
-    std::wstring configFile;
-    text += L"\nconfig.txt: " + configStatus(snapshot.config, configFile);
-    if (!configFile.empty()) text += L"\nAPO 설정 파일 경로: " + configFile;
+    text += L"\nconfig.txt: " + configStatus(snapshot.config, snapshot.configFile);
+    if (!snapshot.configFile.empty()) text += L"\nAPO 설정 파일 경로: " + snapshot.configFile;
     text += L"\n\n실제 음향 처리 상태: 미검증";
     if (omittedDiagnostics)
         snapshot.diagnostics.push_back(L"이 상태 조회에서 추가 오류 " + std::to_wstring(omittedDiagnostics) + L"건 생략");
