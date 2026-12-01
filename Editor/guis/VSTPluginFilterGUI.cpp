@@ -193,6 +193,13 @@ void VSTPluginFilterGUI::on_openPanelButton_clicked()
 		effect->writeToEffect(chunkData, paramMap);
 
 		VSTPluginFilterGUIDialog dialog(this, effect, autoApplyDialog);
+#ifdef PERSONAL_APO_INLINE_EDITOR
+		if (!dialog.editorOpened())
+		{
+			ui->statusLabel->setText(QStringLiteral("플러그인의 전용 설정창을 열지 못했습니다."));
+			return;
+		}
+#endif
 		connect(dialog.getApplyButton(), SIGNAL(pressed()), SLOT(applyDialog()));
 		connect(dialog.getAutoApplyCheckBox(), SIGNAL(toggled(bool)), SLOT(autoApplyToggled(bool)));
 		connect(QAbstractEventDispatcher::instance(), SIGNAL(aboutToBlock()), SLOT(on_idle()));

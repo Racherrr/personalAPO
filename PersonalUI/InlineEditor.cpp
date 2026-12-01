@@ -31,18 +31,9 @@ public:
     QString translate(const char* context, const char* source, const char*, int) const override
     {
         static const QHash<QByteArray, QString> labels{
-            {"Gain:", QStringLiteral("게인:")}, {"Gain", QStringLiteral("게인")},
-            {"Preamplification:", QStringLiteral("프리앰프:")}, {"Delay:", QStringLiteral("지연:")},
-            {"Time", QStringLiteral("시간")}, {"Samples", QStringLiteral("샘플")},
-            {"Graphic EQ:", QStringLiteral("그래픽 EQ:")}, {"Freq.", QStringLiteral("주파수")},
-            {"15-band", QStringLiteral("15밴드")}, {"31-band", QStringLiteral("31밴드")},
-            {"variable", QStringLiteral("가변")}, {"Import", QStringLiteral("불러오기")},
-            {"Export", QStringLiteral("저장")}, {"Invert response", QStringLiteral("응답 반전")},
-            {"Normalize response", QStringLiteral("정규화")}, {"Reset response", QStringLiteral("초기화")},
-            {"Peaking filter", QStringLiteral("피킹 필터")}, {"Low-pass filter", QStringLiteral("로우패스 필터")},
-            {"High-pass filter", QStringLiteral("하이패스 필터")}, {"Band-pass filter", QStringLiteral("밴드패스 필터")},
-            {"Low-shelf filter", QStringLiteral("로우 셸프 필터")}, {"High-shelf filter", QStringLiteral("하이 셸프 필터")},
-            {"Notch filter", QStringLiteral("노치 필터")}, {"All-pass filter", QStringLiteral("올패스 필터")}
+            {"Import", QStringLiteral("불러오기")}, {"Export", QStringLiteral("저장")},
+            {"Invert response", QStringLiteral("응답 반전")}, {"Normalize response", QStringLiteral("정규화")},
+            {"Reset response", QStringLiteral("초기화")}
         };
         const QByteArray name(context);
         return name == "BiQuadFilterGUI" || name == "GraphicEQFilterGUI" ||

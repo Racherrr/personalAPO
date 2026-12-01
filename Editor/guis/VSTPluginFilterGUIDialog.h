@@ -37,6 +37,9 @@ public:
 	~VSTPluginFilterGUIDialog();
 
 	QPushButton* getApplyButton();
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	bool editorOpened() const { return editorOpened_; }
+#endif
 	QCheckBox* getAutoApplyCheckBox();
 
 	void onSizeWindow(int w, int h);
@@ -47,4 +50,7 @@ private slots:
 private:
 	Ui::VSTPluginFilterGUIDialog* ui;
 	VSTPluginInstance* effect;
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	bool editorOpened_{};
+#endif
 };

@@ -105,18 +105,7 @@ bool appendFilter(QByteArray& bytes, const QJsonObject& filter)
     return true;
 }
 
-bool commentOnly(const QByteArray& bytes)
-{
-    auto contents = bytes;
-    if (contents.startsWith("\xef\xbb\xbf")) contents.remove(0, 3);
-    if (contents.contains('\0') || contents.contains(marker)) return false;
-    for (auto line : contents.split('\n'))
-    {
-        line = line.trimmed();
-        if (!line.isEmpty() && !line.startsWith('#')) return false;
-    }
-    return true;
-}
+
 }
 
 namespace
@@ -198,16 +187,84 @@ QByteArray ui::configHash(const QByteArray& bytes)
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
 }
 
+ui::ManagedConfig ui::inspectManagedConfig(const QByteArray& bytes)
+{
+    static const QRegularExpression startPattern(QStringLiteral(
+        R"(\A# begin personalAPO (\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})\z)"));
+    static const QSet<QByteArray> commands{"Preamp", "Filter", "GraphicEQ", "Channel", "Copy", "Delay", "Convolution", "VSTPlugin"};
+    const auto invalid = [] { return ManagedConfig{u"기존 APO 명령 또는 손상된 관리 블록이 있습니다. 원본을 유지합니다."_s, false, {}}; };
+    ManagedConfig result;
+    if (bytes.size() > FileLimit || bytes.contains('\0')) return invalid();
+    QString key;
+    ManagedBlock block;
+    bool deviceLine = false;
+    for (qsizetype offset = 0; offset < bytes.size();)
+    {
+        const auto start = offset;
+        const auto newline = bytes.indexOf('\n', offset);
+        offset = newline < 0 ? bytes.size() : newline + 1;
+        auto line = bytes.mid(start, (newline < 0 ? bytes.size() : newline) - start);
+        if (line.endsWith('\r')) line.chop(1);
+        if (start == 0 && line.startsWith("\xef\xbb\xbf")) line.remove(0, 3);
+        if (line.contains('\r')) return invalid();
+        const auto trimmed = line.trimmed();
+        if (key.isEmpty())
+        {
+            if (trimmed == marker.trimmed())
+            {
+                if (result.managed) return invalid();
+                result.managed = true;
+            }
+            else if (trimmed.startsWith("# begin personalAPO") || trimmed.startsWith("# end personalAPO"))
+            {
+                const auto match = startPattern.match(QString::fromLatin1(line));
+                if (!result.managed || !match.hasMatch()) return invalid();
+                key = match.captured(1).toLower();
+                if (result.blocks.contains(key)) return invalid();
+                block = {start, 0, {}};
+                deviceLine = true;
+            }
+            else if (!trimmed.isEmpty() && !trimmed.startsWith('#')) return invalid();
+        }
+        else if (deviceLine)
+        {
+            if (line.toLower() != "device: " + key.toLatin1()) return invalid();
+            deviceLine = false;
+        }
+        else if (line.toLower() == "# end personalapo " + key.toLatin1())
+        {
+            block.end = offset;
+            result.blocks.insert(key, block);
+            key.clear();
+        }
+        else
+        {
+            if (trimmed.startsWith("# begin personalAPO") || trimmed.startsWith("# end personalAPO") ||
+                trimmed == marker.trimmed()) return invalid();
+            if (!trimmed.isEmpty() && !trimmed.startsWith('#'))
+            {
+                const auto colon = trimmed.indexOf(':');
+                if (colon < 1 || !commands.contains(trimmed.left(colon)) || trimmed.mid(colon + 1).trimmed().isEmpty())
+                    return invalid();
+            }
+            block.commands += line + '\n';
+        }
+    }
+    return key.isEmpty() ? result : invalid();
+}
+
 ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& expectedHash,
-    const QString& guid, const QJsonArray& nodes, bool enabled, const QSet<QString>& approvedPlugins)
+    const QString& guid, const QJsonArray& nodes, bool enabled)
 {
     static const QRegularExpression guidPattern(
         "\\A\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}\\z");
     if (!guidPattern.match(guid).hasMatch()) return {u"장치 GUID를 확인할 수 없습니다."_s, {}};
     if (!expectedHash.isEmpty() && configHash(current) != expectedHash)
         return {u"설정이 외부에서 변경되어 적용을 중단했습니다."_s, {}};
-    if (expectedHash.isEmpty() && !commentOnly(current))
-        return {u"기존 APO 명령이 있습니다. 명령 범위와 Include를 보존하기 위해 원본을 변경하지 않습니다."_s, {}};
+    const auto managed = inspectManagedConfig(current);
+    if (!managed.error.isEmpty()) return {managed.error, {}};
+    if (!expectedHash.isEmpty() && !managed.managed)
+        return {u"관리 설정 표식을 확인할 수 없습니다."_s, {}};
 
     const QByteArray key = guid.toLower().toLatin1();
     const QByteArray begin = "# begin personalAPO " + key + '\n';
@@ -324,8 +381,8 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
             {
                 const auto plugin = node.value("pluginFile").toString();
                 const auto state = node.value("pluginState").toString();
-                const auto path = approvedPlugins.contains(plugin) ? trustedPluginPath(plugin) : QString{};
-                if (path.isEmpty() || node.value("pluginReview").toBool() ||
+                const auto path = trustedPluginPath(plugin);
+                if (path.isEmpty() ||
                     (node.contains("pluginState") && !node.value("pluginState").isString()) || !validPluginState(state))
                     return {u"VST2 x64 파일을 보호된 폴더에서 검증·승인하고 설정을 확인하세요: %1"_s.arg(plugin), {}};
                 block += "VSTPlugin: Library \"" + QDir::toNativeSeparators(path).toUtf8() + '"';
@@ -343,24 +400,22 @@ ui::ConfigResult ui::prepareConfig(const QByteArray& current, const QByteArray& 
     }
 
     auto next = current;
-    if (expectedHash.isEmpty())
+    if (!managed.managed)
     {
         if (!next.isEmpty() && !next.endsWith('\n')) next += '\n';
         next += marker;
     }
-    else if (!next.contains(marker)) return {u"관리 설정 표식을 확인할 수 없습니다."_s, {}};
-
-    const auto boundary = next.indexOf('\n' + begin, next.indexOf(marker) + marker.size() - 1);
-    const auto start = boundary < 0 ? -1 : boundary + 1;
-    if (start >= 0)
+    const auto existing = managed.blocks.constFind(QString::fromLatin1(key));
+    if (existing != managed.blocks.cend())
+        next.replace(existing->start, existing->end - existing->start, block);
+    else if (!block.isEmpty())
     {
-        const auto closing = next.indexOf('\n' + end, start + begin.size() - 1);
-        const auto finish = closing < 0 ? -1 : closing + 1;
-        if (finish < 0) return {u"기존 장치 블록이 손상되었습니다."_s, {}};
-        next.replace(start, finish + end.size() - start, block);
+        if (!next.endsWith('\n')) next += '\n';
+        next += block;
     }
-    else next += block;
     if (next.size() > FileLimit) return {u"생성한 설정이 크기 제한을 초과했습니다."_s, {}};
+    const auto verified = inspectManagedConfig(next);
+    if (!verified.error.isEmpty()) return {verified.error, {}};
     return {{}, next};
 }
 

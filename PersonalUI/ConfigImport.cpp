@@ -1,4 +1,5 @@
 #include "ConfigImport.h"
+#include "TrustedVst.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -88,6 +89,11 @@ QJsonArray ui::importNodes(const QByteArray& bytes)
                 node["matrix"] = QJsonObject{{target, inputs}};
             }
         }
+        else if (name == "Convolution")
+        {
+            node["kind"] = 7;
+            node["referencePath"] = value;
+        }
         else if (name == "Include")
         {
             node["kind"] = 9;
@@ -130,7 +136,20 @@ QJsonArray readIncludes(const QString& path, const QDir& root, qsizetype& remain
     for (qsizetype i = 0; i < nodes.size(); ++i)
     {
         auto node = nodes.at(i).toObject();
+        if (node.value("kind").toInt() == 7)
+        {
+            auto reference = node.value("referencePath").toString();
+            reference.replace('\\', '/');
+            if (!reference.isEmpty() && QDir::isRelativePath(reference))
+                node["referencePath"] = QDir::cleanPath(QFileInfo(path).absoluteDir().absoluteFilePath(reference));
+            nodes.replace(i, node);
+        }
         auto reference = node.value("includeReference").toString();
+        if (node.value("kind").toInt() == 9 || node.value("kind").toInt() == 11)
+        {
+            node["sourceDirectory"] = QFileInfo(path).absolutePath();
+            nodes.replace(i, node);
+        }
         if (reference.isEmpty()) continue;
         if (reference.startsWith('"') && reference.endsWith('"')) reference = reference.mid(1, reference.size() - 2);
         reference.replace('\\', '/');
@@ -163,7 +182,7 @@ QJsonArray ui::importFile(const QString& path)
     QSet<QString> stack;
     const QFileInfo file(QFileInfo(path).canonicalFilePath());
     if (!file.isFile()) return {};
-    return requirePluginReview(readIncludes(file.filePath(), file.absoluteDir(), remaining, stack, 0));
+    return readIncludes(file.filePath(), file.absoluteDir(), remaining, stack, 0);
 }
 
 QJsonObject ui::builtinPresets()
@@ -184,16 +203,96 @@ QJsonObject ui::builtinPresets()
     return presets;
 }
 
-QJsonArray ui::requirePluginReview(QJsonArray nodes)
+ui::ConfigResult ui::exportPresetText(const QJsonObject& preset, const QString& destination)
 {
-    for (qsizetype i = 0; i < nodes.size(); ++i)
+    const auto source = preset.value("sourcePath").toString();
+    const auto base = source.isEmpty() ? QFileInfo(installedConfigPath()).absolutePath() : QFileInfo(source).absolutePath();
+    const auto target = QFileInfo(destination).absoluteDir();
+    const QString sample = "{00000000-0000-0000-0000-000000000001}";
+    QByteArray bytes;
+    const auto append = [&](QByteArray line, bool enabled) {
+        while (line.endsWith('\n')) line.chop(1);
+        if (line.isEmpty()) return;
+        for (const auto& item : line.split('\n'))
+            bytes += (!enabled && !item.trimmed().startsWith('#') ? "# " + item : item) + '\n';
+    };
+    for (const auto& value : preset.value("nodes").toArray())
     {
-        auto node = nodes.at(i).toObject();
-        if (node.value("kind").toInt(-1) == 8)
+        auto node = value.toObject();
+        const auto kind = node.value("kind").toInt(-1);
+        const bool enabled = node.value("enabled").toBool(true);
+        if (kind == 8)
         {
-            node["pluginReview"] = true;
-            nodes.replace(i, node);
+            auto path = node.value("pluginFile").toString();
+            const auto state = node.value("pluginState").toString();
+            if (path.isEmpty() && !enabled) continue;
+            if (path.isEmpty() || path.contains('"') || path.contains('\r') || path.contains('\n') ||
+                path.contains(QChar::Null) || !validPluginState(state))
+                return {QStringLiteral("Invalid VST plug-in path or state."), {}};
+            append(("VSTPlugin: Library \"" + QDir::toNativeSeparators(path) + '"' +
+                (state.isEmpty() ? QString{} : ' ' + state)).toUtf8(), enabled);
+            continue;
+        }
+        if (kind == 11 || kind == 9)
+        {
+            auto text = node.value("text").toString();
+            if (text.isEmpty()) text = node.value("sourceText").toString();
+            const auto oldBase = node.value("sourceDirectory").toString(base);
+            static const QRegularExpression pathCommand(R"(\A\s*(#\s*)?(Include|Convolution)\s*:\s*(.+)\z)");
+            const auto match = pathCommand.match(text);
+            if (match.hasMatch())
+            {
+                auto path = match.captured(3).trimmed();
+                const bool quoted = path.startsWith('"') && path.endsWith('"');
+                if (quoted) path = path.mid(1, path.size() - 2);
+                path.replace('\\', '/');
+                if (QDir::isRelativePath(path) && QDir(oldBase) != target)
+                {
+                    const auto resolved = QDir::cleanPath(QDir(oldBase).absoluteFilePath(path));
+                    text = match.captured(1) + match.captured(2) + ": " + QDir::toNativeSeparators(target.relativeFilePath(resolved));
+                }
+            }
+            append(text.toUtf8(), enabled);
+            continue;
+        }
+        if (kind == 7)
+        {
+            const auto path = node.value("referencePath").toString();
+            if (path.contains('\n') || path.contains('\r') || path.contains(QChar::Null))
+                return {QStringLiteral("Invalid convolution path."), {}};
+            if (!path.isEmpty()) append(("Convolution: " + QDir::toNativeSeparators(path)).toUtf8(), enabled);
+            continue;
+        }
+        node["enabled"] = true;
+        const auto emitNode = [&](const QJsonObject& entry, bool active) {
+            const auto output = prepareConfig({}, {}, sample, {entry}, true);
+            if (!output.error.isEmpty()) return output.error;
+            append(inspectManagedConfig(output.bytes).blocks.value(sample).commands, active);
+            return QString{};
+        };
+        if (kind == 1 || kind == 3)
+        {
+            for (const auto& filterValue : node.value("filters").toArray())
+            {
+                auto filter = filterValue.toObject();
+                const bool active = enabled && filter.value("enabled").toBool(true);
+                filter["enabled"] = true;
+                auto individual = node;
+                individual["filters"] = QJsonArray{filter};
+                const auto error = emitNode(individual, active);
+                if (!error.isEmpty()) return {error, {}};
+            }
+        }
+        else
+        {
+            const auto error = emitNode(node, enabled);
+            if (!error.isEmpty())
+            {
+                const auto sourceLine = node.value("sourceText").toString();
+                if (sourceLine.isEmpty()) return {error, {}};
+                append(sourceLine.toUtf8(), enabled);
+            }
         }
     }
-    return nodes;
+    return {{}, bytes};
 }

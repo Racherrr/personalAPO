@@ -55,6 +55,20 @@ int main()
         {QJsonObject{{"kind", 8}, {"text", "VSTPlugin: Library test.dll"}}}, true).error.isEmpty());
     const auto second = ui::prepareConfig(first.bytes, ui::configHash(first.bytes), b, enabled, true);
     require(second.error.isEmpty() && second.bytes.startsWith(first.bytes));
+    const auto restarted = ui::prepareConfig(second.bytes, {}, a,
+        {QJsonObject{{"kind", 0}, {"editorParameters", "-20 dB"}}}, true);
+    const auto oldBlocks = ui::inspectManagedConfig(second.bytes);
+    const auto newBlocks = ui::inspectManagedConfig(restarted.bytes);
+    require(restarted.error.isEmpty() && newBlocks.blocks.size() == 2);
+    require(newBlocks.blocks.value(a).commands == "Preamp: -20 dB\n");
+    require(newBlocks.blocks.value(b).commands == oldBlocks.blocks.value(b).commands);
+    const auto disabledAfterRestart = ui::prepareConfig(restarted.bytes, {}, a, {}, false);
+    require(ui::inspectManagedConfig(disabledAfterRestart.bytes).blocks.keys() == QStringList{b});
+    require(!ui::prepareConfig(second.bytes + "Preamp: 3 dB\n", {}, a, enabled, true).error.isEmpty());
+    require(!ui::inspectManagedConfig(second.bytes + second.bytes.mid(second.bytes.indexOf("# begin"))).error.isEmpty());
+    require(!ui::inspectManagedConfig(QByteArray(second.bytes).replace("Preamp:", "Device:")).error.isEmpty());
+    const auto windowsLines = QByteArray(second.bytes).replace("\r\n", "\n").replace("\n", "\r\n");
+    require(ui::inspectManagedConfig(windowsLines).blocks.size() == 2);
     const auto disabled = ui::prepareConfig(second.bytes, ui::configHash(second.bytes), a, {}, false);
     require(disabled.error.isEmpty() && !disabled.bytes.contains(a.toLatin1()) && disabled.bytes.contains(b.toLatin1()));
     require(!ui::prepareConfig(second.bytes + "# modified", ui::configHash(second.bytes), a, {}, true).error.isEmpty());

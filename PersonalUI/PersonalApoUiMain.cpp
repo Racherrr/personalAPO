@@ -81,8 +81,8 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-const QStringList kinds{u"프리앰프"_s, u"파라메트릭 EQ"_s, u"그래픽 EQ"_s, u"개별 필터"_s,
-    u"채널 선택"_s, u"채널 복사 및 믹싱"_s, u"시간 지연"_s, u"임펄스 응답 (컨볼루션)"_s, u"VST 플러그인"_s,
+const QStringList kinds{u"Preamp"_s, u"Parametric EQ"_s, u"Graphic EQ"_s, u"Filter"_s,
+    u"채널 선택"_s, u"채널 복사 및 믹싱"_s, u"Delay"_s, u"임펄스 응답 (컨볼루션)"_s, u"VST 플러그인"_s,
     u"Include"_s, u"주석"_s, u"사용자 정의 APO 명령어"_s};
 
 QString dataDirectory()
@@ -283,9 +283,9 @@ public:
             save();
         }
         setWindowTitle("personalAPO");
-        resize(860, 600);
+        resize(1220, 730);
         restoreGeometry(QByteArray::fromBase64(data_.value("geometry").toString().toLatin1()));
-        setMinimumSize(800, 560);
+        setMinimumSize(900, 560);
 
         auto* central = new QWidget;
         auto* body = new QVBoxLayout(central);
@@ -475,7 +475,7 @@ private:
             list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
             list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         }
-        auto* manage = new QPushButton(u"장치 관리…"_s);
+        auto* manage = new QPushButton(u"장치 관리"_s);
         connect(manage, &QPushButton::clicked, this, [this] { openBatchDevices(); });
         lists->addWidget(manage);
         lists->addWidget(heading(u"출력 장치"_s));
@@ -638,7 +638,6 @@ private:
             save();
         }
         if (!snapshot_.registrationReady) return;
-        const auto approved = approvedVst();
         const auto devices = data_.value("devices").toObject();
         for (const auto& endpoint : snapshot_.devices)
         {
@@ -650,12 +649,68 @@ private:
                 const auto node = value.toObject();
                 const auto file = node.value("pluginFile").toString();
                 return node.value("kind").toInt() != 8 || !node.value("enabled").toBool(true) ||
-                    (approved.contains(file) && !ui::trustedPluginPath(file).isEmpty());
+                    !ui::trustedPluginPath(file).isEmpty();
             });
             if (ready && writingDevice_ != endpoint.key && !pendingApplies_.contains(endpoint.key))
                 pendingApplies_.insert(endpoint.key, {true, true});
         }
         if (!pendingApplies_.isEmpty() && !applyInFlight_) applyTimer_.start();
+    }
+
+    void recoverManagedState()
+    {
+        if (!writable_ || applyInFlight_) return;
+        auto live = data_.value("liveConfig").toObject();
+        const auto path = ui::installedConfigPath();
+        if (path.isEmpty() || (!live.value("path").toString().isEmpty() && live.value("path").toString() != path)) return;
+        const bool recover = live.value("hash").toString().isEmpty();
+        if (!recover && !live.contains("unmappedGuids")) return;
+        const auto file = ui::readConfig(path);
+        if (!file.error.isEmpty()) return;
+        const auto hash = QString::fromLatin1(ui::configHash(file.bytes));
+        if (!recover && live.value("hash").toString() != hash) return;
+        const auto parsed = ui::inspectManagedConfig(file.bytes);
+        if (!parsed.managed || !parsed.error.isEmpty()) return;
+
+        auto applied = live.value("devices").toObject();
+        auto devices = data_.value("devices").toObject();
+        auto unmapped = live.value("unmappedGuids").toArray();
+        if (recover)
+        {
+            applied = {};
+            for (const auto& guid : parsed.blocks.keys()) unmapped.append(guid);
+            if (live.value("path").toString() != path) live.remove("originalHash");
+            live["path"] = path;
+            live["hash"] = hash;
+        }
+        bool changed = recover;
+        for (const auto& endpoint : snapshot_.devices)
+        {
+            const auto guid = endpoint.guid.toLower();
+            if (std::count_if(snapshot_.devices.cbegin(), snapshot_.devices.cend(), [&](const Endpoint& item) {
+                return item.guid.compare(guid, Qt::CaseInsensitive) == 0;
+            }) != 1) continue;
+            for (qsizetype i = 0; i < unmapped.size(); ++i)
+            {
+                if (unmapped.at(i).toString() != guid || !parsed.blocks.contains(guid)) continue;
+                auto draft = devices.value(endpoint.key).toObject();
+                if (!draft.value("nodes").isArray())
+                    draft["nodes"] = ui::importNodes(parsed.blocks.value(guid).commands);
+                devices[endpoint.key] = draft;
+                applied[endpoint.key] = draft.value("preset").toString();
+                unmapped.removeAt(i);
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) return;
+        if (unmapped.isEmpty()) live.remove("unmappedGuids");
+        else live["unmappedGuids"] = unmapped;
+        live["devices"] = applied;
+        const auto previous = data_;
+        data_["devices"] = devices;
+        data_["liveConfig"] = live;
+        if (!save()) data_ = previous;
     }
 
     void refreshDevices()
@@ -665,6 +720,7 @@ private:
         if (!watcher_.files().contains(snapshotPath_) && QFile::exists(snapshotPath_))
             watcher_.addPath(snapshotPath_);
         snapshot_ = readManager(snapshotPath_);
+        recoverManagedState();
         const QSignalBlocker outputBlock(outputs_), inputBlock(inputs_);
         applyBundleDefaults();
         powerButtons_.clear();
@@ -843,6 +899,7 @@ private:
                     mode ? QString::number(mode - 1) : QStringLiteral("k")));
         }
         if (!operations.isEmpty()) openDeviceSelector({}, false, operations.join(';'));
+        else statusBar()->showMessage(u"변경할 장치 등록이 없습니다."_s, 4000);
     }
 
     void openDeviceSelector(const QString& id, bool remove = false, const QString& batch = {})
@@ -895,14 +952,26 @@ private:
         open.cbSize = sizeof(open);
         open.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
         open.hwnd = reinterpret_cast<HWND>(winId());
-        open.lpVerb = L"runas";
+        HANDLE token{};
+        TOKEN_ELEVATION elevation{};
+        DWORD size{};
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        {
+            GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size);
+            CloseHandle(token);
+        }
+        open.lpVerb = elevation.TokenIsElevated ? L"open" : L"runas";
         open.lpFile = executable.c_str();
         open.lpParameters = parameters.c_str();
         open.lpDirectory = workingDirectory.c_str();
         open.nShow = SW_SHOWNORMAL;
         if (!ShellExecuteExW(&open))
-            QMessageBox::information(this, "personalAPO", GetLastError() == ERROR_CANCELLED
-                ? u"장치 관리가 취소되었습니다."_s : u"Device Selector를 열 수 없습니다."_s);
+        {
+            const auto error = GetLastError();
+            QMessageBox::information(this, "personalAPO", error == ERROR_CANCELLED
+                ? u"장치 관리가 취소되었습니다."_s
+                : u"Device Selector를 시작하지 못했습니다. Windows 오류: %1."_s.arg(error));
+        }
         else if (open.hProcess)
         {
             auto* notifier = new QWinEventNotifier(open.hProcess, this);
@@ -1066,7 +1135,6 @@ private:
 
         const auto nodes = entry.value("nodes").toArray();
         const auto snapshotPath = snapshotPath_;
-        const auto approved = approvedVst();
         struct WriteResult { QString error; QByteArray before, after; };
         auto* worker = new QFutureWatcher<WriteResult>(this);
         applyInFlight_ = true;
@@ -1088,16 +1156,16 @@ private:
                 if (!pendingApplies_.isEmpty()) applyTimer_.start();
                 else if (closeAfterApply_ && !QApplication::activeModalWidget()) QTimer::singleShot(0, this, [this] { close(); });
             });
-        const auto write = [path, backup, expected, nodes, id, guid, enabled, snapshotPath, available, approved, checkpoint, originalHash] {
+        const auto write = [path, backup, expected, nodes, id, guid, enabled, snapshotPath, available, checkpoint, originalHash, first = live.isEmpty()] {
             const auto current = ui::readConfig(path);
             if (!current.error.isEmpty()) return WriteResult{current.error, {}, {}};
-            const auto result = ui::prepareConfig(current.bytes, expected, guid, nodes, enabled, approved);
+            const auto result = ui::prepareConfig(current.bytes, expected, guid, nodes, enabled);
             if (!result.error.isEmpty()) return WriteResult{result.error, {}, {}};
             if (ui::installedConfigPath() != path || available(readManager(snapshotPath), id) != guid)
                 return WriteResult{u"설정 경로 또는 장치 상태가 변경되었습니다."_s, {}, {}};
             const auto error = current.bytes == result.bytes ? QString{} :
                 ui::replaceConfig(path, backup, current.bytes, result.bytes, checkpoint,
-                    originalHash.isEmpty() ? ui::configHash(current.bytes) : originalHash);
+                    first ? ui::configHash(current.bytes) : originalHash);
             return WriteResult{error, current.bytes, result.bytes};
         };
         QPromise<WriteResult> promise;
@@ -1124,9 +1192,11 @@ private:
             devices[id] = draftEntry;
             data_["devices"] = devices;
         }
-        data_["liveConfig"] = QJsonObject{{"path", path}, {"hash", QString::fromLatin1(ui::configHash(after))},
+        auto nextLive = QJsonObject{{"path", path}, {"hash", QString::fromLatin1(ui::configHash(after))},
             {"devices", applied}, {"originalHash", live.isEmpty()
                 ? QString::fromLatin1(ui::configHash(before)) : live.value("originalHash").toString()}};
+        if (live.contains("unmappedGuids")) nextLive["unmappedGuids"] = live.value("unmappedGuids");
+        data_["liveConfig"] = nextLive;
         data_["lastBackupOriginal"] = data_.value("liveConfig").toObject().value("originalHash");
         if (data_.value("liveConfig").toObject() != live && !save())
         {
@@ -1235,7 +1305,7 @@ private:
         const auto doc = QJsonDocument::fromJson(mime->data("application/x-personalapo-node"));
         if (!doc.isObject() || !doc.object().contains("kind")) return;
         auto next = nodes_;
-        next.append(ui::requirePluginReview(QJsonArray{doc.object()}).first());
+        next.append(doc.object());
         change(next);
     }
 
@@ -1264,7 +1334,7 @@ private:
                 nodes.removeAt(i);
             }
         }
-        preset["nodes"] = ui::requirePluginReview(nodes);
+        preset["nodes"] = nodes;
         return preset;
     }
 
@@ -1405,18 +1475,10 @@ private:
         nodeScroll_->setUpdatesEnabled(true);
     }
 
-    QSet<QString> approvedVst() const
-    {
-        QSet<QString> files;
-        for (const auto& entry : data_.value("approvedVst").toArray()) files.insert(entry.toString());
-        return files;
-    }
-
     void vstDetails(QVBoxLayout* layout, int index, const QJsonObject& node)
     {
         const auto plugin = node.value("pluginFile").toString();
         const auto path = ui::trustedPluginPath(plugin);
-        const bool approved = !path.isEmpty() && approvedVst().contains(plugin) && !node.value("pluginReview").toBool();
         auto* name = new QLabel(plugin.isEmpty() ? u"선택한 플러그인 없음"_s : plugin);
         name->setTextFormat(Qt::PlainText);
         layout->addWidget(name);
@@ -1439,34 +1501,6 @@ private:
             updated["name"] = QFileInfo(file).completeBaseName();
             replace(index, updated);
         });
-        if (!approved)
-        {
-            auto* approve = new QPushButton(path.isEmpty() ? u"DLL 미배치 또는 호환성 확인 실패"_s : u"이 DLL의 실행 승인…"_s);
-            approve->setEnabled(!path.isEmpty());
-            layout->addWidget(approve);
-            connect(approve, &QPushButton::clicked, this, [this, plugin, index] {
-                if (ui::trustedPluginPath(plugin).isEmpty() ||
-                    QMessageBox::question(this, "personalAPO",
-                        u"신뢰하는 DLL인가요? 활성 VST 노드는 오디오 엔진에서 이 DLL을 실행합니다.\n%1"_s.arg(plugin),
-                        QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
-                auto approved = data_.value("approvedVst").toArray();
-                if (!approved.contains(plugin)) approved.append(plugin);
-                data_["approvedVst"] = approved;
-                if (nodes_.at(index).toObject().value("pluginReview").toBool())
-                {
-                    auto reviewed = nodes_.at(index).toObject();
-                    reviewed.remove("pluginReview");
-                    replace(index, reviewed);
-                }
-                else
-                {
-                    save();
-                    rebuildNodes();
-                    queueApply();
-                }
-                applyBundleDefaults();
-            });
-        }
         const auto store = [this, index, plugin](const QString& state) {
             if (index >= nodes_.size() || !ui::validPluginState(state)) return;
             auto next = nodes_;
@@ -1476,22 +1510,20 @@ private:
             next.replace(index, updated);
             change(next, false, true);
         };
-        auto* text = new QPushButton(u"파라미터 / ChunkData 편집…"_s);
-        layout->addWidget(text);
-        connect(text, &QPushButton::clicked, this, [this, index, store] {
-            bool ok = false;
-            const auto value = QInputDialog::getMultiLineText(this, u"VST 설정"_s,
-                u"원본 VSTPlugin의 파라미터 이름/값 또는 ChunkData를 입력하세요."_s,
-                nodes_.at(index).toObject().value("pluginState").toString(), &ok);
-            if (!ok) return;
-            if (!ui::validPluginState(value.trimmed()))
-                QMessageBox::warning(this, "personalAPO", u"파라미터 또는 ChunkData 형식이 올바르지 않습니다."_s);
-            else store(value.trimmed());
-        });
-        if (approved && ui::validPluginState(node.value("pluginState").toString()))
+        if (!path.isEmpty() && ui::validPluginState(node.value("pluginState").toString()))
         {
             if (auto* editor = ui::inlineVst(path, node.value("pluginState").toString(), store))
                 layout->addWidget(editor);
+        }
+        else if (!plugin.isEmpty())
+        {
+            auto* settings = new QPushButton(u"플러그인 설정 열기"_s);
+            layout->addWidget(settings);
+            connect(settings, &QPushButton::clicked, this, [this, plugin, path] {
+                QMessageBox::warning(this, "personalAPO", path.isEmpty()
+                    ? u"보호 경로에서 호환되는 VST2 x64 DLL을 찾지 못했습니다: %1"_s.arg(plugin)
+                    : u"저장된 VST 파라미터 또는 ChunkData 형식이 유효하지 않습니다."_s);
+            });
         }
     }
 
@@ -1552,7 +1584,8 @@ private:
             auto* matrix = new QTableWidget(count, count);
             matrix->setHorizontalHeaderLabels(channels);
             matrix->setVerticalHeaderLabels(channels);
-            matrix->horizontalHeader()->setDefaultSectionSize(88);
+            matrix->horizontalHeader()->setMinimumSectionSize(44);
+            matrix->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
             matrix->setMinimumHeight(220);
             layout->addWidget(matrix);
             const auto current = node.value("matrix").toObject();
@@ -1922,10 +1955,14 @@ private:
         menu->addAction(u"내보내기"_s, this, [this] {
             const auto name = currentPreset();
             if (name.isEmpty()) return;
-            const auto path = QFileDialog::getSaveFileName(this, u"프리셋 내보내기"_s, {}, "personalAPO (*.json)");
-            if (!path.isEmpty() && (QFileInfo(path).suffix().compare("json", Qt::CaseInsensitive) != 0 ||
-                !writeJson(path, {{"version", 1}, {"name", name}, {"preset", presets().value(name)}})))
-                QMessageBox::warning(this, "personalAPO", u"프리셋을 내보내지 못했습니다."_s);
+            auto path = QFileDialog::getSaveFileName(this, u"프리셋 내보내기"_s, {}, "Equalizer APO (*.txt)");
+            if (path.isEmpty()) return;
+            if (QFileInfo(path).suffix().compare("txt", Qt::CaseInsensitive) != 0) path += ".txt";
+            const auto result = ui::exportPresetText(presets().value(name).toObject(), path);
+            QSaveFile file(path);
+            if (!result.error.isEmpty() || !file.open(QIODevice::WriteOnly) ||
+                file.write(result.bytes) != result.bytes.size() || !file.commit())
+                QMessageBox::warning(this, "personalAPO", result.error.isEmpty() ? u"프리셋을 내보내지 못했습니다."_s : result.error);
         });
     }
 

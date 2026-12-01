@@ -1,6 +1,13 @@
 #include "Theme.h"
 
 #include <QApplication>
+#include <QAbstractSpinBox>
+#include <QAbstractSlider>
+#include <QComboBox>
+#include <QAbstractItemView>
+#include <QAbstractScrollArea>
+#include <QWheelEvent>
+#include <QScrollBar>
 #include <QFontDatabase>
 #include <QIconEngine>
 #include <QPainter>
@@ -22,6 +29,33 @@ public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override
     {
+        if (event->type() == QEvent::Wheel)
+        {
+            for (auto* widget = qobject_cast<QWidget*>(watched); widget; widget = widget->parentWidget())
+            {
+                if (qobject_cast<QAbstractItemView*>(widget)) break;
+                if (qobject_cast<QAbstractSpinBox*>(widget) || qobject_cast<QComboBox*>(widget) ||
+                    (qobject_cast<QAbstractSlider*>(widget) && !qobject_cast<QScrollBar*>(widget)))
+                {
+                    auto* wheel = static_cast<QWheelEvent*>(event);
+                    for (auto* parent = widget->parentWidget(); parent; parent = parent->parentWidget())
+                    {
+                        auto* scroll = qobject_cast<QAbstractScrollArea*>(parent);
+                        if (!scroll) continue;
+                        auto* viewport = scroll->viewport();
+                        const auto local = viewport->mapFromGlobal(wheel->globalPosition());
+                        QWheelEvent forwarded(local, wheel->globalPosition(), wheel->pixelDelta(), wheel->angleDelta(),
+                            wheel->buttons(), wheel->modifiers(), wheel->phase(), wheel->inverted(), wheel->source(),
+                            wheel->pointingDevice());
+                        forwarded.ignore();
+                        QApplication::sendEvent(viewport, &forwarded);
+                        if (forwarded.isAccepted()) break;
+                    }
+                    event->accept();
+                    return true;
+                }
+            }
+        }
         const bool mouse = event->type() == QEvent::MouseButtonPress;
         if (!mouse && event->type() != QEvent::FocusIn && event->type() != QEvent::FocusOut) return false;
         auto* widget = mouse ? QApplication::focusWidget() : qobject_cast<QWidget*>(watched);

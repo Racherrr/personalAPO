@@ -21,15 +21,17 @@ QString ui::trustedPluginPath(const QString& relative)
 {
 #ifdef Q_OS_WIN
     static const QRegularExpression relativeDll(R"(\A[A-Za-z0-9_ -]+(?:/[A-Za-z0-9_ -]+)*\.[dD][lL][lL]\z)");
-    if (!relativeDll.match(relative).hasMatch()) return {};
     auto path = protectedVstRoot();
     if (path.isEmpty()) return {};
+    auto name = QDir::fromNativeSeparators(relative);
+    if (QDir::isAbsolutePath(name)) name = QDir(path).relativeFilePath(name);
+    if (!relativeDll.match(name).hasMatch()) return {};
     const auto trusted = [](const QString& file) {
         const auto attributes = GetFileAttributesW(QDir::toNativeSeparators(file).toStdWString().c_str());
         return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
     };
     if (!trusted(path)) return {};
-    for (const auto& part : relative.split('/'))
+    for (const auto& part : name.split('/'))
     {
         path = QDir(path).filePath(part);
         if (!trusted(path)) return {};

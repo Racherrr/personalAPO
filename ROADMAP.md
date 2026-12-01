@@ -190,6 +190,12 @@
 
 [Windows 통합 앱 갱신 및 검증](docs/WINDOWS-INTEGRATED-APP.md)
 
+### Phase 5-2 장치 설정 복구
+
+- [x] 관리 블록 검증, 로컬 해시·장치별 전원 상태 복구, 기본 TXT 내보내기 및 VST 설정 진입 정리
+- [ ] Windows에서 Realtek·GO link Max·Criter CRT의 개별 적용, 기본 장치 반복 전환, VST 전용 창, UAC, DPI 검증
+- [ ] 최우선 후속 과제. 신규 APO 등록 뒤 세션과 APO 인스턴스 상태 및 장치별 재초기화 조사. 오디오 서비스 재시작은 사용자 확인이 필요하다.
+
 ### 후속 개발
 
 - [ ] 기존 기능의 사용성 개선

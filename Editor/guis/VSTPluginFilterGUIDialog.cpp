@@ -42,6 +42,10 @@ VSTPluginFilterGUIDialog::VSTPluginFilterGUIDialog(QWidget* parent, VSTPluginIns
 	short width, height;
 
 	effect->startEditing(hwnd, &width, &height);
+#ifdef PERSONAL_APO_INLINE_EDITOR
+	editorOpened_ = width > 0 && height > 0;
+	if (!editorOpened_) return;
+#endif
 
 	ui->frame->setFixedSize(width, height);
 	effect->setSizeWindowFunc(bind(&VSTPluginFilterGUIDialog::onSizeWindow, this, _1, _2));

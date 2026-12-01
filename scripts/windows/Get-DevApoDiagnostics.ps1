@@ -55,9 +55,13 @@ $logs = @(
     (Join-Path $env:TEMP 'EqualizerAPO.log')
 ) | Select-Object -Unique
 foreach ($log in $logs) {
-    if (Test-Path -LiteralPath $log -PathType Leaf) {
-        Write-Output "Recent log: $log"
-        Get-Content -LiteralPath $log -Tail 30
+    try {
+        if (Test-Path -LiteralPath $log -PathType Leaf -ErrorAction Stop) {
+            Write-Output "Recent log: $log"
+            Get-Content -LiteralPath $log -Tail 30 -ErrorAction Stop
+        }
+    } catch {
+        Write-Warning "Could not read log '$log': $($_.Exception.Message)"
     }
 }
 Write-Output 'Disk, registry and logs are snapshots. Verify playback separately.'

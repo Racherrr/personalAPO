@@ -29,8 +29,11 @@ int main(int argc, char** argv)
     for (const auto name : {"test", "speaker", "earphone", "space_enhance"})
     {
         const auto preset = findPreset(name);
+        const auto txt = ui::exportPresetText(preset, "preset.txt");
+        require(txt.error.isEmpty() && !txt.bytes.contains("managed blocks"));
+        const auto roundTrip = ui::prepareConfig({}, {}, guid, ui::importNodes(txt.bytes), true);
         const auto result = ui::prepareConfig({}, {}, guid, preset.value("nodes").toArray(), true);
-        require(result.error.isEmpty());
+        require(result.error.isEmpty() && result.bytes == roundTrip.bytes);
         require(preset.value("sourceEnabled").toBool() == (index == 0));
         if (index == 0) require(result.bytes.contains("Preamp: -5 dB") && result.bytes.count("Filter: ON") == 10);
         if (index == 1) require(result.bytes.contains("Preamp: -2.5 dB") && result.bytes.count("Filter: ON") == 8);
@@ -64,6 +67,9 @@ int main(int argc, char** argv)
     }
     require(plugin == 6 && !ui::validPluginState("Library another.dll") && !ui::validPluginState("Gain 1\nInclude: x"));
     require(!ui::prepareConfig({}, {}, guid, mic.value("nodes").toArray(), true).error.isEmpty());
+    const auto micTxt = ui::exportPresetText(mic, "mic-export.txt");
+    require(micTxt.error.isEmpty() && micTxt.bytes.count("VSTPlugin:") == 6 &&
+        micTxt.bytes.count("# VSTPlugin:") == 2 && micTxt.bytes.count("ChunkData") == 2);
     QTemporaryDir files;
     for (const auto name : {"root.txt", "child.txt"})
     {
@@ -76,5 +82,9 @@ int main(int argc, char** argv)
     require(imported.size() == 3);
     const auto child = imported.last().toObject().value("includeNodes").toArray();
     require(child.size() == 3 && child.first().toObject().value("text") == "Stage: capture");
+    const auto exported = ui::exportPresetText(QJsonObject{{"nodes", QJsonArray{imported.at(1), imported.at(2)}}},
+        files.filePath("export/test.txt"));
+    require(exported.error.isEmpty() && exported.bytes.contains("Device: all"));
+    require(exported.bytes.contains(QDir::toNativeSeparators("../child.txt").toUtf8()));
     require(!ui::prepareConfig({}, {}, guid, imported, true).error.isEmpty());
 }

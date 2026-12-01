@@ -1,4 +1,5 @@
 #pragma once
+#include "ApoConfig.h"
 #include <QJsonArray>
 #include <QJsonObject>
 namespace ui
@@ -6,5 +7,5 @@ namespace ui
 QJsonArray importNodes(const QByteArray& bytes);
 QJsonArray importFile(const QString& path);
 QJsonObject builtinPresets();
-QJsonArray requirePluginReview(QJsonArray nodes);
+ConfigResult exportPresetText(const QJsonObject& preset, const QString& destination);
 }
