@@ -40,6 +40,14 @@ public:
             {"Reset response", QStringLiteral("초기화")}
         };
         const QByteArray name(context);
+        if (name == "QPlatformTheme" || name == "QDialogButtonBox" || name == "QMessageBox")
+        {
+            static const QHash<QByteArray, QString> actions{
+                {"OK", QStringLiteral("확인")}, {"Cancel", QStringLiteral("취소")}, {"Yes", QStringLiteral("예")},
+                {"No", QStringLiteral("아니요")}, {"Save", QStringLiteral("저장")}, {"Discard", QStringLiteral("버리기")},
+                {"Close", QStringLiteral("닫기")}, {"Open", QStringLiteral("열기")}};
+            return actions.value(QByteArray(source).replace("&", ""));
+        }
         return name == "BiQuadFilterGUI" || name == "GraphicEQFilterGUI" ||
             name == "PreampFilterGUI" || name == "DelayFilterGUI" ? labels.value(source) : QString{};
     }
@@ -104,6 +112,8 @@ std::vector<FilterNode> graphicPoints(const QJsonObject& node)
     return points;
 }
 }
+
+void ui::installEditorLabels() { installEditorTranslation(); }
 
 QString ui::nodeSummary(const QJsonObject& node)
 {

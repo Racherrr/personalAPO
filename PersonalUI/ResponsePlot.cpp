@@ -37,6 +37,7 @@ void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
     selectedCurve_ = {};
     constexpr double sampleRate = 48000;
     std::vector<BiQuad> sections;
+    std::vector<bool> enabledSections;
     std::vector<FilterNode> points;
     int selectedSection = -1;
     std::vector<double> frequencies;
@@ -46,7 +47,6 @@ void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
     for (int row = 0; row < filters_.size(); ++row)
     {
         const auto filter = filters_.at(row).toObject();
-        if (!filter.value("enabled").toBool(true)) continue;
         if (graphic_)
         {
             const double hz = filter.value("hz").toDouble();
@@ -98,6 +98,7 @@ void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
         for (const double offset : {-2., -1., -.5, -.25, -.125, .125, .25, .5, 1., 2.})
             addFrequency(frequency * std::exp(span * offset));
         if (row == selected_) selectedSection = static_cast<int>(sections.size());
+        enabledSections.push_back(filter.value("enabled").toBool(true));
         sections.emplace_back(static_cast<BiQuad::Type>(type),
             gain, frequency, sampleRate, width, isBandwidthOrSlope);
     }
@@ -120,7 +121,8 @@ void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
     for (const auto hz : frequencies)
     {
         double db = graphic_ ? graphicCurve.gainAt(hz) : 0;
-        for (auto& section : sections) db += gainAt(section, hz);
+        for (size_t j = 0; j < sections.size(); ++j)
+            if (enabledSections[j]) db += gainAt(sections[j], hz);
         const auto point = location(hz, db);
         if (responseCurve_.elementCount() == 0) responseCurve_.moveTo(point);
         else responseCurve_.lineTo(point);
@@ -131,6 +133,21 @@ void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
             else selectedCurve_.lineTo(selected);
         }
     }
+    handles_.clear();
+    for (const auto& entry : filters_)
+    {
+        const auto filter = entry.toObject();
+        const auto hz = filter.value("hz").toDouble(1000);
+        double db = filter.value("type").toInt(5) >= 5 ? filter.value("gain").toDouble() : 0;
+        if (!graphic_ && filter.value("enabled").toBool(true))
+        {
+            db = 0;
+            for (size_t j = 0; j < sections.size(); ++j)
+                if (enabledSections[j]) db += gainAt(sections[j], hz);
+        }
+        handles_.append(location(hz, std::clamp(db, -range_, range_)));
+    }
+
 }
 
 void ResponsePlot::paintEvent(QPaintEvent*)
@@ -181,13 +198,12 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     for (int row = 0; row < filters_.size(); ++row)
     {
         const auto filter = filters_.at(row).toObject();
-        const int type = filter.value("type").toInt(5);
-        if (!filter.value("enabled").toBool(true)) continue;
-        const bool variableGain = graphic_ || (type >= 5 && type <= 7);
+        const bool active = filter.value("enabled").toBool(true);
         const bool selected = row == selected_;
-        painter.setPen(QPen(palette().color(QPalette::Accent), selected ? 2 : 1.5));
-        painter.setBrush(selected ? palette().color(QPalette::Accent) : palette().color(QPalette::Base));
-        const auto point = location(filter.value("hz").toDouble(1000), variableGain ? filter.value("gain").toDouble() : 0);
+        const auto ink = palette().color(active ? QPalette::Accent : QPalette::Text);
+        painter.setPen(QPen(ink, selected ? 2 : 1.5, active ? Qt::SolidLine : Qt::DashLine));
+        painter.setBrush(selected ? ink : palette().color(QPalette::Base));
+        const auto point = handles_.at(row);
         if (point.y() >= plot.top() && point.y() <= plot.bottom())
             painter.drawEllipse(point, selected ? 5 : 4, selected ? 5 : 4);
     }
@@ -218,13 +234,9 @@ int ResponsePlot::hit(QPointF at) const
 {
     double closest = 12;
     int result = -1;
-    for (int i = 0; i < filters_.size(); ++i)
+    for (int i = 0; i < qMin(handles_.size(), filters_.size()); ++i)
     {
-        const auto filter = filters_.at(i).toObject();
-        if (!filter.value("enabled").toBool(true)) continue;
-        const bool variableGain = graphic_ || filter.value("type").toInt(5) >= 5;
-        const auto point = location(filter.value("hz").toDouble(1000),
-            variableGain ? filter.value("gain").toDouble() : 0);
+        const auto point = handles_.at(i);
         if (point.y() < axes().top() || point.y() > axes().bottom()) continue;
         const auto distance = QLineF(point, at).length();
         if (distance < closest) { closest = distance; result = i; }
@@ -235,6 +247,7 @@ int ResponsePlot::hit(QPointF at) const
 void ResponsePlot::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() != Qt::LeftButton) return;
+    setFocus(Qt::MouseFocusReason);
     selected_ = hit(event->position());
     update();
     if (selected_ < 0 || !pointMoved) return;
@@ -296,7 +309,7 @@ void ResponsePlot::mouseReleaseEvent(QMouseEvent* event)
 
 void ResponsePlot::keyPressEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_Delete && selected_ >= 0 && pointDeleted) pointDeleted(selected_);
+    if (event->key() == Qt::Key_Delete && !event->isAutoRepeat() && event->modifiers() == Qt::NoModifier && selected_ >= 0 && pointDeleted) pointDeleted(selected_);
     else QWidget::keyPressEvent(event);
 }
 

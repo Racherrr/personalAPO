@@ -4,6 +4,7 @@
 #include <QBoxLayout>
 #include <QGraphicsView>
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QScrollArea>
 #include <cmath>
@@ -54,4 +55,18 @@ int main(int argc, char** argv)
         QApplication::sendEvent(&plot, &move);
     }
     require(dragUpdates == 2);
+    const auto end = start + QPointF(20, -20);
+    QMouseEvent release(QEvent::MouseButtonRelease, end, end, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&plot, &release);
+
+    plot.setFilters(QJsonArray{QJsonObject{{"type", 5}, {"hz", 1000}, {"gain", 8}, {"q", 1}, {"enabled", false}}});
+    plot.grab();
+    const auto handle = start - QPointF(0, 8 * (190 - 14 - 23) / 48.0);
+    QMouseEvent select(QEvent::MouseButtonPress, handle, handle, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&plot, &select);
+    int deleted = -1;
+    plot.pointDeleted = [&](int row) { deleted = row; };
+    QKeyEvent remove(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(&plot, &remove);
+    require(deleted == 0);
 }

@@ -32,6 +32,7 @@ private:
     QRectF plottedArea_;
     int plottedColumns_{};
     int plottedSelection_{-2};
+    QList<QPointF> handles_;
     QPainterPath responseCurve_;
     QPainterPath selectedCurve_;
     QPointF dragStart_;

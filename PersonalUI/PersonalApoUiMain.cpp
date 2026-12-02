@@ -17,6 +17,7 @@
 #include <QUrl>
 #include <QtMath>
 #include <QWindow>
+#include <QUuid>
 #include <QPropertyAnimation>
 #include <QGraphicsOpacityEffect>
 #include <QKeyEvent>
@@ -281,7 +282,7 @@ QJsonArray audioNodes(const QJsonArray& nodes)
 {
     QJsonArray audio;
     for (const auto& value : nodes)
-        if (value.toObject().value("kind").toInt(-1) != 10) audio.append(value);
+        if (value.toObject().value("kind").toInt(-1) != 10 && value.toObject().value("enabled").toBool(true)) audio.append(value);
     return audio;
 }
 
@@ -451,6 +452,8 @@ private:
             QPoint goal = original_[i].topLeft();
             if (to >= 0 && i >= to && i < sourceRow_) goal.ry() += step;
             if (to >= 0 && i > sourceRow_ && i < to) goal.ry() -= step;
+            if (motions_[i] && motions_[i]->endValue().toPoint() == goal && motions_[i]->state() == QAbstractAnimation::Running) continue;
+            if (!motions_[i] && item->pos() == goal) continue;
             if (motions_[i])
             {
                 motions_[i]->stop();
@@ -633,7 +636,7 @@ public:
         statusBar()->setSizeGripEnabled(false);
         dark_ = data_.value("theme").toString() == "Dark";
         theme_->setCurrentIndex(dark_ ? 1 : 0);
-        ui::applyTheme(*this, dark_);
+        applyEditorTheme();
         watcher_.addPath(QFileInfo(snapshotPath_).absolutePath());
         if (QFile::exists(snapshotPath_)) watcher_.addPath(snapshotPath_);
         const auto onSnapshot = [this] {
@@ -2010,14 +2013,13 @@ private:
                 updateDraft("nodes", nodes_);
                 rebuildNodes();
             });
-            connect(enabled, &QCheckBox::toggled, this, [this, i, card, kind, expanded](bool checked) {
+            connect(enabled, &QCheckBox::toggled, this, [this, i](bool checked) {
                 auto next = nodes_;
                 auto updated = next.at(i).toObject();
                 updated["enabled"] = checked;
                 next.replace(i, updated);
                 change(next, false);
-                if (expanded && kind == 1)
-                    QTimer::singleShot(150, card, [this] { rebuildNodes(); });
+
             });
             menu->addAction(ui::glyph(ui::Glyph::edit), u"이름 변경"_s, this, [this, i, node, title] {
                 bool ok = false;
@@ -2240,7 +2242,10 @@ private:
             ResponsePlot* plot = nullptr;
             if (kind == 1)
             {
-                plot = new ResponsePlot(node.value("enabled").toBool(true) ? filters : QJsonArray{}, layout->parentWidget());
+                plot = new ResponsePlot(filters, layout->parentWidget());
+                plot->pointDeleted = [editList](int row) {
+                    editList([&](QJsonArray& next) { if (row >= 0 && row < next.size()) next.removeAt(row); });
+                };
                 layout->addWidget(plot);
             }
             QList<QWidget*> editors;
@@ -2286,12 +2291,12 @@ private:
                 enabled->setChecked(filter.value("enabled").toBool(true));
                 actions->addWidget(enabled);
                 actions->addWidget(new QLabel(filterNames.value(type)));
-                connect(enabled, &QCheckBox::clicked, this, [editList, row, plot, active = node.value("enabled").toBool(true)](bool on) {
+                connect(enabled, &QCheckBox::clicked, this, [editList, row, plot](bool on) {
                     editList([&](QJsonArray& next) {
                         auto entry = next.at(row).toObject();
                         entry["enabled"] = on;
                         next.replace(row, entry);
-                        if (active && plot) plot->setFilters(next);
+                        if (plot) plot->setFilters(next);
                     }, false);
                 });
                 actions->addStretch();
@@ -2305,14 +2310,14 @@ private:
                 });
                 if (kind == 1) actions->addWidget(new DragHandle(row, filterPanel));
                 filterLayout->addLayout(actions);
-                auto* editor = ui::inlineFilter(filter, [editList, row, plot, active = node.value("enabled").toBool(true), owner = layout->parentWidget()](const QJsonObject& edited) {
+                auto* editor = ui::inlineFilter(filter, [editList, row, plot, owner = layout->parentWidget()](const QJsonObject& edited) {
                     if (owner->isHidden()) return;
                     editList([&](QJsonArray& next) {
                         auto merged = next.at(row).toObject();
                         for (auto field = edited.begin(); field != edited.end(); ++field)
                             if (field.key() != "enabled") merged[field.key()] = field.value();
                         next.replace(row, merged);
-                        if (active && plot) plot->setFilters(next);
+                        if (plot) plot->setFilters(next);
                     }, false, true);
                 });
                 filterLayout->addWidget(editor);
@@ -2404,14 +2409,15 @@ private:
 
     QString currentPreset() const
     {
-        return devicePresets_->currentData().toBool() ? QString{} : devicePresets_->currentText();
+        return draft().value("preset").toString();
     }
 
-    void storePresets(const QJsonObject& all)
+    bool storePresets(const QJsonObject& all)
     {
         data_["presets"] = all;
-        save();
+        const bool stored = save();
         rebuildPresets();
+        return stored;
     }
 
     QString newPresetName(const QString& initial = {})
@@ -2543,31 +2549,33 @@ private:
     void savePresetFile(bool saveAs)
     {
         const auto selected = currentPreset();
-        if (!saveAs && selected.isEmpty()) saveAs = true;
         auto all = presets();
-        auto preset = all.value(selected).toObject();
-        const auto savedPath = preset.value("savePath").toString();
-        auto path = QString{};
-        if (!saveAs && !savedPath.isEmpty())
-        {
-            const auto previous = ui::readConfig(savedPath);
-            if (previous.error.isEmpty() &&
-                ui::configHash(previous.bytes) == preset.value("saveHash").toString().toLatin1())
-                path = savedPath;
-        }
+        const bool hasSelection = !selected.isEmpty() && all.contains(selected);
+        saveAs = saveAs || !hasSelection;
+        auto preset = hasSelection ? all.value(selected).toObject() : QJsonObject{};
+        const auto name = saveAs ? newPresetName() : selected;
+        if (name.isEmpty()) return;
+        auto path = saveAs ? QString{} : preset.value("savePath").toString();
         if (path.isEmpty())
         {
-            const auto initial = savedPath.isEmpty() ?
-                (selected.isEmpty() ? QString{} : selected + ".txt") : savedPath;
-            path = QFileDialog::getSaveFileName(this, saveAs ? u"다른 이름으로 저장"_s : u"프리셋 저장"_s,
-                initial, "Equalizer APO (*.txt)");
-            if (path.isEmpty()) return;
+            const auto folder = dataDirectory() + "/presets";
+            if (!QDir().mkpath(folder))
+            {
+                QMessageBox::warning(this, "personalAPO", u"프리셋 폴더를 만들 수 없습니다."_s);
+                return;
+            }
+            path = folder + '/' + QString::fromLatin1(ui::configHash(name.toUtf8())) + ".txt";
+            if (QFileInfo::exists(path))
+                path = folder + '/' + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".txt";
         }
-        if (!path.endsWith(".txt", Qt::CaseInsensitive))
+        else
         {
-            path += ".txt";
-            if (QFile::exists(path) && QMessageBox::question(this, u"프리셋 저장"_s,
-                u"%1 파일을 덮어쓸까요?"_s.arg(path)) != QMessageBox::Yes) return;
+            const auto previous = ui::readConfig(path);
+            if (!previous.error.isEmpty() || ui::configHash(previous.bytes) != preset.value("saveHash").toString().toLatin1())
+            {
+                QMessageBox::warning(this, "personalAPO", u"원본 파일이 변경되었습니다. 다른 이름으로 저장하세요."_s);
+                return;
+            }
         }
         const QFileInfo dest(path);
         const QFileInfo live(ui::installedConfigPath());
@@ -2577,8 +2585,6 @@ private:
             QMessageBox::warning(this, "personalAPO", u"현재 적용 중인 config.txt와 다른 경로를 선택하세요."_s);
             return;
         }
-        const auto name = saveAs ? newPresetName(QFileInfo(path).completeBaseName()) : selected;
-        if (name.isEmpty()) return;
         preset["nodes"] = nodes_;
         const auto result = ui::exportPresetText(preset, path);
         QSaveFile file(path);
@@ -2599,7 +2605,7 @@ private:
             devices[key_] = entry;
             data_["devices"] = devices;
         }
-        storePresets(all);
+        if (storePresets(all)) statusBar()->showMessage(u"%1 저장됨"_s.arg(name), 2400);
     }
 
     QString backupDirectory() const { return QFileInfo(documentPath_).absolutePath() + "/config-backups"; }
@@ -2640,17 +2646,40 @@ private:
         updateLiveControls();
     }
 
+    void applyEditorTheme()
+    {
+        ui::applyTheme(*this, dark_);
+        // A one-byte preference also works while the editor is closed.
+        const auto path = dataDirectory() + "/tray-theme";
+        const QByteArray mode = dark_ ? "D" : "L";
+        QFile previous(path);
+        if (previous.open(QIODevice::ReadOnly) && previous.read(2) == mode) return;
+        previous.close();
+        QSaveFile output(path);
+        if (output.open(QIODevice::WriteOnly) && output.write(mode) == 1) output.commit();
+    }
+
     void createSettingsPage()
     {
         auto* area = new QScrollArea;
         area->setWidgetResizable(true);
         auto* page = new QWidget;
         auto* layout = new QVBoxLayout(page);
-        layout->addWidget(heading(u"환경 설정"_s));
-        auto* options = new QFormLayout;
+        auto section = [&](const QString& title) {
+            layout->addWidget(heading(title));
+            auto* card = new QWidget;
+            card->setObjectName("filterCard");
+            auto* form = new QFormLayout(card);
+            form->setVerticalSpacing(10);
+            form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+            layout->addWidget(card);
+            return form;
+        };
+        auto* options = section(u"일반"_s);
+        auto* appearance = section(u"외형"_s);
         theme_ = new QComboBox;
         theme_->addItems({"Light", "Dark"});
-        options->addRow(u"테마"_s, theme_);
+        appearance->addRow(u"테마"_s, theme_);
         auto* startup = new ui::ToggleSwitch;
         startup->setAccessibleName(u"Windows 로그인 시 Manager 실행"_s);
 #ifdef Q_OS_WIN
@@ -2683,9 +2712,7 @@ private:
             save();
         });
         options->addRow(u"편집 창을 닫을 때 확인"_s, confirmClose);
-        auto* alerts = new ui::ToggleSwitch(u"준비 중"_s);
-        alerts->setEnabled(false);
-        options->addRow(u"복구 알림 설정"_s, alerts);
+        options = section(u"복구"_s);
         dryRun_ = new ui::ToggleSwitch(u"자동 복구 검증 (Dry-run)"_s);
         dryRun_->setToolTip(u"복구 조건만 검증합니다. 실제 자동 복구는 준비 중입니다."_s);
         options->addRow(u"자동 복구"_s, dryRun_);
@@ -2695,11 +2722,15 @@ private:
             if (reply == manager::Unavailable)
                 QMessageBox::warning(this, "personalAPO", u"Manager에 연결할 수 없거나 설정을 저장하지 못했습니다."_s);
         });
+        options = section(u"장치 및 APO 관리"_s);
+        auto* manageDevices = new QPushButton(u"장치 관리"_s);
+        connect(manageDevices, &QPushButton::clicked, this, [this] { openBatchDevices({}); });
+        options->addRow(manageDevices);
         auto* path = new QLabel(QDir::toNativeSeparators(documentPath_));
         path->setWordWrap(true);
         path->setTextInteractionFlags(Qt::TextSelectableByMouse);
         options->addRow(u"초안 저장 경로"_s, path);
-        options->addRow(u"버전"_s, new QLabel(u"Phase 4-3 · Equalizer APO 기반 1.4.2"_s));
+        options->addRow(u"버전"_s, new QLabel(u"Equalizer APO 1.4.2"_s));
         auto* installedPath = new QLabel(ui::installedConfigPath().isEmpty() ? u"확인되지 않음"_s : ui::installedConfigPath());
         installedPath->setWordWrap(true);
         installedPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -2707,7 +2738,6 @@ private:
         auto* backup = new QPushButton(u"첫 적용 전 원본 복원"_s);
         connect(backup, &QPushButton::clicked, this, [this] { restoreOriginal(); });
         options->addRow(u"APO 설정 백업 및 복원"_s, backup);
-        layout->addLayout(options);
         auto* toggle = new QToolButton;
         toggle->setText(u"Manager 진단"_s);
         toggle->setCheckable(true);
@@ -2748,7 +2778,7 @@ private:
         connect(theme_, &QComboBox::activated, this, [this](int index) {
             dark_ = index == 1;
             data_["theme"] = dark_ ? "Dark" : "Light";
-            ui::applyTheme(*this, dark_);
+            applyEditorTheme();
             save();
         });
     }
@@ -2795,6 +2825,7 @@ int main(int argc, char** argv)
 {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
+    ui::installEditorLabels();
     ui::installStyle();
     ui::setSystemFont();
     app.setWindowIcon(QIcon(":/theme/app.png"));

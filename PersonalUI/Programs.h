@@ -4,6 +4,7 @@
 
 class QJsonObject;
 class QComboBox;
+class QLineEdit;
 class QLabel;
 class QListWidget;
 class QCheckBox;
@@ -17,6 +18,7 @@ public:
     void refreshDevices(const QList<QPair<QString, QString>>& devices);
     void refresh();
 private:
+    void filterList();
     void details();
     void editPath(bool replace);
     void persist();
@@ -25,6 +27,8 @@ private:
     QJsonObject& data_;
     std::function<void()> save_;
     QListWidget* list_{};
+    QLabel* empty_{};
+    QLineEdit* search_{};
     QLabel* path_{};
     QComboBox *device_{}, *preset_{};
     QCheckBox* enabled_{};

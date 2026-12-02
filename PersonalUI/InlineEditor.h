@@ -5,6 +5,7 @@ class QWidget;
 
 namespace ui
 {
+void installEditorLabels();
 QString nodeSummary(const QJsonObject& node);
 QWidget* inlineEditor(const QJsonObject& node, const QString& configPath,
     std::function<void(const QJsonObject&)> changed);

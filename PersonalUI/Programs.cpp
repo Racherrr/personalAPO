@@ -16,6 +16,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMap>
+#include <QMenu>
+#include <QToolButton>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSet>
@@ -149,11 +151,21 @@ ui::Programs::Programs(QJsonObject& data, std::function<void()> save)
     auto* layout = new QHBoxLayout(this);
     auto* left = new QVBoxLayout;
     layout->addLayout(left, 1);
-    auto* add = new QPushButton(u"프로그램 등록"_s);
+    auto* add = new QPushButton(ui::glyph(ui::Glyph::add), u"프로그램 추가"_s);
     left->addWidget(add);
+    search_ = new QLineEdit;
+    search_->setPlaceholderText(u"프로그램 이름 또는 경로 검색"_s);
+    search_->setClearButtonEnabled(true);
+    left->addWidget(search_);
     list_ = new QListWidget;
     left->addWidget(list_);
+    empty_ = new QLabel;
+    empty_->setWordWrap(true);
+    empty_->setAlignment(Qt::AlignCenter);
+    left->addWidget(empty_, 1);
+    connect(search_, &QLineEdit::textChanged, this, [this] { filterList(); });
     detail_ = new QWidget;
+    detail_->setObjectName("node");
     auto* right = new QVBoxLayout(detail_);
     layout->addWidget(detail_, 2);
     path_ = new QLabel;
@@ -168,22 +180,29 @@ ui::Programs::Programs(QJsonObject& data, std::function<void()> save)
     right->addWidget(enabled_);
     device_ = new QComboBox;
     device_->setAccessibleName(u"입출력 장치"_s);
+    right->addWidget(new QLabel(u"입출력 장치"_s));
     right->addWidget(device_);
     preset_ = new QComboBox;
     preset_->setAccessibleName(u"장치별 프리셋"_s);
+    right->addWidget(new QLabel(u"장치별 프리셋"_s));
     right->addWidget(preset_);
-    auto* actions = new QHBoxLayout;
-    right->addLayout(actions);
-    auto* rename = new QPushButton(u"이름 변경"_s);
-    auto* path = new QPushButton(u"경로 변경"_s);
-    auto* remove = new QPushButton(u"등록 해제"_s);
-    for (auto* button : {rename, path, remove}) actions->addWidget(button);
+    auto* more = new QToolButton;
+    more->setIcon(ui::glyph(ui::Glyph::more));
+    more->setAccessibleName(u"프로그램 관리"_s);
+    more->setToolTip(more->accessibleName());
+    more->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(more);
+    auto* rename = menu->addAction(ui::glyph(ui::Glyph::edit), u"이름 변경"_s);
+    auto* path = menu->addAction(ui::glyph(ui::Glyph::folder), u"경로 변경"_s);
+    auto* remove = menu->addAction(ui::glyph(ui::Glyph::remove), u"등록 해제"_s);
+    more->setMenu(menu);
+    right->insertWidget(0, more, 0, Qt::AlignRight);
     right->addStretch();
     connect(add, &QPushButton::clicked, this, [this] { editPath(false); });
-    connect(path, &QPushButton::clicked, this, [this] { editPath(true); });
+    connect(path, &QAction::triggered, this, [this] { editPath(true); });
     connect(list_, &QListWidget::currentItemChanged, this, [this] { details(); });
     connect(device_, &QComboBox::currentIndexChanged, this, [this] { details(); });
-    connect(rename, &QPushButton::clicked, this, [this] {
+    connect(rename, &QAction::triggered, this, [this] {
         const auto id = selected();
         auto programs = registered(data_);
         auto program = programs.value(id).toObject();
@@ -196,7 +215,7 @@ ui::Programs::Programs(QJsonObject& data, std::function<void()> save)
         data_["programs"] = programs;
         persist();
     });
-    connect(remove, &QPushButton::clicked, this, [this] {
+    connect(remove, &QAction::triggered, this, [this] {
         const auto id = selected();
         if (QMessageBox::question(this, "personalAPO", u"프로그램 등록과 해당 장치 매핑을 삭제할까요?"_s) != QMessageBox::Yes) return;
         auto programs = registered(data_);
@@ -259,6 +278,24 @@ void ui::Programs::refresh()
         if (it.key() == previous) list_->setCurrentItem(row);
     }
     if (!list_->currentItem() && list_->count()) list_->setCurrentRow(0);
+    filterList();
+}
+
+void ui::Programs::filterList()
+{
+    QListWidgetItem* first = nullptr;
+    const auto term = search_->text().trimmed();
+    for (int i = 0; i < list_->count(); ++i)
+    {
+        auto* item = list_->item(i);
+        item->setHidden(!item->text().contains(term, Qt::CaseInsensitive) &&
+            !item->toolTip().contains(term, Qt::CaseInsensitive));
+        if (!first && !item->isHidden()) first = item;
+    }
+    if (!list_->currentItem() || list_->currentItem()->isHidden()) list_->setCurrentItem(first);
+    empty_->setText(list_->count() ? u"검색 결과가 없습니다."_s : u"등록된 프로그램이 없습니다."_s);
+    list_->setVisible(first != nullptr);
+    empty_->setVisible(!first);
     details();
 }
 

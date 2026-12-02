@@ -158,7 +158,7 @@ public:
         auto* widget = mouse ? QApplication::focusWidget() : qobject_cast<QWidget*>(watched);
         if (!widget) return false;
         const bool keyboard = event->type() == QEvent::FocusIn &&
-            static_cast<QFocusEvent*>(event)->reason() != Qt::MouseFocusReason;
+            (static_cast<QFocusEvent*>(event)->reason() == Qt::TabFocusReason || static_cast<QFocusEvent*>(event)->reason() == Qt::BacktabFocusReason);
         if (widget->property("keyboardFocus").toBool() != keyboard)
         {
             widget->setProperty("keyboardFocus", keyboard);
@@ -330,7 +330,7 @@ struct Colors
 };
 
 constexpr Colors Light{"#F7F5EF", "#EEECE6", "#FFFFFF", "#DAD8D2", "#252525", "#686B72",
-    "#E3E9FA", "#365DCB", "#294DB5", "#777A80", "#C83D43", "#365DCB", "#EEECE6"};
+    "#E5EFDF", "#4C8C45", "#3D7437", "#777A80", "#C83D43", "#39763A", "#EAE8E2"};
 constexpr Colors Dark{"#313338", "#2B2D31", "#383A40", "#42444A", "#DBDEE1", "#A9AEB7",
     "#464D51", "#A6D4B8", "#8FC1A2", "#969BA5", "#C83D43", "#37664E", "#42444A"};
 }
@@ -342,7 +342,7 @@ QIcon ui::glyph(Glyph symbol)
 
 void ui::KeyboardCheckBox::focusInEvent(QFocusEvent* event)
 {
-    keyboardFocus_ = event->reason() != Qt::MouseFocusReason;
+    keyboardFocus_ = event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason;
     QCheckBox::focusInEvent(event);
 }
 
@@ -511,7 +511,7 @@ QPushButton[keyboardFocus=true], QToolButton[keyboardFocus=true], QComboBox[keyb
 }
 QListWidget, QTreeWidget, QPlainTextEdit, QScrollArea { border: 1px solid transparent; }
 QAbstractItemView { outline: none; }
-QAbstractItemView[keyboardFocus=true] { background: %7; }
+QAbstractItemView[keyboardFocus=true]::item:focus { background: %13; }
 QPlainTextEdit[keyboardFocus=true] { background: %7; }
 QListWidget#devices { background: %2; outline: none; }
 QListWidget::item { padding: 6px 9px; border-radius: 11px; }

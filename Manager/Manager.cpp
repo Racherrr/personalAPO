@@ -9,10 +9,12 @@
 #include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shellscalingapi.h>
 #include <knownfolders.h>
 #include <unordered_map>
 #include <filesystem>
 #include <fstream>
+#include <array>
 #include <sstream>
 #include <unordered_set>
 #include <wrl/client.h>
@@ -332,6 +334,21 @@ private:
         case WM_ENDSESSION:
             if (wParam) DestroyWindow(window_);
             return 0;
+        case WM_MEASUREITEM:
+            if (visibleMenu_ && lParam)
+            {
+                auto* measure = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+                if (measure->CtlType == ODT_MENU && measure->itemData < visibleMenu_->labels.size())
+                {
+                    measure->itemHeight = MulDiv(34, visibleMenu_->dpi, 96);
+                    measure->itemWidth = MulDiv(340, visibleMenu_->dpi, 96);
+                    return TRUE;
+                }
+            }
+            return DefWindowProcW(window_, message, wParam, lParam);
+        case WM_DRAWITEM:
+            if (lParam && paintMenu(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) return TRUE;
+            return DefWindowProcW(window_, message, wParam, lParam);
         case WM_CLOSE:
             closeApplication();
             return 0;
@@ -468,9 +485,63 @@ private:
         return aliases;
     }
 
+    struct MenuRows
+    {
+        std::array<std::wstring, 7> labels;
+        bool dark{};
+        UINT dpi{96};
+        HFONT iconFont{};
+    };
+    MenuRows* visibleMenu_{};
+
+    bool paintMenu(const DRAWITEMSTRUCT& item) const
+    {
+        if (!visibleMenu_ || item.CtlType != ODT_MENU || item.itemData >= visibleMenu_->labels.size()) return false;
+        const auto& rows = *visibleMenu_;
+        const bool selected = (item.itemState & ODS_SELECTED) != 0;
+        const COLORREF surface = rows.dark ? RGB(49,51,56) : RGB(247,245,239);
+        const COLORREF hover = rows.dark ? RGB(70,77,81) : RGB(229,239,223);
+        const COLORREF ink = rows.dark ? RGB(219,222,225) : RGB(37,37,37);
+        const COLORREF accent = rows.dark ? RGB(166,212,184) : RGB(61,116,55);
+        const auto dc = item.hDC;
+        const auto saved = SaveDC(dc);
+        SetDCBrushColor(dc, selected ? hover : surface);
+        FillRect(dc, &item.rcItem, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        RECT text = item.rcItem;
+        const int pad = MulDiv(12, rows.dpi, 96);
+        text.left += pad;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, accent);
+        static constexpr const wchar_t* icons[]{L"\uE8A7", L"\uE767", L"\uE720", L"", L"\uE777", L"\uE713", L"\uE8BB"};
+        const auto originalFont = GetCurrentObject(dc, OBJ_FONT);
+        if (rows.iconFont) SelectObject(dc, rows.iconFont);
+        DrawTextW(dc, icons[item.itemData], -1, &text, DT_SINGLELINE | DT_VCENTER);
+        SelectObject(dc, originalFont);
+        text.left += pad * 2;
+        text.right -= pad;
+        const auto& label = rows.labels[item.itemData];
+        const auto suffix = label.rfind(L" · EQ ");
+        auto length = static_cast<int>(label.size());
+        if ((item.itemData == 1 || item.itemData == 2) && suffix != std::wstring::npos)
+        {
+            const auto state = label.substr(suffix + 3);
+            SIZE extent{};
+            GetTextExtentPoint32W(dc, state.c_str(), static_cast<int>(state.size()), &extent);
+            SetTextColor(dc, state == L"EQ 켜짐" ? accent : ink);
+            DrawTextW(dc, state.c_str(), -1, &text, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            text.right -= extent.cx + pad;
+            length = static_cast<int>(suffix);
+        }
+        SetTextColor(dc, ink);
+        DrawTextW(dc, label.c_str(), length, &text,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_HIDEPREFIX);
+        RestoreDC(dc, saved);
+        return true;
+    }
+
     void showMenu(POINT point)
     {
-        if (closing_) return;
+        if (closing_ || visibleMenu_) return;
         const HMENU menu = CreatePopupMenu();
         if (!menu) return;
         AppendMenuW(menu, MF_STRING, OpenUi, L"메인 설정창 열기");
@@ -518,10 +589,44 @@ private:
         AppendMenuW(menu, MF_STRING, OpenSettings, L"설정");
         AppendMenuW(menu, MF_STRING, Quit, L"종료");
         if (point.x == -1 && point.y == -1) GetCursorPos(&point);
+        MenuRows rows;
+        UINT dpiX{}, dpiY{};
+        if (SUCCEEDED(GetDpiForMonitor(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dpiX, &dpiY)))
+            rows.dpi = dpiX;
+        PWSTR local{};
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)))
+        {
+            std::ifstream pref(std::filesystem::path(local) / L"personalAPO" / L"tray-theme", std::ios::binary);
+            rows.dark = pref.get() == 'D';
+            CoTaskMemFree(local);
+        }
+        HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
+        if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+            !(contrast.dwFlags & HCF_HIGHCONTRASTON))
+        {
+            rows.iconFont = CreateFontW(-MulDiv(16, rows.dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                DEFAULT_PITCH, L"Segoe MDL2 Assets");
+            for (UINT i = 0; i < rows.labels.size(); ++i)
+            {
+                if (i == 3) continue;
+                wchar_t label[256]{};
+                GetMenuStringW(menu, i, label, ARRAYSIZE(label), MF_BYPOSITION);
+                rows.labels[i] = label;
+                MENUITEMINFOW info{sizeof(MENUITEMINFOW)};
+                info.fMask = MIIM_FTYPE | MIIM_DATA;
+                info.fType = MFT_OWNERDRAW;
+                info.dwItemData = i;
+                SetMenuItemInfoW(menu, i, TRUE, &info);
+            }
+        }
+        visibleMenu_ = &rows;
         SetForegroundWindow(window_);
         const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
             point.x, point.y, 0, window_, nullptr);
+        visibleMenu_ = nullptr;
         DestroyMenu(menu);
+        if (rows.iconFont) DeleteObject(rows.iconFont);
         if (!window_) return;
         PostMessageW(window_, WM_NULL, 0, 0);
 
