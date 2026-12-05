@@ -23,7 +23,7 @@ namespace
 {
 constexpr qint64 JsonLimit = 16 * 1024 * 1024;
 constexpr qint64 TextLimit = 1024 * 1024;
-constexpr qint64 JournalLimit = 25 * 1024 * 1024;
+constexpr qint64 JournalLimit = manager::MigrationJournalLimit;
 constexpr std::array<qint64, 3> Limits{TextLimit, JsonLimit, TextLimit};
 
 struct Image
@@ -44,8 +44,10 @@ QStringList paths(const QString& directory, const QString& config)
 }
 std::optional<Image> readImage(const QString& path, qint64 limit)
 {
-    if (path.isEmpty() || QFileInfo(path).isSymLink()) return std::nullopt;
-    if (!QFile::exists(path)) return Image{};
+    const QFileInfo info(path);
+    if (path.isEmpty() || info.isSymLink() || info.isJunction()) return std::nullopt;
+    if (!info.exists()) return Image{};
+    if (!info.isFile()) return std::nullopt;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > limit) return std::nullopt;
     auto data = file.read(limit + 1);
@@ -102,14 +104,18 @@ MigrationResult reconcile(const QString& directory, quintptr editor)
 {
     const auto journal = readImage(journalPath(directory), JournalLimit);
     if (!journal || !journal->present) return pending();
-    const auto data = QJsonDocument::fromJson(journal->bytes).object();
+    const std::string_view bytes(journal->bytes.constData(), journal->bytes.size());
+    const bool currentFormat = bytes.substr(0, manager::MigrationJournalPrefix.size()) == manager::MigrationJournalPrefix;
+    const auto start = currentFormat ? static_cast<qsizetype>(manager::MigrationJournalPrefix.size() + 39) : 0;
+    const auto data = QJsonDocument::fromJson(journal->bytes.mid(start)).object();
     const auto fields = data.value("endpoint").toObject();
     const EndpointMigration ticket{fields.value("token").toString(), fields.value("logicalId").toString(),
         fields.value("oldKey").toString(), fields.value("oldGuid").toString(), fields.value("newKey").toString(),
         fields.value("newGuid").toString(), {}};
     const auto config = installedConfigPath();
     const auto files = data.value("files").toArray();
-    if (data.value("version").toInt() != 1 || !validMigration(ticket) || config.isEmpty() ||
+    if (data.value("version").toInt() != (currentFormat ? 2 : 1) || !validMigration(ticket) ||
+        (currentFormat && !manager::migrationJournalMatches(bytes, ticket.token.toStdString())) || config.isEmpty() ||
         data.value("config").toString() != config || files.size() != static_cast<qsizetype>(Limits.size())) return pending();
     // Cancel a queued in-memory approval before interpreting targets.txt, also after
     // an IPC timeout or process restart. Never roll back while commit may still run.
@@ -162,7 +168,7 @@ MigrationPreview previewMigration(const QString& directory, const EndpointMigrat
 bool hasMigrationJournal(const QString& directory)
 {
     const QFileInfo info(journalPath(directory));
-    return info.exists() || info.isSymLink();
+    return info.exists() || info.isSymLink() || info.isJunction();
 }
 
 MigrationResult reconcileMigration(const QString& directory, quintptr editor)
@@ -212,7 +218,8 @@ MigrationResult runMigration(const QString& directory, const EndpointMigration& 
         journal.append(QJsonObject{{"present", before[i].present}, {"before", QString::fromLatin1(before[i].bytes.toBase64())},
             {"beforeHash", hashText(before[i])}, {"afterHash", hashText(after[i])}});
     }
-    const Image evidence{true, QJsonDocument(QJsonObject{{"version", 1}, {"endpoint", encodeTicket(ticket)},
+    const Image evidence{true, QByteArray::fromStdString(manager::migrationJournalHeader(ticket.token.toStdString())) +
+        QJsonDocument(QJsonObject{{"version", 2}, {"endpoint", encodeTicket(ticket)},
         {"config", config}, {"files", journal}}).toJson(QJsonDocument::Compact)};
     if (!replaceImage(journalPath(directory), Image{}.hash(), evidence, JournalLimit))
         return refused(u"이전 상태를 보관할 수 없습니다. 설정은 유지했습니다."_s);

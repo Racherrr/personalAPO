@@ -8,6 +8,7 @@
 
 namespace manager
 {
+namespace { constexpr UINT TicketLifetimeMs = 10 * 60 * 1000; }
 std::optional<Endpoint> Manager::migrationDestination(const Target& target, const AudioStatus& status, bool fresh, bool* ambiguous)
 {
     if (!migrationSource(target)) return std::nullopt;
@@ -45,7 +46,7 @@ std::optional<Endpoint> Manager::migrationDestination(const Target& target, cons
 
 void Manager::openMigration(const Target& target)
 {
-    if (migrationPending() || recoveryProcess_ || launching_)
+    if (migration_ || migrationPending() || recoveryProcess_ || launching_)
     {
         repairMessage(L"이전 복구 또는 장치 이전 결과부터 확인하세요.");
         return;
@@ -65,13 +66,13 @@ void Manager::openMigration(const Target& target)
         repairMessage(L"교체 장치의 지원되는 APO 등록을 확인할 수 없습니다. Device Selector에서 교체 장치의 현재 상태를 확인하세요.");
         return;
     }
-    if (!SetTimer(window_, MigrationTimer, 10 * 60 * 1000, nullptr))
+    if (!SetTimer(window_, MigrationTimer, TicketLifetimeMs, nullptr))
     {
         repairMessage(L"장치 이전 미리보기를 시작할 수 없습니다.");
         return;
     }
     migration_ = MigrationTicket{token, target.logicalId, target.id, target.identity.guid,
-        replacement->id, replacement->guid, replacement->name, target.direction};
+        replacement->id, replacement->guid, replacement->name, target.direction, GetTickCount64() + TicketLifetimeMs};
     publishStatus();
     openUi(L"--migration");
 }
@@ -90,8 +91,11 @@ UINT Manager::handleMigration(HWND sender, const COPYDATASTRUCT& data)
     }
     const bool committing = packet.front() == L'C';
     if ((!committing && packet.front() != L'P') || !migration_ || migration_->token != token ||
-        !settings_.loaded() || closing_ || recoveryProcess_ || launching_ || committing != migrationPending())
+        GetTickCount64() >= migration_->expires || !settings_.loaded() || closing_ || recoveryProcess_ || launching_)
         return MigrationUnavailable;
+    // Pin the checked journal against replacement until the mapping save returns.
+    const auto journal = committing ? openMigrationJournal(token) : MigrationJournalHandle(nullptr, CloseHandle);
+    if (committing ? !journal : migrationPending()) return MigrationUnavailable;
 
     const auto source = std::find_if(targets_.begin(), targets_.end(), [&](const auto& target) {
         return target.logicalId == migration_->logicalId && target.direction == migration_->direction &&
@@ -112,6 +116,7 @@ UINT Manager::handleMigration(HWND sender, const COPYDATASTRUCT& data)
         !authorization::load(receiptFile, receipt) ||
         !authorization::bound(receipt, next->observedSlots, next->id, next->guid, *next->identity))
         return committing ? MigrationUnavailable : MigrationNeedsReceipt;
+    if (GetTickCount64() >= migration_->expires) return MigrationUnavailable;
     if (!committing) return MigrationReady;
 
     auto changed = targets_;

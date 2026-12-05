@@ -37,6 +37,7 @@
 #include <QTreeWidget>
 #include <algorithm>
 #ifdef Q_OS_WIN
+#include "../Manager/RecoveryAuthorization.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <QWinEventNotifier>
@@ -522,13 +523,11 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
         (id.startsWith("I:") ? u" input "_s : u" output "_s) +
         (remove ? u"remove"_s : u"manage"_s) : u"--personalapo-batch "_s + batch).toStdWString();
     const auto directory = QFileInfo(path).absoluteDir();
-    if (!QFileInfo::exists(directory.filePath("EqualizerAPO.dll")) ||
-        !QFileInfo::exists(directory.filePath("Qt6Core.dll")) ||
-        !QFileInfo::exists(directory.filePath("Qt6Widgets.dll")) ||
-        !QFileInfo::exists(directory.filePath("qt/platforms/qwindows.dll")))
+    const auto executable = QDir::toNativeSeparators(path).toStdWString();
+    if (!manager::authorization::protectedSelector(executable))
     {
         QMessageBox::warning(this, "personalAPO",
-            u"APO DLL 또는 Device Selector의 Qt 런타임이 없습니다. 개발용 패키지와 설치 경로를 확인하세요."_s);
+            u"Device Selector 또는 Qt 런타임의 설치 경로와 보호 상태를 확인할 수 없습니다. 개발용 패키지를 점검하세요."_s);
         return;
     }
     if (path != ui::installedDevSelectorPath())
@@ -536,7 +535,6 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
         QMessageBox::warning(this, "personalAPO", u"설치 경로가 바뀌었습니다. 다시 시도하세요."_s);
         return;
     }
-    const auto executable = QDir::toNativeSeparators(path).toStdWString();
     const auto workingDirectory = QDir::toNativeSeparators(directory.absolutePath()).toStdWString();
     SHELLEXECUTEINFOW open{};
     open.cbSize = sizeof(open);
@@ -565,13 +563,13 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
         records += fields[0] + fields[3] + fields[1];
     }
     const auto operation = QUuid::createUuid().toString() + ':' + records;
-    const auto recordIntent = [operation](QChar phase) {
+    const auto recordIntent = [operation, sender = winId()](QChar phase) {
         const auto packet = (phase + operation).toStdWString();
         COPYDATASTRUCT data{manager::IntentMessage, static_cast<DWORD>(packet.size() * sizeof(wchar_t)),
             const_cast<wchar_t*>(packet.data())};
         DWORD_PTR reply{};
         const auto target = FindWindowW(manager::ManagerWindowClass, nullptr);
-        return target && SendMessageTimeoutW(target, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data),
+        return target && SendMessageTimeoutW(target, WM_COPYDATA, sender, reinterpret_cast<LPARAM>(&data),
             SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &reply) && reply;
     };
     if (migrationTicket.isEmpty() && !recordIntent(u'B'))

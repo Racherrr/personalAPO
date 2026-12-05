@@ -51,7 +51,7 @@ private:
 
     std::vector<manager::Target> appendTargetMenu(HMENU menu) const;
 
-    bool recordIntent(const COPYDATASTRUCT* data);
+    bool recordIntent(HWND sender, const COPYDATASTRUCT* data);
     UINT handleMigration(HWND sender, const COPYDATASTRUCT& data);
     void openMigration(const Target& target);
     std::optional<Endpoint> migrationDestination(const Target& target, const AudioStatus& status, bool fresh, bool* ambiguous = nullptr);
@@ -75,6 +75,7 @@ private:
 
     void finishRepair();
 
+    void queueAudioRefresh();
     void processChanges();
 
     void refreshStatus(std::wstring reason);
@@ -96,7 +97,7 @@ private:
     std::map<std::wstring, DeviceIdentity> identities_;
     static constexpr UINT_PTR RetryTimer = 4;
     RegistryWatcher registry_;
-    bool registryDirty_{}, registryComplete_{true};
+    bool refreshQueued_{}, registryDirty_{}, registryComplete_{true};
     manager::Tray tray_;
     std::wstring status_ = L"아직 상태를 확인하지 않았습니다.";
     manager::DeviceTracker outputTracker_;

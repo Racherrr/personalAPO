@@ -1,4 +1,4 @@
-/*
+﻿/*
 	This file is part of EqualizerAPO, a system-wide equalizer.
 	Copyright (C) 2024  Jonas Thedering
 
@@ -38,6 +38,8 @@
 #include "ReceiveThread.h"
 #include "RegistrationActivation.h"
 #include "../Manager/DevLifecycleLock.h"
+#include "../Manager/RecoveryAuthorization.h"
+#include "../Manager/MigrationJournal.h"
 
 namespace
 {
@@ -99,21 +101,31 @@ int main(int argc, char* argv[])
 
 	const bool bulk = argc > 1 && std::strcmp(argv[1], "--personalapo-batch") == 0;
 	const bool scoped = bulk || (argc > 1 && std::strcmp(argv[1], "--personalapo-device") == 0);
+	QStringList scopedArgs;
+	int qtArgc = 1;
+	char* qtArgv[] = {argv[0], nullptr};
 	if (scoped)
 	{
 		if (argc != (bulk ? 3 : 5) || !SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) return 2;
 		for (const char* name : {"QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM",
-			"QT_QPA_GENERIC_PLUGINS", "QT_STYLE_OVERRIDE", "QT_QPA_PLATFORMTHEME"})
+			"QT_QPA_GENERIC_PLUGINS", "QT_STYLE_OVERRIDE", "QT_QPA_PLATFORMTHEME",
+			"QT_OPENGL_DLL", "QT_D3DCOMPILER_DLL"})
 			qunsetenv(name);
 		wchar_t executable[32768]{};
 		const DWORD length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
-		if (!length || length >= ARRAYSIZE(executable)) return 2;
+		if (!length || length >= ARRAYSIZE(executable) ||
+			!manager::authorization::protectedSelector(executable)) return 2;
+		for (int i = 0; i < argc; ++i)
+		{
+			if (strnlen_s(argv[i], 4097) > 4096) return 2;
+			scopedArgs.append(QString::fromLocal8Bit(argv[i]));
+		}
 		const QDir directory = QFileInfo(QString::fromWCharArray(executable)).absoluteDir();
 		QCoreApplication::setLibraryPaths({directory.filePath("qt")});
 	}
 	else QCoreApplication::addLibraryPath("qt");
 
-	QApplication app(argc, argv);
+	QApplication app(scoped ? qtArgc : argc, scoped ? qtArgv : argv);
 	if (QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark)
 		app.setStyle("fusion");
 
@@ -129,7 +141,7 @@ int main(int argc, char* argv[])
 
 	if (scoped)
 	{
-		const auto args = app.arguments();
+		const auto& args = scopedArgs;
 		const QRegularExpression guid(QStringLiteral(R"(\A\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}\z)"));
 		bool valid = false;
 		try
@@ -167,6 +179,12 @@ int main(int argc, char* argv[])
 		if (!operation)
 		{
 			QMessageBox::warning(nullptr, "personalAPO", "Another APO installation or device operation is running.");
+			return 2;
+		}
+		const auto protectedBin = manager::authorization::bin();
+		if (!manager::authorization::recoveryUnblocked(protectedBin) || manager::migrationPending())
+		{
+			QMessageBox::warning(nullptr, "personalAPO", QStringLiteral("이전 복구 또는 장치 이전 결과부터 확인하세요."));
 			return 2;
 		}
 		if (bulk) return applyBatch(args.at(2));

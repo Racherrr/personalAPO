@@ -23,14 +23,15 @@ inline bool trustedInstaller(PSID sid)
     const std::unique_ptr<void, decltype(&LocalFree)> owned(raw, LocalFree);
     return EqualSid(sid, raw) != FALSE;
 }
-inline bool protectedObject(const fs::path& path, bool systemAncestor = false)
+inline bool protectedHandle(HANDLE handle, bool directory, bool systemAncestor = false)
 {
-    const auto flags = GetFileAttributesW(path.c_str());
-    if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directory) return false;
     PSID owner{};
     PACL acl{};
     PSECURITY_DESCRIPTOR sd{};
-    if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+    if (GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         &owner, nullptr, &acl, nullptr, &sd) != ERROR_SUCCESS) return false;
     const std::unique_ptr<void, decltype(&LocalFree)> descriptor(sd, LocalFree);
     if ((!trustedSid(owner) && !(systemAncestor && trustedInstaller(owner))) || !acl || !IsValidAcl(acl)) return false;
@@ -51,6 +52,16 @@ inline bool protectedObject(const fs::path& path, bool systemAncestor = false)
     return true;
 }
 
+inline bool protectedObject(const fs::path& path, bool directory = false, bool systemAncestor = false)
+{
+    const auto handle = CreateFileW(path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    const std::unique_ptr<void, decltype(&CloseHandle)> object(handle, CloseHandle);
+    return protectedHandle(handle, directory, systemAncestor);
+}
+
 inline fs::path bin()
 {
     wchar_t programFiles[MAX_PATH]{};
@@ -59,16 +70,36 @@ inline fs::path bin()
         L"ProgramFilesDir", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, programFiles, &bytes) != ERROR_SUCCESS)
         return {};
     const fs::path base(programFiles);
-    if (!base.is_absolute() || GetDriveTypeW(base.root_path().c_str()) != DRIVE_FIXED) return {};
+    if (!base.is_absolute() || base != base.lexically_normal() || GetDriveTypeW(base.root_path().c_str()) != DRIVE_FIXED) return {};
     for (auto ancestor = base;; ancestor = ancestor.parent_path())
     {
-        if (!protectedObject(ancestor, true)) return {};
+        if (!protectedObject(ancestor, true, true)) return {};
         if (ancestor == ancestor.root_path()) break;
     }
     const auto root = base / L"personalAPO-Dev";
     const auto path = root / L"bin";
-    if (!protectedObject(root) || !protectedObject(path) || !protectedObject(root / L"personalAPO-dev.owner")) return {};
+    if (!protectedObject(root, true) || !protectedObject(path, true) || !protectedObject(root / L"personalAPO-dev.owner")) return {};
     return path;
+}
+
+// Check the packaged runtime before any elevation. The scoped selector repeats
+// the same check before Qt initializes its platform plugins.
+inline bool protectedSelector(const fs::path& executable)
+{
+    const auto directory = bin();
+    if (directory.empty() || _wcsicmp((directory / L"DeviceSelector.exe").c_str(), executable.c_str())) return false;
+    for (const auto* name : {L"DeviceSelector.exe", L"EqualizerAPO.dll", L"Qt6Core.dll", L"Qt6Gui.dll",
+            L"Qt6Network.dll", L"Qt6Svg.dll", L"Qt6Widgets.dll", L"msvcp140.dll", L"msvcp140_1.dll",
+            L"msvcp140_2.dll", L"vcruntime140.dll", L"vcruntime140_1.dll"})
+        if (!protectedObject(directory / name)) return false;
+    const auto qt = directory / L"qt";
+    if (!protectedObject(qt, true)) return false;
+    for (const auto* name : {L"platforms", L"styles", L"tls", L"iconengines", L"imageformats"})
+        if (!protectedObject(qt / name, true)) return false;
+    for (const auto* name : {L"platforms/qwindows.dll", L"styles/qmodernwindowsstyle.dll", L"tls/qschannelbackend.dll",
+            L"iconengines/qsvgicon.dll", L"imageformats/qico.dll", L"imageformats/qsvg.dll"})
+        if (!protectedObject(qt / name)) return false;
+    return true;
 }
 
 inline bool recoveryUnblocked(const fs::path& directory)
@@ -164,26 +195,40 @@ inline bool save(const fs::path& path, Receipt value)
     DeleteFileW(temp.c_str());
     return false;
 }
+inline bool decodeReceipt(const std::wstring& text, Receipt& value)
+{
+    if (text.empty() || text.size() > 65536 / sizeof(wchar_t) || text.find(L'\0') != std::wstring::npos)
+        return false;
+    std::wistringstream lines(text);
+    std::wstring line;
+    if (!std::getline(lines, line) || line != L"R1-v1" || !std::getline(lines, line)) return false;
+    Receipt parsed;
+    std::wistringstream numbers(line);
+    if (!(numbers >> parsed.mask >> parsed.attempts >> parsed.last) || !numbers.eof() ||
+        parsed.mask == 0 || parsed.mask >= 256 || parsed.attempts > 2 ||
+        line != std::to_wstring(parsed.mask) + L" " + std::to_wstring(parsed.attempts) + L" " + std::to_wstring(parsed.last))
+        return false;
+    for (auto* field : fields(parsed))
+        if (!std::getline(lines, *field) || field->size() > 2048 || field->find(L'\r') != std::wstring::npos) return false;
+    if (std::getline(lines, line) || parsed.sid.empty() || parsed.endpoint.empty() ||
+        parsed.history.size() != 64 || parsed.history.find_first_not_of(L"0123456789abcdef") != std::wstring::npos) return false;
+    value = std::move(parsed);
+    return true;
+}
 inline bool load(const fs::path& path, Receipt& value)
 {
-    if (path.empty() || !protectedObject(path)) return false;
+    if (path.empty()) return false;
     const auto handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == INVALID_HANDLE_VALUE) return false;
     const std::unique_ptr<void, decltype(&CloseHandle)> file(handle, CloseHandle);
+    if (!protectedHandle(handle, false)) return false;
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(handle, &size) || size.QuadPart <= 0 || size.QuadPart > 65536 || size.QuadPart % sizeof(wchar_t)) return false;
     std::wstring text(static_cast<size_t>(size.QuadPart) / sizeof(wchar_t), L'\0');
     DWORD read{};
-    if (!ReadFile(handle, text.data(), static_cast<DWORD>(size.QuadPart), &read, nullptr) || read != size.QuadPart ||
-        text.find(L'\0') != std::wstring::npos) return false;
-    std::wistringstream lines(text);
-    std::wstring line;
-    if (!std::getline(lines, line) || line != L"R1-v1" || !std::getline(lines, line)) return false;
-    std::wistringstream numbers(line);
-    if (!(numbers >> value.mask >> value.attempts >> value.last) || !numbers.eof() || value.attempts > 2) return false;
-    for (auto* field : fields(value))
-        if (!std::getline(lines, *field) || field->size() > 2048) return false;
-    return !std::getline(lines, line) && !value.sid.empty() && !value.endpoint.empty();
+    if (!ReadFile(handle, text.data(), static_cast<DWORD>(size.QuadPart), &read, nullptr) || read != size.QuadPart)
+        return false;
+    return decodeReceipt(text, value);
 }
 }

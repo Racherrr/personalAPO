@@ -230,9 +230,11 @@ void Manager::startRepair(const manager::Target& target, bool approval, bool rec
         }
 
     const auto sid = recoveryUserSid();
+    DWORD session{};
     const auto directory = authorization::bin();
     const auto protectedPath = directory / L"PersonalApoRecovery.exe";
-    if (sid.empty() || directory.empty() || !authorization::protectedObject(protectedPath))
+    if (sid.empty() || !ProcessIdToSessionId(GetCurrentProcessId(), &session) || !session ||
+        directory.empty() || !authorization::protectedObject(protectedPath))
     {
         repairMessage(L"복구 Helper 보호 경로 또는 사용자 계정을 확인할 수 없습니다.");
         return;
@@ -270,7 +272,7 @@ void Manager::startRepair(const manager::Target& target, bool approval, bool rec
     const auto workingDirectory = directory.wstring();
     const auto args = std::wstring(reconstruct ? L"reconstruct-r2 " : approval ? L"approve-r1 " : L"restore-slots ") +
         (target.direction == Direction::input ? L"input " : L"output ") + quoteRecoveryArgument(target.id) +
-        L" " + sid + token;
+        L" " + sid + L" " + std::to_wstring(session) + token;
     SHELLEXECUTEINFOW launch{};
     launch.cbSize = sizeof(launch);
     launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;

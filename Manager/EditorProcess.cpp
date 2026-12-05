@@ -1,5 +1,6 @@
 #include "EditorProcess.h"
 #include "UiMessage.h"
+#include "RecoveryIdentity.h"
 #include <shellapi.h>
 #include <utility>
 
@@ -10,6 +11,9 @@ HWND EditorProcess::editorWindow() const
     HWND editor{};
     EnumWindows([](HWND candidate, LPARAM argument) -> BOOL {
         if (!GetPropW(candidate, manager::EditorWindowProperty)) return TRUE;
+        DWORD pid{};
+        GetWindowThreadProcessId(candidate, &pid);
+        if (!sameRecoveryUserSession(pid)) return TRUE;
         *reinterpret_cast<HWND*>(argument) = candidate;
         return FALSE;
     }, reinterpret_cast<LPARAM>(&editor));

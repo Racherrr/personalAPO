@@ -7,13 +7,13 @@
 namespace manager
 {
 // Unprivileged preference IPC. Even a valid message cannot authorize a machine change.
-bool Manager::recordIntent(const COPYDATASTRUCT* data)
+bool Manager::recordIntent(HWND sender, const COPYDATASTRUCT* data)
 {
-    if (migrationPending() || !settings_.loaded() || !data || data->dwData != IntentMessage || !data->lpData ||
-        data->cbData < 2 * sizeof(wchar_t) || data->cbData > 8192 * sizeof(wchar_t) ||
-        data->cbData % sizeof(wchar_t)) return false;
+    if (!data || data->dwData != IntentMessage || !data->lpData || data->cbData < 80 * sizeof(wchar_t) ||
+        data->cbData > (40 + 40 * TargetLimit) * sizeof(wchar_t) || data->cbData % sizeof(wchar_t) ||
+        !sender || sender != editor_.editorWindow() || migrationPending() || !settings_.loaded()) return false;
     const std::wstring packet(static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t));
-    if (packet.size() < 41 || packet.find(L'\0') != std::wstring::npos || packet[39] != L':') return false;
+    if (packet.size() % 40 || packet.find(L'\0') != std::wstring::npos || packet[39] != L':') return false;
     const bool begin = packet.front() == L'B';
     const bool cancel = packet.front() == L'X';
     if (!begin && !cancel && packet.front() != L'C') return false;
@@ -26,7 +26,7 @@ bool Manager::recordIntent(const COPYDATASTRUCT* data)
     const auto live = readAudioStatus(notifications_.enumerator(), true);
     for (size_t pos = 40; pos < packet.size(); pos += 40)
     {
-        if (packet.size() - pos < 40 || (packet[pos] != L'I' && packet[pos] != L'O') ||
+        if ((packet[pos] != L'I' && packet[pos] != L'O') ||
             (packet[pos + 1] != L'0' && packet[pos + 1] != L'1')) return false;
         const auto direction = packet[pos] == L'I' ? Direction::input : Direction::output;
         const bool registered = packet[pos + 1] == L'1';

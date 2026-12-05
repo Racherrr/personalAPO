@@ -28,14 +28,17 @@ enum class RepairResult : unsigned
     rolledBack, rollbackFailed, invalidRequest, restartFailed, postRestartUnknown, planChanged
 };
 
-// Adapter owns the backup and the transaction. Only the supplied slot mask may be changed.
+// The adapter compares the whole post-image before removing a committed addition.
 template<class Adapter>
 RepairResult repairSlots(Adapter& adapter, unsigned mask)
 {
     if (!adapter.backup(mask)) return RepairResult::conflictingSlot;
     if (!adapter.write(mask) || !adapter.verify(mask) || !adapter.commit())
-        return adapter.rollback() ? RepairResult::rolledBack : RepairResult::rollbackFailed;
+    {
+        const bool aborted = adapter.rollback();
+        return aborted && adapter.verifyBefore() ? RepairResult::rolledBack : RepairResult::rollbackFailed;
+    }
     if (adapter.verifyCommitted(mask)) return RepairResult::success;
-    return adapter.restoreCommitted(mask) ? RepairResult::rolledBack : RepairResult::rollbackFailed;
+    return adapter.restoreCommitted(mask) && adapter.verifyBefore() ? RepairResult::rolledBack : RepairResult::rollbackFailed;
 }
 }

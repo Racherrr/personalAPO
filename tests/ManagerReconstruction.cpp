@@ -66,25 +66,25 @@ int main()
 
     MockRegistry changed;
     changed.changed = true;
-    assert(reconstructSlots(changed, 20) == RepairResult::conflictingSlot && !changed.writes);
+    assert(repairSlots(changed, 20) == RepairResult::conflictingSlot && !changed.writes);
     MockRegistry success;
-    assert(reconstructSlots(success, 20) == RepairResult::success && success.slots == 20 && !success.deletes);
+    assert(repairSlots(success, 20) == RepairResult::success && success.slots == 20 && !success.deletes);
     MockRegistry partial;
     partial.failWrite = true;
-    assert(reconstructSlots(partial, 20) == RepairResult::rolledBack && partial.slots == 4);
+    assert(repairSlots(partial, 20) == RepairResult::rolledBack && partial.slots == 4);
     MockRegistry commit;
     commit.failCommit = true;
-    assert(reconstructSlots(commit, 20) == RepairResult::rolledBack && commit.slots == 4);
+    assert(repairSlots(commit, 20) == RepairResult::rolledBack && commit.slots == 4);
     MockRegistry rollback;
     rollback.failWrite = rollback.failRollback = true;
-    assert(reconstructSlots(rollback, 20) == RepairResult::rollbackFailed);
+    assert(repairSlots(rollback, 20) == RepairResult::rollbackFailed);
     MockRegistry readback;
     readback.failReadback = true;
-    assert(reconstructSlots(readback, 20) == RepairResult::rolledBack && readback.deletes == 1 && readback.slots == 4);
+    assert(repairSlots(readback, 20) == RepairResult::rolledBack && readback.deletes == 1 && readback.slots == 4);
     MockRegistry external;
     external.changedAfterCommit = true;
-    assert(reconstructSlots(external, 20) == RepairResult::rollbackFailed && !external.deletes && external.slots == 20);
+    assert(repairSlots(external, 20) == RepairResult::rollbackFailed && !external.deletes && external.slots == 20);
     MockRegistry restore;
     restore.failReadback = restore.failRestore = true;
-    assert(reconstructSlots(restore, 20) == RepairResult::rollbackFailed && !restore.deletes);
+    assert(repairSlots(restore, 20) == RepairResult::rollbackFailed && !restore.deletes);
 }

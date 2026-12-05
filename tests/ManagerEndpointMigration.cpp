@@ -5,6 +5,14 @@ using namespace manager;
 
 int main()
 {
+    constexpr auto token = "{00000000-0000-0000-0000-000000000001}";
+    constexpr auto otherToken = "{00000000-0000-0000-0000-000000000002}";
+    const auto header = migrationJournalHeader(token);
+    assert(migrationJournalMatches(header + "{}", token));
+    assert(!migrationJournalMatches(header, otherToken));
+    assert(!migrationJournalMatches(header.substr(0, header.size() - 1), token));
+    assert(!migrationJournalMatches(header + "{}", "short"));
+    assert(!migrationJournalMatches("{\"version\":1}", token));
     Target oldDevice{Direction::output, L"old", 20};
     oldDevice.logicalId = L"logical";
     oldDevice.intent = RegistrationIntent::registered;

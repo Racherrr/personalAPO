@@ -15,7 +15,7 @@ void require(bool condition)
 struct MockRegistry
 {
     unsigned live{}, staged{}, writes{};
-    bool failWrite{}, failVerify{}, failCommit{}, failRollback{}, failPostCheck{}, failRestore{};
+    bool failWrite{}, failVerify{}, failCommit{}, failRollback{}, failPostCheck{}, failRestore{}, failBeforeCheck{};
 
     bool backup(unsigned) { return live == 0; }
     bool write(unsigned mask)
@@ -37,6 +37,7 @@ struct MockRegistry
         staged = live;
         return true;
     }
+    bool verifyBefore() const { return live == 0 && !failBeforeCheck; }
     bool verifyCommitted(unsigned mask) const { return live == mask && !failPostCheck; }
     bool restoreCommitted(unsigned mask)
     {
@@ -79,6 +80,13 @@ int main()
     MockRegistry failedRollback;
     failedRollback.failWrite = failedRollback.failRollback = true;
     require(repairSlots(failedRollback, 3) == RepairResult::rollbackFailed);
+
+    for (auto fault : {&MockRegistry::failWrite, &MockRegistry::failPostCheck})
+    {
+        MockRegistry mock;
+        mock.*fault = mock.failBeforeCheck = true;
+        require(repairSlots(mock, 3) == RepairResult::rollbackFailed);
+    }
 
     MockRegistry failedRestore;
     failedRestore.failPostCheck = failedRestore.failRestore = true;

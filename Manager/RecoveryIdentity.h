@@ -5,10 +5,10 @@
 #include <memory>
 #include <string>
 
-inline std::wstring recoveryUserSid()
+inline std::wstring recoveryUserSid(HANDLE process = GetCurrentProcess())
 {
     HANDLE raw{};
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) return {};
+    if (!OpenProcessToken(process, TOKEN_QUERY, &raw)) return {};
     const std::unique_ptr<void, decltype(&CloseHandle)> token(raw, CloseHandle);
     alignas(TOKEN_USER) BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]{};
     DWORD size{};
@@ -19,6 +19,18 @@ inline std::wstring recoveryUserSid()
     return sid;
 }
 
+
+inline bool sameRecoveryUserSession(DWORD pid)
+{
+    DWORD local{}, remote{};
+    if (!pid || !ProcessIdToSessionId(GetCurrentProcessId(), &local) ||
+        !ProcessIdToSessionId(pid, &remote) || local != remote) return false;
+    const std::unique_ptr<void, decltype(&CloseHandle)> process(
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), CloseHandle);
+    if (!process || GetProcessId(process.get()) != pid) return false;
+    const auto localSid = recoveryUserSid();
+    return !localSid.empty() && recoveryUserSid(process.get()) == localSid;
+}
 
 // Keep the opaque endpoint ID in one CommandLineToArgvW argument.
 inline std::wstring quoteRecoveryArgument(const std::wstring& arg)

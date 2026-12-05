@@ -1,33 +1,38 @@
 # 장치 식별 및 승인형 복구 검증
 
-기준 버전 `a516e6dc`에서 Windows 빌드와 보호 패키지 배치, EQ·프리셋, DAC 재연결, 스피커 등록·해제 및 v4 설정과 승인형 모드 유지를 확인했다. 세 장치에서 Stable ID와 Container ID를 수집했으나 부모·물리 장치·Hardware ID 등 PnP 속성은 비어 있었다. Render 두 장치의 기록과 파일 ACL을 확인했다. 이번 변경의 Windows 빌드, 상위 경로 ACL, 실제 R1 및 원상복구 검증은 대기 중이다. 실제 복구 시험은 복원 가능한 격리 환경에서 진행한다. [검증 기록](../ROADMAP.md)
+사용자는 기준 커밋 `189fc9317d0554cb3b71ae3de745f7bc7cc233df`의 Windows 빌드·배치 및 보호된 Helper 패키지 무결성을 확인했다. 앱 시작, EQ와 전원 상태 유지, 별칭과 프리셋 유지, DAC 분리·재연결, 불필요한 승인 없음, 수동 복구 트레이 메뉴도 확인했다. 아래 감사 변경의 Windows 빌드와 실제 R1·R2·R3 실행, 승인 취소, 롤백, 중단 및 서비스 실패 검증은 별도로 남아 있다. [검증 기록](../ROADMAP.md)
 
 ## 통합 갱신
 
-트레이에서 Manager와 편집기를 완전히 종료하고 일반 x64 PowerShell에서 실행한다. UI 대상에 Manager 빌드와 앱 폴더 배치가 포함된다. 기존 보호된 Device Selector와 DSP DLL을 사용한다.
+트레이에서 Manager와 편집기를 완전히 종료한다. 저장소 루트의 일반 x64 PowerShell에서 실행한다. UI 대상이 Manager도 빌드한다. 세 대상의 빌드가 성공한 뒤에만 새 패키지 두 개를 생성한다. 기존 DSP DLL, Qt 런타임 및 설정을 사용한다.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 git pull --ff-only origin main
 if ($LASTEXITCODE) { throw 'Git update failed' }
-foreach ($target in 'UI','RecoveryHelper') {
+foreach ($target in 'UI','DeviceSelector','RecoveryHelper') {
     .\scripts\windows\Build-OriginalX64.ps1 -Target $target
 }
-$package = "build-dev-helper-recovery-$([guid]::NewGuid().ToString('N'))"
-.\scripts\windows\New-DevApoPackage.ps1 -RecoveryHelperOnly -PackageDirectory $package
+$batch = "build-dev-recovery-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $batch | Out-Null
+.\scripts\windows\New-DevApoPackage.ps1 -DeviceSelectorOnly -PackageDirectory "$batch\selector"
+.\scripts\windows\New-DevApoPackage.ps1 -RecoveryHelperOnly -PackageDirectory "$batch\helper"
 ```
 
-패키지와 검토한 `Update-DevApoDeviceSelector.ps1`, `DevApoLifecycle.ps1`을 일반 사용자가 쓸 수 없는 스테이징 폴더에 복사하고, 신뢰하는 별도 경로에서 매니페스트 해시를 확인한다. 관리자 x64 PowerShell에서 실행한다.
+두 하위 폴더와 검토한 `Update-DevApoDeviceSelector.ps1`, `DevApoLifecycle.ps1`을 일반 사용자가 쓸 수 없는 스테이징 폴더로 복사한다. 별도로 확인한 각 매니페스트 SHA-256을 준비하고 아래를 **한 번의 관리자 x64 PowerShell 세션**에서 실행한다. 둘 다 갱신한 후 앱을 연다. 새 Manager와 Helper는 실행 요청에 계정과 세션을 함께 확인한다.
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 Set-Location 'C:\staging'
-$package = Read-Host '보호 스테이징에 복사한 Helper 패키지 폴더'
-$hash = Read-Host '별도로 확인한 Helper 매니페스트 SHA-256'
-.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory $package -ManifestSha256 $hash -WhatIf
-.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory $package -ManifestSha256 $hash
+$selectorHash = Read-Host '별도로 확인한 Device Selector 매니페스트 SHA-256'
+$helperHash = Read-Host '별도로 확인한 Recovery Helper 매니페스트 SHA-256'
+foreach ($preview in $true,$false) {
+    .\Update-DevApoDeviceSelector.ps1 -PackageDirectory .\selector -ManifestSha256 $selectorHash -WhatIf:$preview
+    .\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory .\helper -ManifestSha256 $helperHash -WhatIf:$preview
+}
 ```
 
-일반 권한으로 `.\x64\Release\personalAPO-app\personalAPO.exe`를 연다. 기존 EQ, 별칭과 프리셋을 확인하고 DAC를 다시 연결한다. 정상 연결과 일반 EQ 편집을 확인하는 동안 승인 창이나 서비스 재시작이 나타나는지 확인한다. 트레이의 **수동 복구**에서 상황에 따라 슬롯 복구, 부분 등록 복구 또는 장치 이전을 확인할 수 있다.
+저장소의 **일반 권한** PowerShell에서 `Start-Process .\x64\Release\personalAPO-app\personalAPO.exe`를 실행한다. 기존 EQ 전원과 설정, 별칭, 프리셋을 확인한다. 평소 사용하는 DAC를 다시 연결하고 정상 재연결과 EQ 편집 중 복구 승인이 뜨지 않는지 확인한다. 트레이의 **수동 복구**를 열어 상태를 확인한다. 일반 확인에는 실제 복구를 실행할 필요가 없다.
 
 ## R3 장치 이전
 
@@ -37,11 +42,11 @@ $hash = Read-Host '별도로 확인한 Helper 매니페스트 SHA-256'
 2. 이전 장치의 별칭 및 교체 장치를 확인하고 승인한다. 새 장치에서 기존 EQ 전원, 프리앰프·필터, 프리셋 및 프로그램 연결을 확인한다. 기존 장치의 APO 등록은 유지되며 오디오 서비스를 다시 시작하지 않는다. 실제 음향은 별도로 확인한다.
 3. 격리 Windows에서는 여러 동일 모델, 기존 설정 충돌, 등록 확인 취소, 설정 저장 중 중단, 재실행 뒤 복원을 확인한다. 이전 처리 중 `endpoint-migration.json`이 남으면 Manager와 편집기를 다시 실행해 상태를 확인한다. 다른 변경과 충돌해 자동 정리를 할 수 없다면 해당 기록과 원본 백업을 보관하고 복원 가능한 체크포인트에서 검증한다.
 
-R3는 별칭·편집기 설정·APO 설정을 검증한 뒤 개별 파일을 교체하고 Manager 매핑을 마지막에 저장한다. 여러 파일이 동시에 바뀌는 트랜잭션은 제공되지 않는다. 중간 종료 시 저널로 기존 매핑 기준의 복원을 시도하고, 승인 후 다른 변경이 발견되면 파일을 덮어쓰지 않는다. 실제 R1·R2·R3 및 서비스 실패 시험은 격리 환경에서 진행한다.
+R3는 별칭·편집기 설정·APO 설정을 검증한 뒤 개별 파일을 교체하고 Manager 매핑을 마지막에 저장한다. Manager는 현재 요청의 토큰과 저널을 대조하고, 만료된 요청은 거부한다. 이전 형식의 저널도 재실행 시 복원에 사용할 수 있다. 여러 파일이 동시에 바뀌는 트랜잭션은 제공되지 않는다. 중간 종료 시 저널로 기존 매핑 기준의 복원을 시도하고, 승인 후 다른 변경이 발견되면 파일을 덮어쓰지 않는다. 실제 R1·R2·R3 및 서비스 실패 시험은 격리 환경에서 진행한다.
 
 ## R2 미리보기 및 격리 검증
 
-- 실제 등록 변경 없이 현재 장치의 FX 값과 형식, 처리 모드, 보호 기록과 기존 Child APO 이력을 확인한다. 아래의 `Get-DevApoDiagnostics.ps1 -Recovery`와 트레이의 **수동 복구** 메뉴를 사용한다. 정상 Render 마스크 20은 R2 후보가 없어야 한다. Criter CRT Capture 마스크 4는 수동 관리로 표시되어야 한다.
+- 실제 등록 변경 없이 현재 장치의 FX 값과 형식, 처리 모드, 보호 기록과 기존 Child APO 이력을 확인한다. 시험 장치의 `Get-DevApoDiagnostics.ps1 -Recovery`와 트레이의 **수동 복구** 메뉴를 사용한다. 정상 Render 마스크 20은 R2 후보가 없어야 한다. Criter CRT Capture 마스크 4는 수동 관리로 표시되어야 한다.
 - 확인된 Render SFX/MFX(12) 또는 SFX/EFX(20)에서 한 슬롯만 비어 있는 시험 이미지를 준비하고 복원 가능한 체크포인트를 확인한다. 트레이에서 **등록 재구성 미리보기**를 열어 장치와 추가될 한 값을 확인하고, 우선 미리보기에서 취소한다. 다음 시험에서 UAC를 거부하고, 별도 시험에서 UAC 통과 후 Helper 확인을 취소한다. 각 경우에 FX·이력·오디오 서비스 상태를 대조한다.
 - 승인 경로에서는 기존 값과 ACL·Child APO 이력·설정·프리셋이 유지됐는지 확인한다. 추가된 값은 화면에서 승인한 개인 APO GUID 한 개여야 한다. 서비스 재시작은 한 번 관찰하고, 실제 EQ의 청감 변화는 별도로 검증한다.
 - 격리 시험에서 승인 전후 상태가 바뀐 경우 적용이 중단되는지 확인한다. 실패와 원상복구 시 기존 FX 값의 형식·데이터를 대조한다. 결과를 확정할 수 없는 경우 `repair.blocked`가 유지되어야 한다. 레지스트리를 수동으로 지우거나 원상복구용 표시 파일을 삭제하는 방식은 사용하지 않는다.
@@ -101,7 +106,35 @@ try {
 | 3 | 60.007 | 0 | 21.895 / 21.844 | 2.887 / 2.797 |
 
 
- 같은 전원 구성과 연결 장치 수에서 이전 버전과 현재 버전의 60초 유휴 CPU, Working Set, Private Bytes를 비교한다. 동일한 DAC 연결·해제 횟수와 관측 시간을 기록해 이벤트 처리 구간의 CPU 시간도 비교한다. [Manager 측정 명령](WINDOWS-MANAGER.md)
+같은 PC·전원 모드와 연결 상태에서 편집기를 닫고 Manager만 실행한다. 30초 안정화 후 유휴 60초를 세 번 측정하고, 재연결 구간에서는 같은 DAC를 한 번 분리·연결하고 트레이에서 복귀를 확인한다. 기준과 새 버전에 같은 절차를 사용한다.
+
+```powershell
+$manager = Get-Process -Name personalAPO | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId
+if (@($manager).Count -ne 1) { throw 'Start one personalAPO Manager in this session.' }
+function Measure-RecoveryWindow($Label, [scriptblock]$Activity) {
+    $before = Get-Process -Id $manager.Id
+    $cpu = $before.CPU
+    $working = $before.WorkingSet64
+    $private = $before.PrivateMemorySize64
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    & $Activity
+    $watch.Stop()
+    $after = Get-Process -Id $manager.Id
+    [pscustomobject]@{
+        Activity = $Label; Seconds = $watch.Elapsed.TotalSeconds
+        CpuMs = ($after.CPU - $cpu) * 1000
+        WorkingStartMiB = $working / 1MB; WorkingEndMiB = $after.WorkingSet64 / 1MB
+        PrivateStartMiB = $private / 1MB; PrivateEndMiB = $after.PrivateMemorySize64 / 1MB
+    }
+}
+Start-Sleep -Seconds 30
+1..3 | ForEach-Object { Measure-RecoveryWindow "Idle $_" { Start-Sleep -Seconds 60 } }
+Measure-RecoveryWindow 'DAC reconnect' {
+    [void](Read-Host 'DAC를 한 번 분리·재연결하고 트레이 상태가 복귀한 뒤 Enter')
+}
+```
+
+재연결 시간에는 사람의 조작 시간이 포함된다. CPU 시간과 함께 연결 직후 상태 갱신, 중복 알림 및 불필요한 승인 여부를 기록한다.
 
 ## Windows 전용 테스트
 
@@ -123,4 +156,13 @@ try {
 } finally { Pop-Location }
 ```
 
-완전 자동 복구는 비활성이다. 승인형 R1 및 R2의 통합 검증과 R3 장치 이전 개발이 남아 있다. 무인 권한 위임은 주 로드맵 완료 또는 사용자 명시 요청 이후 검토한다.
+## 격리 시험 판정
+
+| 시험 | 확인할 결과 |
+| --- | --- |
+| R1 빈 슬롯, R2 부분 슬롯 | 체크포인트로 복원한 시험 이미지에서 취소·UAC 거부·승인 후 취소를 각각 재현한다. 승인한 빈 슬롯만 추가되며 제조사 데이터·이력·설정은 유지되어야 한다. |
+| 승인 이후 상태 변경, 부분 쓰기, 서비스 실패 | 시험용 장애 주입 장치 또는 미리 준비한 격리 이미지에서 재확인과 롤백을 검증한다. 복원 확인 전에는 추가 작업을 차단한다. 서비스 결과와 슬롯 결과를 함께 기록한다. |
+| R3 저널 및 중단 | 저널 생성 직후, 설정·초안·별칭 저장 각 단계, Manager 매핑 저장 직후와 응답 유실을 별도로 시험한다. 재시작 시 옛 매핑이면 원상복구하며, 새 매핑이면 새 파일을 모두 확인한다. 충돌·손상 시 저널과 외부 변경을 보존한다. |
+| 하드웨어·세션 | 내장 출력, USB DAC, 입력 Legacy, 여러 동일 모델, 절전·복귀, 지원 Windows 버전과 다른 로그인 세션을 구분한다. 다른 계정·세션, 중복 후보, 지원하지 않는 Capture SFX 및 OEM 충돌은 수동 확인에 맡긴다. |
+
+실제 DSP는 별도 음향 시험으로 확인한다. 배포된 실행 파일에 인위적인 오류 주입 옵션을 추가하지 않았다. 복원 가능한 시험 이미지나 장애 주입 수단이 없으면 해당 격리 검증을 보류한다. 무인 복구는 비활성이며 후속 우선순위는 승인형 복구 안정화와 문서화다.

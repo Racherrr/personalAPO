@@ -24,19 +24,4 @@ inline ReconstructionCase classifyReconstruction(const Target& target, bool same
         (observed & target.observedSlots) == observed) return ReconstructionCase::partialModernRender;
     return ReconstructionCase::manual;
 }
-
-// A committed rollback must compare the entire post-image before deleting our addition.
-template<class Adapter>
-RepairResult reconstructSlots(Adapter& adapter, unsigned expected)
-{
-    if (!adapter.backup(expected)) return RepairResult::conflictingSlot;
-    if (!adapter.write(expected) || !adapter.verify(expected) || !adapter.commit())
-    {
-        const bool aborted = adapter.rollback();
-        return aborted && adapter.verifyBefore() ? RepairResult::rolledBack : RepairResult::rollbackFailed;
-    }
-    if (adapter.verifyCommitted(expected)) return RepairResult::success;
-    return adapter.restoreCommitted(expected) && adapter.verifyBefore() ?
-        RepairResult::rolledBack : RepairResult::rollbackFailed;
-}
 }

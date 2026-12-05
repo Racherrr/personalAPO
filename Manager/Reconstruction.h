@@ -14,6 +14,8 @@ struct ReconstructionPlan
     bool matches(HKEY fxKey, HKEY historyKey, unsigned mask) const;
 };
 
+std::optional<ReconstructionPlan> planSlotRepair(const Target& target, const authorization::Receipt& receipt);
+
 // Called by the ordinary Manager before elevation and independently by the Helper.
 std::optional<ReconstructionPlan> planReconstruction(IMMDeviceEnumerator* enumerator, const Target& target,
     const authorization::Receipt& receipt, std::wstring& reason);

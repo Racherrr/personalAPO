@@ -12,12 +12,12 @@
 namespace manager
 {
 // Byte-exact registry values, ordered independently of registry enumeration.
-inline std::wstring registryDigest(HKEY raw, const std::wstring& skip = {}, bool includeSecurity = false)
+inline std::wstring registryDigest(HKEY raw, const std::vector<std::wstring>& skip = {}, bool includeSecurity = false)
 {
     DWORD children{}, count{};
     FILETIME before{}, after{};
     if (RegQueryInfoKeyW(raw, nullptr, nullptr, nullptr, &children, nullptr, nullptr, &count, nullptr, nullptr,
-        nullptr, &before) != ERROR_SUCCESS || children || !count || count > 64) return {};
+        nullptr, &before) != ERROR_SUCCESS || children || (!includeSecurity && !count) || count > 64) return {};
     std::vector<std::vector<BYTE>> rows;
     for (DWORD n = 0; n < count; ++n)
     {
@@ -25,7 +25,8 @@ inline std::wstring registryDigest(HKEY raw, const std::wstring& skip = {}, bool
         std::array<BYTE, 4096> data{};
         DWORD chars = ARRAYSIZE(name), bytes = static_cast<DWORD>(data.size()), type{};
         if (RegEnumValueW(raw, n, name, &chars, nullptr, &type, data.data(), &bytes) != ERROR_SUCCESS) return {};
-        if (!skip.empty() && _wcsicmp(name, skip.c_str()) == 0) continue;
+        if (std::any_of(skip.begin(), skip.end(), [&](const auto& value) { return _wcsicmp(name, value.c_str()) == 0; }))
+            continue;
         std::vector<BYTE> row;
         const auto append = [&](const void* start, size_t size) {
             const auto* ptr = static_cast<const BYTE*>(start);

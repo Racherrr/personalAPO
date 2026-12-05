@@ -16,13 +16,6 @@ Key open(const std::wstring& path)
     return Key(key, RegCloseKey);
 }
 
-std::wstring slotKey(unsigned bit)
-{
-    for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
-        if (bit == (1U << i)) return fxValueName(i);
-    return {};
-}
-
 std::wstring modeValue(HKEY fx, unsigned slot)
 {
     const auto key = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b}," + std::to_wstring(slot);
@@ -62,19 +55,32 @@ std::wstring ReconstructionPlan::token() const
 
 bool ReconstructionPlan::matches(HKEY fxKey, HKEY historyKey, unsigned mask) const
 {
-    if (!fxKey || !historyKey || !verifySlots(fxKey, mask) || !compatible(fxKey, expected)) return false;
-    // Only the newly created value is excluded from the post-image comparison.
-    const auto skip = mask == expected ? slotKey(addition()) : std::wstring{};
-    if (mask == expected && skip.empty()) return false;
-    if (!skip.empty())
-    {
-        wchar_t value[39]{};
-        DWORD bytes = sizeof(value), type{};
-        if (RegQueryValueExW(fxKey, skip.c_str(), nullptr, &type, reinterpret_cast<BYTE*>(value), &bytes) !=
-                ERROR_SUCCESS || type != REG_SZ || bytes != sizeof(value) ||
-            value[38] != L'\0' || apoSlotGuid(addition() == 4 ? 2 : 3) != value) return false;
-    }
-    return registryDigest(fxKey, skip, true) == fx && registryDigest(historyKey) == history;
+    if (fx.empty() || history.empty() || !fxKey || !historyKey || (mask != present && mask != expected) ||
+        !verifySlots(fxKey, mask) || !compatible(fxKey, expected)) return false;
+    std::vector<std::wstring> added;
+    if (mask == expected)
+        for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
+        {
+            if (!(addition() & (1U << i))) continue;
+            const auto name = fxValueName(i);
+            wchar_t value[39]{};
+            DWORD bytes = sizeof(value), type{};
+            if (RegQueryValueExW(fxKey, name.c_str(), nullptr, &type, reinterpret_cast<BYTE*>(value), &bytes) !=
+                    ERROR_SUCCESS || type != REG_SZ || bytes != sizeof(value) ||
+                value[38] != L'\0' || apoSlotGuid(i) != value) return false;
+            added.push_back(name);
+        }
+    return registryDigest(fxKey, added, true) == fx && registryDigest(historyKey) == history;
+}
+
+std::optional<ReconstructionPlan> planSlotRepair(const Target& target, const authorization::Receipt& receipt)
+{
+    const auto fx = open(endpointPath(target.identity.guid, target.direction == Direction::input) + L"\\FxProperties");
+    const auto history = open(historyKeyPath(target.identity.guid));
+    if (!fx || !history) return std::nullopt;
+    ReconstructionPlan plan{target.observedSlots, 0, target.identity.guid,
+        registryDigest(fx.get(), {}, true), receipt.history, {}};
+    return plan.matches(fx.get(), history.get(), 0) ? std::optional{std::move(plan)} : std::nullopt;
 }
 
 std::optional<ReconstructionPlan> planReconstruction(IMMDeviceEnumerator* enumerator, const Target& target,

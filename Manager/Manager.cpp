@@ -166,7 +166,7 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     {
         const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
         if (data && data->dwData == MigrationMessage) return handleMigration(reinterpret_cast<HWND>(wParam), *data);
-        return recordIntent(data);
+        return recordIntent(reinterpret_cast<HWND>(wParam), data);
     }
     case WM_POWERBROADCAST:
         if (wParam != PBT_APMRESUMEAUTOMATIC && wParam != PBT_APMRESUMESUSPEND)
@@ -175,10 +175,10 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         [[fallthrough]];
     case RegistryWatcher::message:
         registryDirty_ = true;
-        if (!SetTimer(window_, AudioTimer, MergeIntervalMs, nullptr)) processChanges();
+        queueAudioRefresh();
         return TRUE;
     case manager::DeviceNotifications::message:
-        if (notifications_.active() && !SetTimer(window_, AudioTimer, MergeIntervalMs, nullptr)) processChanges();
+        if (notifications_.active()) queueAudioRefresh();
         return 0;
     case WM_TIMER:
         if (wParam == ShutdownTimer)
@@ -195,7 +195,9 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         }
         else if (wParam == AudioTimer)
         {
+            if (!refreshQueued_) return 0;
             KillTimer(window_, AudioTimer);
+            refreshQueued_ = false;
             processChanges();
         }
         else if (wParam == MigrationTimer)
@@ -298,6 +300,13 @@ void Manager::closeApplication()
         }
     }
     DestroyWindow(window_);
+}
+
+void Manager::queueAudioRefresh()
+{
+    if (refreshQueued_) return;
+    refreshQueued_ = SetTimer(window_, AudioTimer, MergeIntervalMs, nullptr) != 0;
+    if (!refreshQueued_) processChanges();
 }
 
 void Manager::processChanges()
