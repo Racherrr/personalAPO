@@ -47,6 +47,14 @@
     <ClCompile Include="DeviceState.cpp" />
     <ResourceCompile Include="Manager.rc" />
     <ClCompile Include="Manager.cpp" />
+    <ClCompile Include="DeviceNotifications.cpp" />
+    <ClCompile Include="EditorProcess.cpp" />
+    <ClCompile Include="Tray.cpp" />
+    <ClCompile Include="RecoveryController.cpp" />
+    <ClInclude Include="DeviceNotifications.h" />
+    <ClInclude Include="EditorProcess.h" />
+    <ClInclude Include="Tray.h" />
+    <ClInclude Include="ManagerProcess.h" />
     <ClCompile Include="UiSnapshot.cpp" />
     <ClCompile Include="Recovery.cpp" />
     <ClCompile Include="TargetSettings.cpp" />
