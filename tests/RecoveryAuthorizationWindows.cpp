@@ -1,6 +1,7 @@
 // Read-only checks; run in an ordinary x64 Developer PowerShell.
 #include "../Manager/RecoveryAuthorization.h"
 #include <cassert>
+#include <shellapi.h>
 
 int wmain()
 {
@@ -24,4 +25,27 @@ int wmain()
     assert(!load(fs::temp_directory_path() / L"nonexistent-untrusted.r1", arbitrary));
     assert(!bound(arbitrary, 3, L"endpoint", guid, {}));
     assert(!recoveryUnblocked({}));
+    const std::wstring opaque = L"endpoint with spaces \" and trailing slash\\";
+    const auto command = L"helper.exe " + quoteRecoveryArgument(opaque) + L" SID";
+    int arguments{};
+    const auto parsed = CommandLineToArgvW(command.c_str(), &arguments);
+    assert(parsed && arguments == 3 && parsed[1] == opaque);
+    LocalFree(parsed);
+    Receipt prior;
+    prior.sid = L"approving SID";
+    prior.endpoint = L"opaque ID";
+    prior.mask = 1;
+    prior.history.assign(64, L'a');
+    prior.attempts = 2;
+    auto observed = prior;
+    observed.parent = L"new optional evidence";
+    assert(sameScope(prior, observed, guid));
+    observed.mask = 4;
+    assert(!sameScope(prior, observed, guid));
+    observed = prior;
+    observed.sid = L"other user";
+    assert(!sameScope(prior, observed, guid));
+    observed = prior;
+    observed.history[0] = L'b';
+    assert(!sameScope(prior, observed, guid));
 }

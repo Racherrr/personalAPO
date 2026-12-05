@@ -1,8 +1,10 @@
 #pragma once
 #include "DeviceIdentity.h"
 #include <mmdeviceapi.h>
+#include <vector>
 
 namespace manager
 {
-DeviceIdentity readIdentity(IMMDevice* device);
+std::wstring readIdentityGuid(IMMDevice* device);
+DeviceIdentity readIdentity(IMMDevice* device, std::vector<std::wstring>* diagnostics = nullptr);
 }

@@ -4,10 +4,22 @@ namespace manager
 {
 constexpr int FxSlots[]{1, 2, 5, 6, 7, 13, 14, 15};
 
+enum class SlotMode { unspecified, legacy, modern, captureSfxManual, unsupported };
+
+constexpr SlotMode slotMode(unsigned mask, bool input)
+{
+    if (!mask) return SlotMode::unspecified;
+    if (input)
+        return mask == 1 ? SlotMode::legacy : mask == 4 ? SlotMode::captureSfxManual : SlotMode::unsupported;
+    if (mask <= 3) return SlotMode::legacy;
+    if (mask == 8 || mask == 12 || mask == 16 || mask == 20) return SlotMode::modern;
+    return SlotMode::unsupported;
+}
+
 constexpr bool knownMode(unsigned mask, bool input)
 {
-    return input ? mask == 1 : mask == 1 || mask == 2 || mask == 3 ||
-        mask == 8 || mask == 12 || mask == 16 || mask == 20;
+    const auto mode = slotMode(mask, input);
+    return mode == SlotMode::legacy || mode == SlotMode::modern;
 }
 
 enum class RepairResult : unsigned

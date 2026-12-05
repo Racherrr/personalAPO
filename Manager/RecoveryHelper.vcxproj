@@ -36,10 +36,11 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
-      <AdditionalDependencies>Bcrypt.lib;Cfgmgr32.lib;Advapi32.lib;KtmW32.lib;Ole32.lib;Shell32.lib;User32.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Bcrypt.lib;Cfgmgr32.lib;Setupapi.lib;Advapi32.lib;KtmW32.lib;Ole32.lib;Shell32.lib;User32.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="SlotObservation.cpp" />
     <ClCompile Include="IdentityProperties.cpp" />
     <ClCompile Include="AudioStatus.cpp" />
     <ClCompile Include="RecoveryHelper.cpp" />

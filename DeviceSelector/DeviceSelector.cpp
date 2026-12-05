@@ -186,7 +186,7 @@ void DeviceSelector::onDialogAccepted()
 	bool scopedDeviceFound = false;
 	QList<activation::EndpointChange> changes;
 	int unchanged = 0;
-	QStringList failures;
+	QStringList failures, notes;
 	if (!endpoint.isEmpty() && (!activation::activeEndpoint(endpoint, capture) || !DeviceAPOInfo::checkAPORegistration(false)))
 	{
 		QMessageBox::warning(this, tr("Device registration"), tr("The device or global APO registration changed."));
@@ -223,7 +223,7 @@ void DeviceSelector::onDialogAccepted()
 						QString::fromStdWString(current.getDeviceName()) + " " + endpoint, capture, checked, desired};
 					if (activation::changeRegistration(current, change)) changes.append(change);
 					else ++unchanged;
-					if (change.receiptFailed) failures.append(QStringLiteral("Recovery receipt unavailable."));
+					if (!change.recoveryNote.isEmpty()) notes.append(change.recoveryNote);
 					continue;
 				}
 				if (checked && !info->isInstalled())
@@ -266,7 +266,7 @@ void DeviceSelector::onDialogAccepted()
 			QCoreApplication::exit(2);
 			return;
 		}
-		QCoreApplication::exit(activation::finishRegistration(this, changes, unchanged, failures));
+		QCoreApplication::exit(activation::finishRegistration(this, changes, unchanged, failures, notes));
 		return;
 	}
 	VoicemeeterAPOInfo::ensureVoicemeeterClientRunning();

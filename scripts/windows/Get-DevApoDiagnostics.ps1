@@ -1,8 +1,9 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][guid]$EndpointGuid,
-    [ValidateSet('Render','Capture')][string]$Direction = 'Render'
+    [ValidateSet('Render','Capture')][string]$Direction = 'Render',
+    [switch]$Recovery
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Use native Windows x64 PowerShell.' }
@@ -47,6 +48,49 @@ foreach ($id in '{EACD2258-FCAC-4FF4-B36D-419E924A6D79}', '{EC1CC9CE-FAED-4822-8
         Dll = $binary
         DllExists = [bool]($binary -and (Test-Path -LiteralPath $binary -PathType Leaf))
     } | Format-List
+}
+
+if ($Recovery) {
+    $targetPath = Join-Path $env:LOCALAPPDATA 'personalAPO\Manager\targets.txt'
+    try {
+        $item = Get-Item -LiteralPath $targetPath
+        if ($item.Length -gt 4MB) { throw 'Target file exceeds the diagnostic size limit.' }
+        $rows = @(Get-Content -LiteralPath $targetPath -Encoding Unicode)
+        if ($rows[0] -ne 'personalAPO-targets-v4') { throw 'Expected target format v4.' }
+        $kind = if ($Direction -eq 'Capture') { 'I' } else { 'O' }
+        foreach ($row in $rows) {
+            $columns = $row -split "`t"
+            if ($columns.Count -ne 15 -or $columns[0] -ne $kind -or $columns[5] -ne $guid) { continue }
+            [pscustomobject]@{
+                RecoveryMode = $rows[1]; EndpointId = $columns[1]; StoredSlotMask = $columns[2]
+                Intent = $columns[3]; LogicalId = $columns[4]; StableId = $columns[6]
+                ContainerId = $columns[7]; Parent = $columns[8]; Physical = $columns[9]
+                HardwareIds = $columns[10]; InterfaceFunction = $columns[11]
+                UniqueIdCapability = $columns[12]; UsbInstanceSuffix = $columns[13]; Pending = $columns[14]
+            } | Format-List
+        }
+    } catch { Write-Warning "Could not read target identity: $($_.Exception.Message)" }
+
+    $directory = Join-Path $env:ProgramFiles 'personalAPO-Dev\bin'
+    $receipt = Join-Path $directory "$($Direction.ToLowerInvariant())-$guid.r1"
+    try {
+        $item = Get-Item -LiteralPath $receipt
+        if ($item.Length -gt 64KB -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected receipt size or path.'
+        }
+        $acl = Get-Acl -LiteralPath $receipt
+        $data = @(Get-Content -LiteralPath $receipt -Encoding Unicode)
+        if ($data.Count -ne 13 -or $data[0] -ne 'R1-v1') { throw 'Expected protected receipt format R1-v1.' }
+        [pscustomobject]@{
+            Receipt = $receipt; Owner = $acl.Owner; Access = $acl.AccessToString
+            MaskAttemptsTimestamp = $data[1]; Sid = $data[2]; EndpointId = $data[3]; StableId = $data[4]
+            ContainerId = $data[5]; Parent = $data[6]; Physical = $data[7]; HardwareIds = $data[8]
+            InterfaceFunction = $data[9]; UniqueIdCapability = $data[10]; UsbInstanceSuffix = $data[11]
+            HistoryDigest = $data[12]
+        } | Format-List
+    } catch { Write-Warning "Protected receipt unavailable: $($_.Exception.Message)" }
+    $history = Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\EqualizerAPO\Child APOs\' + $guid) -ErrorAction SilentlyContinue
+    Write-Output "Upstream install history version: $($history.Version)"
 }
 
 $logs = @(

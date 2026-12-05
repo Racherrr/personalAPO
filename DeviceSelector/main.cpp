@@ -26,6 +26,7 @@
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSet>
+#include <algorithm>
 #include <cstring>
 #include <DeviceAPOInfo.h>
 #include <helpers/RegistryHelper.h>
@@ -44,7 +45,7 @@ int applyBatch(const QString& request)
 {
 	const auto records = request.split(';');
 	const QRegularExpression syntax(QStringLiteral(
-		R"(\A([IO]),(\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}),([01]),([01]),([012k])\z)"));
+		R"(\A([IO]),(\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}),([01]),([01]),([012kv])\z)"));
 	if (records.isEmpty() || records.size() > 64) return 2;
 	QSet<QString> seen;
 	QList<QRegularExpressionMatch> validated;
@@ -52,12 +53,14 @@ int applyBatch(const QString& request)
 	{
 		const auto row = syntax.match(record);
 		const auto guid = row.captured(2).toLower();
-		if (!row.hasMatch() || seen.contains(guid)) return 2;
+		if (!row.hasMatch() || seen.contains(guid) || (row.captured(5) == "v" &&
+			(row.captured(3) != "1" || row.captured(4) != "1"))) return 2;
 		seen.insert(guid);
 		validated.append(row);
 	}
-    if (!activation::confirmRegistration(nullptr, validated.size())) return 1;
-	QStringList failures;
+	const bool verifyOnly = std::all_of(validated.cbegin(), validated.cend(), [](const auto& row) { return row.captured(5) == "v"; });
+    if (!activation::confirmRegistration(nullptr, validated.size(), verifyOnly)) return 1;
+	QStringList failures, notes;
 	int unchanged = 0;
 	QList<activation::EndpointChange> changes;
 	for (const auto& row : validated)
@@ -76,17 +79,17 @@ int applyBatch(const QString& request)
 				throw RegistryException(L"The device or its APO registration changed.");
 			name = QString::fromStdWString(info.getDeviceName()) + " " + guid;
 			info.getSelectedInstallState() = info.getCurrentInstallState();
-			if (enabled && mode != "k")
+			if (enabled && mode != "k" && mode != "v")
 				info.getSelectedInstallState().installMode = static_cast<DeviceAPOInfo::InstallMode>(mode.toInt());
 			const auto desired = info.getSelectedInstallState();
 			activation::EndpointChange change{guid, name, capture, enabled, desired};
 			if (activation::changeRegistration(info, change)) changes.append(change);
 			else ++unchanged;
-			if (change.receiptFailed) failures.append(name + QStringLiteral(" : recovery receipt unavailable"));
+			if (!change.recoveryNote.isEmpty()) notes.append(name + QStringLiteral(" - ") + change.recoveryNote);
 		}
 		catch (RegistryException& error) { failures.append(name + ": " + QString::fromStdWString(error.getMessage())); }
 	}
-	return activation::finishRegistration(nullptr, changes, unchanged, failures);
+	return activation::finishRegistration(nullptr, changes, unchanged, failures, notes);
 }
 }
 

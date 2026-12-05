@@ -21,6 +21,16 @@ int main()
     assert(targetFormat::encode(targets, true, text));
     assert(targetFormat::decode(text, targets, enabled, current));
     assert(current && enabled && targets[0].selected() && targets[0].identity.stable == L"stable");
+    bool enriched = false;
+    DeviceIdentity live = targets[0].identity;
+    live.parent = L"HDAUDIO\\FUNC_01\\42";
+    assert(rememberIdentity(targets[0].identity, live, &enriched) && enriched);
+    targets[0].observedSlots = 4;
+    targets[0].transaction = L"offered"; // cancellation survives Manager restart
+    assert(targetFormat::encode(targets, true, text) && targetFormat::decode(text, targets, enabled, current));
+    assert(targets[0].selected() && !targets[0].canOfferApproval());
+    assert(targets[0].logicalId == guid && targets[0].id == L"old" && targets[0].observedSlots == 4);
+    assert(targets[0].identity.parent == live.parent);
     targets[0].transaction = guid;
     assert(!targets[0].selected());
     targets[0].transaction.clear();

@@ -1,6 +1,6 @@
 # 장치 식별 및 승인형 복구 검증
 
-기준 버전 b064063b에서 스피커 EQ의 무재부팅 등록·해제 및 같은 허브 내 DAC 재연결을 사용자 Windows에서 확인했다. 아래 명령과 새 R1 경로는 Windows 검증 대기다. 관리자 권한을 요구하는 시험은 복원 가능한 격리 환경에서만 승인한다.
+기준 버전 `a516e6dc`에서 Windows 빌드와 보호 패키지 배치, EQ·프리셋, DAC 재연결, 스피커 등록·해제 및 v4 설정과 승인형 모드 유지를 확인했다. 세 장치에서 Stable ID와 Container ID를 수집했으나 부모·물리 장치·Hardware ID 등 PnP 속성은 비어 있었다. Render 두 장치의 기록과 파일 ACL을 확인했다. 이번 변경의 Windows 빌드, 상위 경로 ACL, 실제 R1 및 원상복구 검증은 대기 중이다. 실제 복구 시험은 복원 가능한 격리 환경에서 진행한다. [검증 기록](../ROADMAP.md)
 
 ## 갱신
 
@@ -13,8 +13,8 @@ if ($LASTEXITCODE) { throw 'Git update failed' }
 foreach ($target in 'DeviceSelector','RecoveryHelper','UI') {
     .\scripts\windows\Build-OriginalX64.ps1 -Target $target
 }
-.\scripts\windows\New-DevApoPackage.ps1 -DeviceSelectorOnly -PackageDirectory .\build-dev-selector-r1
-.\scripts\windows\New-DevApoPackage.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-r1
+.\scripts\windows\New-DevApoPackage.ps1 -DeviceSelectorOnly -PackageDirectory .\build-dev-selector-identity
+.\scripts\windows\New-DevApoPackage.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-identity
 .\tests\RecoveryPackage.ps1
 ```
 
@@ -24,18 +24,18 @@ UI 빌드에 Manager가 포함된다. DSP DLL 및 Qt 런타임은 기존 보호�
 Set-Location 'C:\staging'
 $selector = Read-Host '별도로 확인한 Selector 매니페스트 SHA-256'
 $helper = Read-Host '별도로 확인한 Helper 매니페스트 SHA-256'
-.\Update-DevApoDeviceSelector.ps1 -PackageDirectory .\build-dev-selector-r1 -ManifestSha256 $selector -WhatIf
-.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-r1 -ManifestSha256 $helper -WhatIf
-.\Update-DevApoDeviceSelector.ps1 -PackageDirectory .\build-dev-selector-r1 -ManifestSha256 $selector
-.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-r1 -ManifestSha256 $helper
+.\Update-DevApoDeviceSelector.ps1 -PackageDirectory .\build-dev-selector-identity -ManifestSha256 $selector -WhatIf
+.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-identity -ManifestSha256 $helper -WhatIf
+.\Update-DevApoDeviceSelector.ps1 -PackageDirectory .\build-dev-selector-identity -ManifestSha256 $selector
+.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-identity -ManifestSha256 $helper
 ```
 
 ## 재현 및 복원
 
 1. 시험 VM의 체크포인트를 만들고 별도 복사본에서 복원이 가능한지 먼저 확인한다. 트레이를 종료하고 기존 대상 파일, config 디렉터리 및 프리셋을 보관한다. 테스트 전후 동일 Endpoint GUID로 아래 진단을 저장한다.
-2. 일반 권한으로 앱을 실행한다. 장치 관리에서 시험 장치의 등록을 승인한다. 기존 등록 장치는 같은 모드로 명시적으로 적용해 보호된 등록 기록을 만든다. 거부·취소 시 레지스트리와 서비스가 유지되는지 확인한다. 다른 계정으로 관리자 자격을 입력하면 해당 기록은 원래 사용자의 R1 승인에 사용할 수 없다.
+2. 일반 권한으로 앱을 실행한다. 장치 관리에서 시험 장치의 등록을 승인한다. 기존 등록 장치는 장치 관리의 고급 옵션에서 **복구 기록 확인**을 선택하고 적용한다. 관리자 승인 후 현재 슬롯과 설치 이력을 확인해 기록을 보완한다. 이 작업은 등록 모드를 바꾸거나 오디오를 다시 시작하지 않는다. 거부·취소 시 레지스트리와 서비스가 유지되는지 확인한다. 다른 계정으로 관리자 자격을 입력하면 해당 기록은 원래 사용자의 R1 승인에 사용할 수 없다.
 3. 사용 안 함이 기본인지 확인한 뒤 **승인 후 자동 복구**를 선택한다. 정상 재연결·EQ 편집·기본 장치 전환에서 UAC와 서비스 재시작이 없는지 확인한다. 가입 장치의 모든 FX 슬롯만 비어 있고 설치 이력이 유지된 사전 준비 시험 이미지에서 R1을 확인한다. 그런 이미지가 없으면 정상 장치의 레지스트리를 지우지 말고 이 시험을 보류한다.
-4. R1을 취소해 Manager 재시작과 추가 알림 후에도 같은 사건의 승인 요청이 반복되지 않는지 확인한다. 원래 체크포인트로 돌아가 승인 경로를 시험한다. 슬롯, 설치 모드·제조사 구성, 오디오 서비스 복원, 출력 -12 dB 및 입력 녹음을 각각 확인한다. 원래 설정과 프리셋을 비교한다.
+4. 첫 시험에서는 UAC에서 취소한다. 다음 시험에서는 체크포인트 복원 후 UAC를 통과하고 Helper의 장치별 확인에서 취소한다. 각 시험에서 Manager를 다시 시작하거나 알림을 받아도 같은 사건을 다시 묻지 않는지 확인한다. UAC는 Helper 실행 권한을, Helper 확인은 표시된 장치의 슬롯 복구와 오디오 중단을 승인한다. 원래 체크포인트로 돌아가 승인 경로를 시험한다. 슬롯, 설치 모드·제조사 구성, 오디오 서비스 복원, 출력 -12 dB 및 입력 녹음을 각각 확인한다. 원래 설정과 프리셋을 비교한다.
 5. 알 수 없는 모드·변경된 설치 이력·부분 슬롯은 장치 관리에서 검토한다. 다른 Endpoint ID는 직접 확인 후 별도 장치로 등록하고 기존 프리셋을 명시적으로 선택한다. 동일 모델이 여럿이면 기존 매핑을 유지한다. 중단된 작업이나 일부 실패한 일괄 작업은 상태를 읽은 뒤 해당 장치만 재확인한다.
 6. 보호된 설치 폴더의 repair.blocked는 중단되거나 결과가 불확실한 복구의 표시다. 서비스 상태·슬롯·장치 설정과 백업을 대조한다. 시험에서는 검증된 체크포인트로 복원한다. 표시 파일 삭제로 재시도하지 않는다.
 7. 시험 후 같은 VM 체크포인트로 되돌려 등록 상태와 원래 음향이 복원됐는지 확인한다. 입력·일괄 등록, 절전·복귀, 동일 모델 교체, 롤백 실패 및 다중 사용자 검증을 따로 기록한다.
@@ -46,7 +46,36 @@ $endpoint = [guid](Read-Host '시험 장치 Endpoint GUID')
 .\scripts\windows\Get-DevApoDiagnostics.ps1 -Direction Render -EndpointGuid $endpoint
 ```
 
-입력은 Capture를 사용한다. 부분 등록, 모호한 SFX 단독 모드, 읽기 실패 및 변경된 OEM 이력에는 R1을 적용하지 않는다. 유효한 관리자 등록 기록이 없는 기존 설치에서는 장치 관리에서 본인이 확인한 설치 모드를 명시적으로 적용해야 한다. 같은 전원 구성과 연결 장치 수에서 이전 버전과 현재 버전의 60초 유휴 CPU, Working Set, Private Bytes를 비교한다. 동일한 DAC 연결·해제 횟수와 관측 시간을 기록해 이벤트 처리 구간의 CPU 시간도 비교한다. [Manager 측정 명령](WINDOWS-MANAGER.md)
+## 장치 식별 및 입력 모드 확인
+
+`DeviceAPOInfo::install()`은 Capture의 LFX일 때 슬롯 1, SFX/MFX 또는 SFX/EFX일 때 슬롯 5에 Pre-mix를 기록한다. Capture에는 Post-mix를 기록하지 않으므로 슬롯 5만으로 선택했던 현대 모드를 구분할 수 없다. 이전 Manager는 지원 범위 밖의 조합을 `00`으로 저장했다. Criter CRT가 실제로 슬롯 5를 사용하는지는 아래 읽기 전용 진단으로 확인한다. 슬롯 5는 수동 관리로 분류한다. 기존 Capture 슬롯 1과 Render 모드는 이전 R1 허용 범위를 사용한다. R1은 지정된 FX 슬롯이 모두 비어 있고 처리 모드·향상 기능·버전 2 설치 이력이 일치해야 한다.
+
+일반 x64 PowerShell에서 저장된 v4 식별 정보, 보호된 R1 기록과 ACL, 현재 슬롯·처리 모드를 비교한다. 출력에는 장치·계정 식별자가 들어 있다.
+
+```powershell
+$endpoint = [guid](Read-Host '시험 장치 Endpoint GUID')
+.\scripts\windows\Get-DevApoDiagnostics.ps1 -Direction Capture -EndpointGuid $endpoint -Recovery
+```
+
+PnP 진단은 일반 권한 x64 Native Tools Developer PowerShell에서 실행한다. `Capture`와 `Render` 중 시험 장치의 방향을 사용한다.
+
+```powershell
+$repo = (Get-Location).Path
+$testDir = New-Item -Type Directory (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+Push-Location $testDir
+try {
+    cl /nologo /EHsc /std:c++17 /D_WIN32_WINNT=0x0A00 "$repo\tests\RecoveryIdentityWindows.cpp" "$repo\Manager\IdentityProperties.cpp" "$repo\Manager\SlotObservation.cpp" ole32.lib uuid.lib advapi32.lib cfgmgr32.lib setupapi.lib
+    if ($LASTEXITCODE) { throw 'Identity diagnostic build failed' }
+    .\RecoveryIdentityWindows.exe Capture $endpoint.ToString('B')
+    if ($LASTEXITCODE) { throw 'Endpoint identity could not be verified' }
+} finally { Pop-Location }
+```
+
+직접 경로는 Endpoint InstanceId의 속성 형식, CM 호출 결과와 노드 ID 되읽기를 검사한다. 보조 경로는 해당 엔드포인트의 유일한 DeviceTopology 연결이 가리키는 어댑터를 식별한다. 연결이 모호하거나 확인할 수 없으면 추정하지 않는다. 보조 경로는 연결 어댑터 증거를 제공하며, 직접 확인할 수 없는 즉시 부모 항목은 비어 있을 수 있다. 기존 PnP 증거가 충돌하면 보존하고 수동 확인을 요청한다. [Microsoft Device Properties](https://learn.microsoft.com/windows/win32/coreaudio/device-properties) · [Microsoft DeviceTopology](https://learn.microsoft.com/windows/win32/coreaudio/using-the-ikscontrol-interface-to-access-audio-properties)
+
+## 유휴 자원 측정
+
+ 같은 전원 구성과 연결 장치 수에서 이전 버전과 현재 버전의 60초 유휴 CPU, Working Set, Private Bytes를 비교한다. 동일한 DAC 연결·해제 횟수와 관측 시간을 기록해 이벤트 처리 구간의 CPU 시간도 비교한다. [Manager 측정 명령](WINDOWS-MANAGER.md)
 
 ## Windows 전용 테스트
 
@@ -61,11 +90,11 @@ try {
     if ($LASTEXITCODE) { throw 'Watcher test build failed' }
     .\RegistryWatcherWindows.exe
     if ($LASTEXITCODE) { throw 'Watcher test failed' }
-    cl /nologo /EHsc /std:c++17 /D_WIN32_WINNT=0x0A00 "$repo\tests\RecoveryAuthorizationWindows.cpp" advapi32.lib ole32.lib bcrypt.lib
+    cl /nologo /EHsc /std:c++17 /D_WIN32_WINNT=0x0A00 "$repo\tests\RecoveryAuthorizationWindows.cpp" advapi32.lib ole32.lib bcrypt.lib shell32.lib
     if ($LASTEXITCODE) { throw 'Authorization test build failed' }
     .\RecoveryAuthorizationWindows.exe
     if ($LASTEXITCODE) { throw 'Authorization test failed' }
 } finally { Pop-Location }
 ```
 
-완전 자동 모드는 비활성이다. 작업 스케줄러 권한과 다중 세션 호출자 검증·철회가 준비되지 않아 예약 작업을 생성하지 않는다. Windows 빌드, 실제 승인·거부 및 복구 검증 전에는 배포 승인을 보류한다.
+완전 자동 복구는 비활성이다. 승인형 R1을 먼저 검증하고, 이후 R2 수동 재구성과 R3 장치 이전을 개발한다. 무인 권한 위임은 주 로드맵 완료 또는 사용자 명시 요청 이후 검토한다.

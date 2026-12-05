@@ -1,6 +1,5 @@
 #include "ManagerProcess.h"
 #include "IdentityProperties.h"
-#include "SlotRepair.h"
 #include <algorithm>
 #include <iterator>
 
@@ -57,7 +56,7 @@ bool Manager::recordIntent(const COPYDATASTRUCT* data)
             matchIdentity(true, true, it->identity, identity) != IdentityMatch::exact)) return false;
         if (begin)
         {
-            rememberIdentity(it->identity, identity);
+            if (!rememberIdentity(it->identity, identity)) return false;
             it->transaction = token;
         }
         else if (cancel && it->transaction == token) it->transaction.clear();
@@ -66,7 +65,7 @@ bool Manager::recordIntent(const COPYDATASTRUCT* data)
             if (cancel || it->transaction != token ||
                 live.registration != Registration::present ||
                 device->apoBinding != (registered ? Presence::found : Presence::missing)) return false;
-            it->observedSlots = registered && knownMode(device->observedSlots, direction == Direction::input) ? device->observedSlots : 0;
+            it->observedSlots = registered ? device->observedSlots : 0;
             it->intent = registered ? RegistrationIntent::registered : RegistrationIntent::unregistered;
             it->transaction.clear();
         }

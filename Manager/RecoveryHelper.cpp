@@ -130,7 +130,8 @@ RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMo
     ComPtr<IMMDevice> device;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
             IID_PPV_ARGS(enumerator.GetAddressOf()))) ||
-        FAILED(enumerator->GetDevice(id, device.GetAddressOf())) || !eligible(device.Get(), requested.direction))
+        FAILED(enumerator->GetDevice(id, device.GetAddressOf())) || !eligible(device.Get(), requested.direction) ||
+        !sameEndpointId(device.Get(), requested.id))
         return RepairResult::inactive;
 
     if (!identity.guid.empty() && matchIdentity(true, true, identity, readIdentity(device.Get())) != IdentityMatch::exact)
@@ -175,12 +176,18 @@ RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMo
             authorization::bound(receipt, mask, requested.id, identity.guid, readIdentity(device.Get()));
     };
     if (!authorized()) return RepairResult::prerequisites;
+    if (!authorization::recoveryUnblocked(directory)) return RepairResult::rollbackFailed;
+    if (previewSlotRepair(enumerator.Get(), *selected)) return RepairResult::conflictingSlot;
 
     std::wstring slots;
     for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
         if (mask & (1U << i)) slots += L" " + std::to_wstring(FxSlots[i]);
-    const auto message = L"이 장치의 비어 있는 APO 슬롯을 이전에 확인한 구성으로 복구합니다.\n" +
-        directionText + L" " + requested.id + L"\nFX 슬롯 번호:" + slots + L"\n슬롯 복구 후 오디오 서비스를 다시 시작합니다. 재생·녹음·통화가 잠시 중단됩니다. 계속하시겠습니까?";
+    auto name = endpointName(device.Get());
+    if (name.size() > 160) name.resize(160);
+    std::replace_if(name.begin(), name.end(), [](wchar_t c) { return c < L' '; }, L' ');
+    const auto message = L"장치: " + (name.empty() ? L"(이름 확인 불가)" : name) +
+        (requested.direction == Direction::input ? L" (입력)\n" : L" (출력)\n") +
+        L"Endpoint ID: " + requested.id + L"\n복구할 빈 APO 슬롯:" + slots + L"\n슬롯 복구 후 오디오 서비스를 다시 시작합니다. 재생·녹음·통화가 잠시 중단됩니다. 계속하시겠습니까?";
     if (MessageBoxW(nullptr, message.c_str(), Caption, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
         return RepairResult::cancelled;
 
@@ -232,7 +239,7 @@ RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMo
     if (!restart.error.empty() || !restart.unrestored.empty()) return RepairResult::restartFailed;
     ComPtr<IMMDevice> restarted;
     if (!repair.verifyCommitted(mask) || FAILED(enumerator->GetDevice(id, restarted.GetAddressOf())) ||
-        !eligible(restarted.Get(), requested.direction) ||
+        !eligible(restarted.Get(), requested.direction) || !sameEndpointId(restarted.Get(), requested.id) ||
         !authorization::bound(receipt, mask, requested.id, identity.guid, readIdentity(restarted.Get())))
         return RepairResult::postRestartUnknown;
     receipt.attempts = 0;

@@ -39,10 +39,11 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalDependencies>Shcore.lib;Gdi32.lib;Bcrypt.lib;Cfgmgr32.lib;Advapi32.lib;Ole32.lib;Shell32.lib;User32.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Shcore.lib;Gdi32.lib;Bcrypt.lib;Cfgmgr32.lib;Setupapi.lib;Advapi32.lib;Ole32.lib;Shell32.lib;User32.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="SlotObservation.cpp" />
     <ClCompile Include="IdentityProperties.cpp" />
     <ClCompile Include="AudioStatus.cpp" />
     <ClCompile Include="DeviceState.cpp" />

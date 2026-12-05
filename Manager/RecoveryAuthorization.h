@@ -87,15 +87,27 @@ struct Receipt
     unsigned long long last{};
     std::wstring endpoint, stable, container, parent, physical, hardware, interfaceId, unique, serial, history;
 };
+inline DeviceIdentity receiptIdentity(const Receipt& receipt, const std::wstring& guid)
+{
+    return {guid, receipt.stable, receipt.container, receipt.parent, receipt.physical,
+        receipt.hardware, receipt.interfaceId, receipt.unique, receipt.serial};
+}
+
+inline bool sameScope(const Receipt& receipt, const Receipt& observed, const std::wstring& guid)
+{
+    return receipt.mask == observed.mask && receipt.endpoint == observed.endpoint && receipt.sid == observed.sid &&
+        receipt.history.size() == 64 && receipt.history == observed.history &&
+        matchIdentity(true, true, receiptIdentity(receipt, guid), receiptIdentity(observed, guid)) == IdentityMatch::exact;
+}
+
 inline bool bound(const Receipt& receipt, unsigned mask, const std::wstring& endpoint,
     const std::wstring& guid, const DeviceIdentity& live)
 {
-    const DeviceIdentity saved{guid, receipt.stable, receipt.container, receipt.parent, receipt.physical,
-        receipt.hardware, receipt.interfaceId, receipt.unique, receipt.serial};
     return receipt.mask == mask && receipt.endpoint == endpoint && receipt.sid == recoveryUserSid() &&
         receipt.history.size() == 64 && historyDigest(guid) == receipt.history &&
-        matchIdentity(true, true, saved, live) == IdentityMatch::exact;
+        matchIdentity(true, true, receiptIdentity(receipt, guid), live) == IdentityMatch::exact;
 }
+
 inline unsigned long long utcSeconds()
 {
     FILETIME now{};

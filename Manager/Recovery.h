@@ -21,6 +21,7 @@ struct Target
         (!transaction.empty() && transaction != L"offered"); }
     bool selected() const { return !pendingRegistration() &&
         (intent == RegistrationIntent::registered || intent == RegistrationIntent::legacy); }
+    bool canOfferApproval() const { return intent == RegistrationIntent::registered && transaction.empty(); }
     bool operator==(const Target& other) const { return direction == other.direction && id == other.id; }
 };
 constexpr size_t TargetLimit = 64;

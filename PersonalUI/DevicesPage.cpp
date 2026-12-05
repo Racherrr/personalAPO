@@ -433,13 +433,16 @@ void Window::openBatchDevices(const QString& selected)
             row->addWidget(enabled, 1);
             auto* mode = new QComboBox;
             mode->addItems({u"기존 / 원본 기본 모드"_s, "LFX/GFX", "SFX/MFX", "SFX/EFX"});
+            if (installed) mode->addItem(u"복구 기록 확인"_s);
             auto* planned = new QLabel;
-            const auto updatePlanned = [planned, enabled, installed] {
-                planned->setText(enabled->isChecked() == installed ? u"유지"_s :
+            const auto updatePlanned = [planned, enabled, mode, installed] {
+                planned->setText(enabled->isChecked() && mode->currentIndex() == 4 ? u"복구 기록 확인 예정"_s :
+                    enabled->isChecked() == installed ? u"유지"_s :
                     enabled->isChecked() ? u"등록 예정"_s : u"해제 예정"_s);
             };
             updatePlanned();
             connect(enabled, &QCheckBox::toggled, planned, updatePlanned);
+            connect(mode, &QComboBox::currentIndexChanged, planned, updatePlanned);
             row->addWidget(planned);
             mode->setAccessibleName(u"%1 설치 모드"_s.arg(deviceName(endpoint)));
             mode->setVisible(false);
@@ -483,7 +486,7 @@ void Window::openBatchDevices(const QString& selected)
         if (!row.enabled->isEnabled() || (row.installed == requested && !mode)) continue;
         operations.append(QStringLiteral("%1,%2,%3,%4,%5")
             .arg(row.device.key.left(1), row.device.guid, row.installed ? "1" : "0", requested ? "1" : "0",
-                mode ? QString::number(mode - 1) : QStringLiteral("k")));
+                mode == 4 ? QStringLiteral("v") : mode ? QString::number(mode - 1) : QStringLiteral("k")));
     }
     if (!operations.isEmpty()) openDeviceSelector({}, false, operations.join(';'));
     else statusBar()->showMessage(u"변경할 장치 등록이 없습니다."_s, 4000);

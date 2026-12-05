@@ -171,7 +171,7 @@ void Manager::offerApproval()
     const Target target = *scheduled_;
     scheduled_.reset();
     auto it = std::find(targets_.begin(), targets_.end(), target);
-    if (it == targets_.end() || it->intent != RegistrationIntent::registered || !it->transaction.empty()) return;
+    if (it == targets_.end() || !it->canOfferApproval()) return;
     auto next = targets_;
     next[static_cast<size_t>(it - targets_.begin())].transaction = L"offered";
     if (!settings_.save(next, autoEnabled_)) { log(L"Could not persist recovery prompt suppression"); return; }
@@ -206,47 +206,36 @@ void Manager::startRepair(const manager::Target& target, bool approval)
         return;
     }
     if (!window_) return;
+    if (const auto* reason = previewSlotRepair(notifications_.enumerator(), target))
+    {
+        repairMessage(reason);
+        return;
+    }
 
-    wchar_t executable[32768]{};
-    const auto length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
     const auto sid = recoveryUserSid();
-    if (!length || length >= ARRAYSIZE(executable) || sid.empty() ||
-        target.id.find_first_of(L"\"\\") != std::wstring::npos)
+    const auto directory = authorization::bin();
+    const auto protectedPath = directory / L"PersonalApoRecovery.exe";
+    if (sid.empty() || directory.empty() || !authorization::protectedObject(protectedPath))
     {
-        repairMessage(L"복구 Helper 실행 경로나 요청을 확인할 수 없습니다.");
+        repairMessage(L"복구 Helper 보호 경로 또는 사용자 계정을 확인할 수 없습니다.");
         return;
     }
-    wchar_t programFiles[32768]{};
-    DWORD pathSize = sizeof(programFiles);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
-            L"ProgramFilesDir", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
-            nullptr, programFiles, &pathSize) != ERROR_SUCCESS)
+    const auto receiptPath = authorization::receiptPath(directory, target.identity.guid,
+        target.direction == Direction::input);
+    authorization::Receipt receipt;
+    const auto* live = identityFor(target.id);
+    if (!authorization::recoveryUnblocked(directory) || !live || !authorization::load(receiptPath, receipt) ||
+        !authorization::bound(receipt, target.observedSlots, target.id, target.identity.guid, *live) ||
+        !authorization::available(receipt))
     {
-        repairMessage(L"Program Files 경로를 확인할 수 없습니다.");
+        repairMessage(L"보호된 복구 기록, 설치 상태 또는 재시도 한도를 확인하세요.");
         return;
-    }
-    auto protectedPath = std::filesystem::path(programFiles);
-    for (const auto* component : {L"personalAPO-Dev", L"bin", L"PersonalApoRecovery.exe"})
-    {
-        protectedPath /= component;
-        const auto attributes = GetFileAttributesW(protectedPath.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES || attributes & FILE_ATTRIBUTE_REPARSE_POINT)
-        {
-            repairMessage(L"승인된 보호 경로에 복구 Helper를 배치하십시오.");
-            return;
-        }
     }
     const auto path = protectedPath.wstring();
-    const auto directory = authorization::bin();
-    if (directory.empty() || !authorization::protectedObject(path) || directory != protectedPath.parent_path())
-    {
-        repairMessage(L"복구 Helper 보호 권한을 확인할 수 없습니다.");
-        return;
-    }
-    const auto workingDirectory = protectedPath.parent_path().wstring();
+    const auto workingDirectory = directory.wstring();
     const auto args = std::wstring(approval ? L"approve-r1 " : L"restore-slots ") +
-        (target.direction == Direction::input ? L"input " : L"output ") + L"\"" + target.id +
-        L"\" " + sid;
+        (target.direction == Direction::input ? L"input " : L"output ") + quoteRecoveryArgument(target.id) +
+        L" " + sid;
     SHELLEXECUTEINFOW launch{};
     launch.cbSize = sizeof(launch);
     launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
@@ -258,7 +247,13 @@ void Manager::startRepair(const manager::Target& target, bool approval)
     launch.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&launch) || !launch.hProcess)
     {
-        repairMessage(GetLastError() == ERROR_CANCELLED ? L"관리자 승인 취소" : L"복구 Helper 실행 실패");
+        const bool cancelled = GetLastError() == ERROR_CANCELLED;
+        if (approval && cancelled)
+        {
+            log(L"자동 복구 관리자 승인 취소");
+            publishStatus();
+        }
+        else repairMessage(cancelled ? L"관리자 승인 취소" : L"복구 Helper 실행 실패");
         return;
     }
     if (!window_)
@@ -326,6 +321,12 @@ void Manager::finishRepair()
         default: break;
         }
     }
+    if (approval && gotResult && code == static_cast<DWORD>(RepairResult::cancelled))
+    {
+        log(L"자동 복구 요청 취소");
+        refreshStatus({});
+        return;
+    }
     refreshStatus({});
     repairMessage(message);
 }
@@ -348,22 +349,22 @@ std::wstring Manager::autoStatus(const manager::Target& target, manager::Decisio
     if (decision.state != DryRunState::candidate) return {};
     if (decision.faults != SlotMissing) return L"보류 · 설정 파일 문제";
     if (!knownMode(target.observedSlots, target.direction == Direction::input))
-        return L"보류 · 이전 설치 모드 확인 불가";
+        return slotMode(target.observedSlots, target.direction == Direction::input) == SlotMode::captureSfxManual ?
+            L"입력 SFX (FX 5) · 수동 관리" : L"보류 · 이전 설치 모드 확인 불가";
     if (!emptySlots) return L"R2 · 기존 슬롯 또는 조회 불가. 장치 관리에서 확인";
     if (recoveryProcess_) return L"대기 · 수동 복구 진행 중";
 
     if (autoRecovery_.stopped()) return L"중단 · 원상복구 실패";
-    if (!target.transaction.empty()) return L"승인 요청 처리됨 · 같은 이상에 대한 재요청 보류";
+    if (!target.canOfferApproval()) return L"승인 요청 처리됨 · 같은 이상에 대한 재요청 보류";
     const auto reason = previewSlotRepair(notifications_.enumerator(), target);
     if (reason) return std::wstring(L"수동 확인 필요 · ") + reason;
     const auto dir = authorization::bin();
     if (!authorization::recoveryUnblocked(dir)) return L"복구 차단 · 보호된 설치 또는 이전 작업 상태 확인 필요";
     const auto path = authorization::receiptPath(dir, target.identity.guid, target.direction == Direction::input);
     authorization::Receipt record;
-    Microsoft::WRL::ComPtr<IMMDevice> device;
-    if (dir.empty() || !authorization::protectedObject(dir / L"PersonalApoRecovery.exe") || !authorization::load(path, record) ||
-        !notifications_.enumerator() || FAILED(notifications_.enumerator()->GetDevice(target.id.c_str(), device.GetAddressOf())) ||
-        !authorization::bound(record, target.observedSlots, target.id, target.identity.guid, readIdentity(device.Get())))
+    const auto* live = identityFor(target.id);
+    if (!live || !authorization::protectedObject(dir / L"PersonalApoRecovery.exe") || !authorization::load(path, record) ||
+        !authorization::bound(record, target.observedSlots, target.id, target.identity.guid, *live))
         return L"수동 확인 필요 · 보호된 Helper 또는 관리자 등록 기록 불일치";
     if (!authorization::available(record))
     {
@@ -397,6 +398,8 @@ const DeviceIdentity* Manager::identityFor(const std::wstring& id)
 void Manager::updateRecovery(manager::AudioStatus& snapshot)
 {
     using namespace manager;
+    // Healthy, uniquely matched endpoints may supplement local records only.
+    std::vector<Target> enrichedTargets;
     assessments_.erase(std::remove_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
         return std::find(targets_.begin(), targets_.end(), entry.target) == targets_.end();
     }), assessments_.end());
@@ -434,6 +437,16 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
             identityConflict = !live || matchIdentity(true, true, target.identity, *live) != IdentityMatch::exact;
         }
         const auto slot = active && !identityConflict ? device->apoBinding : Presence::unknown;
+        if (slot == Presence::found && list.complete && target.selected() && device->identity &&
+            std::count_if(list.active.begin(), list.active.end(), [&](const auto& item) {
+                return item.guid == device->guid;
+            }) == 1)
+        {
+            auto supplemented = target;
+            bool enriched = false;
+            if (rememberIdentity(supplemented.identity, *device->identity, &enriched) && enriched)
+                enrichedTargets.push_back(std::move(supplemented));
+        }
         const bool intended = target.selected();
         const auto decision = assessment->check.observe(assessRecovery(intended, connection,
             snapshot.registration, slot, snapshot.config), now);
@@ -442,6 +455,13 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
             device->observedSlots != target.observedSlots;
         const auto line = std::wstring(directionLabel(target.direction)) + L" " + name + L": " + (changedMode ? L"R2 · 설치 모드 또는 슬롯 변경. 장치 관리에서 확인" : describeDecision(decision));
         status_ += L"\n  " + line;
+        if (slot == Presence::found && target.direction == Direction::input)
+        {
+            const auto mode = slotMode(device->observedSlots, true);
+            if (mode == SlotMode::captureSfxManual) status_ += L" · 입력 SFX (FX 5) 등록 확인 / 수동 관리";
+            else if (mode == SlotMode::unsupported || mode == SlotMode::unspecified)
+                status_ += L" · 입력 슬롯 조합 확인 필요 / 수동 관리";
+        }
         if (identityConflict) status_ += L" · 장치 식별 불일치 또는 조회 실패";
         if (target.pendingRegistration()) status_ += L" · 등록 작업 결과 재확인 필요";
         if (target.intent == RegistrationIntent::unregistered) status_ += L" · 사용자 등록 해제";
@@ -501,6 +521,14 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
 
         const auto delay = assessment->check.remainingMs(now);
         if (delay && (!nextDelay || delay < nextDelay)) nextDelay = delay;
+    }
+    if (!enrichedTargets.empty())
+    {
+        auto next = targets_;
+        for (const auto& enriched : enrichedTargets)
+            std::find(next.begin(), next.end(), enriched)->identity = enriched.identity;
+        if (settings_.save(next, autoEnabled_)) targets_ = std::move(next);
+        else status_ += L"\n  장치 식별 보완 정보 저장 실패";
     }
     if (!targets_.empty()) status_ += L"\n  목록에 없는 장치는 판단 제외";
     KillTimer(window_, RecoveryTimer);
