@@ -2,6 +2,7 @@
 #include "RecoveryAuthorization.h"
 #include "IdentityProperties.h"
 #include "SlotRepair.h"
+#include "Reconstruction.h"
 #include <shellapi.h>
 #include <algorithm>
 #include <filesystem>
@@ -127,21 +128,22 @@ void Manager::showRecoveryMenu(POINT point)
 {
     using namespace manager;
     if (recoveryProcess_) return;
-    std::vector<Target> candidates;
+    std::vector<std::pair<Target, bool>> candidates;
     const HMENU menu = CreatePopupMenu();
     if (!menu) return;
     for (const auto& entry : assessments_)
     {
-        if (!entry.shown || entry.shown->state != DryRunState::candidate) continue;
+        const bool reconstruct = entry.reconstruction != ReconstructionCase::none;
+        if (!reconstruct && (!entry.shown || entry.shown->state != DryRunState::candidate)) continue;
         const auto& records = devicesFor(latest_, entry.target.direction).active;
         const auto endpoint = std::find_if(records.begin(), records.end(), [&](const auto& device) {
             return device.id == entry.target.id;
         });
         const auto caption = std::wstring(directionLabel(entry.target.direction)) + L" " +
             (endpoint == records.end() || endpoint->name.empty() ? entry.target.id : endpoint->name) +
-            L" · " + describeDecision(*entry.shown);
+            L" · " + (reconstruct ? L"등록 재구성 미리보기" : describeDecision(*entry.shown));
         if (AppendMenuW(menu, MF_STRING, FirstRecoveryCommand + candidates.size(), caption.c_str()))
-            candidates.push_back(entry.target);
+            candidates.emplace_back(entry.target, reconstruct);
     }
     if (candidates.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"확인된 복구 후보 없음");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -153,7 +155,10 @@ void Manager::showRecoveryMenu(POINT point)
     if (!window_) return;
     PostMessageW(window_, WM_NULL, 0, 0);
     if (command >= FirstRecoveryCommand && command - FirstRecoveryCommand < candidates.size())
-        startRepair(candidates[command - FirstRecoveryCommand]);
+    {
+        const auto& candidate = candidates[command - FirstRecoveryCommand];
+        startRepair(candidate.first, false, candidate.second);
+    }
     else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
         toggleTarget(choices[command - FirstTargetCommand]);
 }
@@ -182,15 +187,15 @@ void Manager::offerApproval()
     if (!recoveryProcess_ && window_) PostMessageW(window_, RegistryWatcher::message, 0, 0);
 }
 
-void Manager::startRepair(const manager::Target& target, bool approval)
+void Manager::startRepair(const manager::Target& target, bool approval, bool reconstruct)
 {
     using namespace manager;
     if (recoveryProcess_) return;
     const auto assessment = std::find_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
         return entry.target == target;
     });
-    if (assessment == assessments_.end() || !assessment->shown ||
-        assessment->shown->state != DryRunState::candidate || assessment->shown->faults != SlotMissing)
+    if (!reconstruct && (assessment == assessments_.end() || !assessment->shown ||
+        assessment->shown->state != DryRunState::candidate || assessment->shown->faults != SlotMissing))
     {
         repairMessage(L"슬롯만 누락된 복구 후보가 아닙니다. 설정 파일과 최근 상태를 확인하십시오.");
         return;
@@ -200,17 +205,23 @@ void Manager::startRepair(const manager::Target& target, bool approval)
         repairMessage(L"장치 관리에서 장치 등록과 보호된 복구 기록을 먼저 확인하세요.");
         return;
     }
-    if (!knownMode(target.observedSlots, target.direction == Direction::input))
+    if (reconstruct && !reconstructableMode(target.direction, target.observedSlots))
+    {
+        repairMessage(L"수동 관리 필요 · 확인된 Render SFX/MFX 또는 SFX/EFX 구성이 아닙니다.");
+        return;
+    }
+    if (!reconstruct && !knownMode(target.observedSlots, target.direction == Direction::input))
     {
         repairMessage(L"이전에 확인한 설치 모드가 없어 복구를 중단했습니다.");
         return;
     }
     if (!window_) return;
-    if (const auto* reason = previewSlotRepair(notifications_.enumerator(), target))
-    {
-        repairMessage(reason);
-        return;
-    }
+    if (!reconstruct)
+        if (const auto* reason = previewSlotRepair(notifications_.enumerator(), target))
+        {
+            repairMessage(reason);
+            return;
+        }
 
     const auto sid = recoveryUserSid();
     const auto directory = authorization::bin();
@@ -223,19 +234,37 @@ void Manager::startRepair(const manager::Target& target, bool approval)
     const auto receiptPath = authorization::receiptPath(directory, target.identity.guid,
         target.direction == Direction::input);
     authorization::Receipt receipt;
-    const auto* live = identityFor(target.id);
-    if (!authorization::recoveryUnblocked(directory) || !live || !authorization::load(receiptPath, receipt) ||
-        !authorization::bound(receipt, target.observedSlots, target.id, target.identity.guid, *live) ||
+    if (!authorization::recoveryUnblocked(directory) || !authorization::load(receiptPath, receipt) ||
         !authorization::available(receipt))
     {
-        repairMessage(L"보호된 복구 기록, 설치 상태 또는 재시도 한도를 확인하세요.");
+        repairMessage(L"수동 관리 필요 · 보호된 복구 기록, 설치 상태 또는 재시도 한도를 확인하세요.");
         return;
+    }
+    std::wstring token;
+    if (reconstruct)
+    {
+        std::wstring reason;
+        const auto plan = planReconstruction(notifications_.enumerator(), target, receipt, reason);
+        if (!plan) { repairMessage(reason.c_str()); return; }
+        const auto preview = plan->summary + L"\n\n관리자 확인 단계로 진행할까요?";
+        if (MessageBoxW(window_, preview.c_str(), L"등록 재구성 미리보기", MB_YESNO | MB_DEFBUTTON2 |
+                MB_ICONINFORMATION) != IDYES || !window_ || closing_ || recoveryProcess_ || launching_) return;
+        token = L" " + plan->token();
+    }
+    else
+    {
+        const auto* live = identityFor(target.id);
+        if (!live || !authorization::bound(receipt, target.observedSlots, target.id, target.identity.guid, *live))
+        {
+            repairMessage(L"보호된 복구 기록과 장치 설치 상태가 일치하지 않습니다.");
+            return;
+        }
     }
     const auto path = protectedPath.wstring();
     const auto workingDirectory = directory.wstring();
-    const auto args = std::wstring(approval ? L"approve-r1 " : L"restore-slots ") +
+    const auto args = std::wstring(reconstruct ? L"reconstruct-r2 " : approval ? L"approve-r1 " : L"restore-slots ") +
         (target.direction == Direction::input ? L"input " : L"output ") + quoteRecoveryArgument(target.id) +
-        L" " + sid;
+        L" " + sid + token;
     SHELLEXECUTEINFOW launch{};
     launch.cbSize = sizeof(launch);
     launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
@@ -316,6 +345,7 @@ void Manager::finishRepair()
         case RepairResult::prerequisites: message = L"APO 전역 등록, 설정 파일 또는 장치 설치 기록을 확인할 수 없습니다."; break;
         case RepairResult::unclearMode: message = L"이전 설치 모드를 확인할 수 없습니다."; break;
         case RepairResult::conflictingSlot: message = L"슬롯 충돌, 처리 모드 또는 쓰기 권한 문제로 복구를 시작하지 못했습니다."; break;
+        case RepairResult::planChanged: message = L"등록 상태 또는 설치 기록이 바뀌었습니다. 미리보기에서 다시 확인하세요."; break;
         case RepairResult::rolledBack: message = L"복구 실패. 변경 대상 슬롯을 원상복구했습니다."; break;
         case RepairResult::rollbackFailed: autoRecovery_.stop(); message = L"복구 실패. 슬롯 원상복구를 확인할 수 없습니다."; break;
         default: break;
@@ -412,6 +442,7 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
     else if (targets_.empty()) status_ += L"\n  지정된 대상 없음 (모든 장치 판단 제외)";
     const auto now = GetTickCount64();
     unsigned nextDelay = 0;
+    std::optional<std::filesystem::path> protectedBin;
     for (auto& target : targets_)
     {
         auto assessment = std::find_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
@@ -437,10 +468,12 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
             identityConflict = !live || matchIdentity(true, true, target.identity, *live) != IdentityMatch::exact;
         }
         const auto slot = active && !identityConflict ? device->apoBinding : Presence::unknown;
-        if (slot == Presence::found && list.complete && target.selected() && device->identity &&
+        const bool sameActiveIdentity = list.complete && active && !identityConflict &&
+            !target.identity.guid.empty() && device->guid == target.identity.guid &&
             std::count_if(list.active.begin(), list.active.end(), [&](const auto& item) {
-                return item.guid == device->guid;
-            }) == 1)
+                return item.id == target.id || item.guid == device->guid;
+            }) == 1;
+        if (slot == Presence::found && sameActiveIdentity && target.selected() && device->identity)
         {
             auto supplemented = target;
             bool enriched = false;
@@ -451,9 +484,23 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
         const auto decision = assessment->check.observe(assessRecovery(intended, connection,
             snapshot.registration, slot, snapshot.config), now);
         const std::wstring name = active && !device->name.empty() ? device->name : target.id;
-        const bool changedMode = decision.state == DryRunState::registered && target.observedSlots &&
-            device->observedSlots != target.observedSlots;
-        const auto line = std::wstring(directionLabel(target.direction)) + L" " + name + L": " + (changedMode ? L"R2 · 설치 모드 또는 슬롯 변경. 장치 관리에서 확인" : describeDecision(decision));
+        assessment->reconstruction = classifyReconstruction(target, sameActiveIdentity, slot,
+            active ? device->observedSlots : 0, active && device->emptyFxSlots);
+        if (sameActiveIdentity && target.selected() && target.intent == RegistrationIntent::registered &&
+            snapshot.registration == Registration::present && knownMode(target.observedSlots, target.direction == Direction::input))
+        {
+            if (!protectedBin) protectedBin = authorization::bin();
+            authorization::Receipt record;
+            const auto path = authorization::receiptPath(*protectedBin, target.identity.guid,
+                target.direction == Direction::input);
+            if (!device->identity || !authorization::load(path, record) ||
+                !authorization::bound(record, target.observedSlots, target.id, target.identity.guid, *device->identity))
+                assessment->reconstruction = ReconstructionCase::manual;
+        }
+        const auto line = std::wstring(directionLabel(target.direction)) + L" " + name + L": " +
+            (assessment->reconstruction == ReconstructionCase::partialModernRender ? L"등록 재구성 필요 · 미리보기에서 확인" :
+             assessment->reconstruction == ReconstructionCase::manual ? L"수동 관리 필요 · 등록 및 설치 이력 확인" :
+             describeDecision(decision));
         status_ += L"\n  " + line;
         if (slot == Presence::found && target.direction == Direction::input)
         {
@@ -510,7 +557,8 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
                 else if (candidates.count > 1) status_ += L" · R3 후보가 여러 개입니다. 자동 이전 보류";
             }
         }
-        const auto automation = autoStatus(target, decision, now, active && device->emptyFxSlots);
+        const auto automation = assessment->reconstruction == ReconstructionCase::none ?
+            autoStatus(target, decision, now, active && device->emptyFxSlots) : std::wstring{};
         if (!automation.empty())
         {
             status_ += L"\n    자동 복구: " + automation;

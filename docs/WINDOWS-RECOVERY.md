@@ -2,33 +2,44 @@
 
 기준 버전 `a516e6dc`에서 Windows 빌드와 보호 패키지 배치, EQ·프리셋, DAC 재연결, 스피커 등록·해제 및 v4 설정과 승인형 모드 유지를 확인했다. 세 장치에서 Stable ID와 Container ID를 수집했으나 부모·물리 장치·Hardware ID 등 PnP 속성은 비어 있었다. Render 두 장치의 기록과 파일 ACL을 확인했다. 이번 변경의 Windows 빌드, 상위 경로 ACL, 실제 R1 및 원상복구 검증은 대기 중이다. 실제 복구 시험은 복원 가능한 격리 환경에서 진행한다. [검증 기록](../ROADMAP.md)
 
-## 갱신
+## R2 갱신
 
-트레이에서 완전히 종료하고 일반 x64 PowerShell에서 실행한다. 패키지 경로는 새 폴더를 사용한다.
+트레이에서 완전히 종료하고 일반 x64 PowerShell에서 실행한다. 이번 변경의 대상은 Manager와 Recovery Helper다.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 git pull --ff-only origin main
 if ($LASTEXITCODE) { throw 'Git update failed' }
-foreach ($target in 'DeviceSelector','RecoveryHelper','UI') {
+foreach ($target in 'Manager','RecoveryHelper') {
     .\scripts\windows\Build-OriginalX64.ps1 -Target $target
 }
-.\scripts\windows\New-DevApoPackage.ps1 -DeviceSelectorOnly -PackageDirectory .\build-dev-selector-identity
-.\scripts\windows\New-DevApoPackage.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-identity
-.\tests\RecoveryPackage.ps1
+$package = "build-dev-helper-r2-$([guid]::NewGuid().ToString('N'))"
+.\scripts\windows\New-DevApoPackage.ps1 -RecoveryHelperOnly -PackageDirectory $package
 ```
 
-UI 빌드에 Manager가 포함된다. DSP DLL 및 Qt 런타임은 기존 보호된 개발 설치를 재사용한다. 두 매니페스트 해시를 신뢰하는 빌드 경로에서 각각 검증한다. 패키지와 검토한 Update-DevApoDeviceSelector.ps1, DevApoLifecycle.ps1을 일반 사용자가 쓸 수 없는 스테이징 폴더에 복사한다. 관리자 x64 PowerShell에서 실행한다.
+Manager만 다시 빌드하면 결과가 `x64\Release\personalAPO.exe`에 생긴다. UI와 짝을 이루는 기존 `x64\Release\personalAPO-app\personalAPO.exe`로 복사한다. 다른 앱 디렉터리에서 사용한다면 그 디렉터리의 Manager 바이너리를 갱신한다.
+
+```powershell
+Copy-Item .\x64\Release\personalAPO.exe .\x64\Release\personalAPO-app\personalAPO.exe -Force
+```
+
+패키지와 검토한 `Update-DevApoDeviceSelector.ps1`, `DevApoLifecycle.ps1`을 일반 사용자가 쓸 수 없는 스테이징 폴더에 복사하고, 신뢰하는 별도 경로에서 매니페스트 해시를 확인한다. 관리자 x64 PowerShell에서 실행한다.
 
 ```powershell
 Set-Location 'C:\staging'
-$selector = Read-Host '별도로 확인한 Selector 매니페스트 SHA-256'
-$helper = Read-Host '별도로 확인한 Helper 매니페스트 SHA-256'
-.\Update-DevApoDeviceSelector.ps1 -PackageDirectory .\build-dev-selector-identity -ManifestSha256 $selector -WhatIf
-.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-identity -ManifestSha256 $helper -WhatIf
-.\Update-DevApoDeviceSelector.ps1 -PackageDirectory .\build-dev-selector-identity -ManifestSha256 $selector
-.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory .\build-dev-helper-identity -ManifestSha256 $helper
+$package = Read-Host '보호 스테이징에 복사한 R2 패키지 폴더'
+$hash = Read-Host '별도로 확인한 Helper 매니페스트 SHA-256'
+.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory $package -ManifestSha256 $hash -WhatIf
+.\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory $package -ManifestSha256 $hash
 ```
+
+## R2 미리보기 및 격리 검증
+
+- 실제 등록 변경 없이 현재 장치의 FX 값과 형식, 처리 모드, 보호 기록과 기존 Child APO 이력을 확인한다. 아래의 `Get-DevApoDiagnostics.ps1 -Recovery`와 트레이의 **수동 복구** 메뉴를 사용한다. 정상 Render 마스크 20은 R2 후보가 없어야 한다. Criter CRT Capture 마스크 4는 수동 관리로 표시되어야 한다.
+- 확인된 Render SFX/MFX(12) 또는 SFX/EFX(20)에서 한 슬롯만 비어 있는 시험 이미지를 준비하고 복원 가능한 체크포인트를 확인한다. 트레이에서 **등록 재구성 미리보기**를 열어 장치와 추가될 한 값을 확인하고, 우선 미리보기에서 취소한다. 다음 시험에서 UAC를 거부하고, 별도 시험에서 UAC 통과 후 Helper 확인을 취소한다. 각 경우에 FX·이력·오디오 서비스 상태를 대조한다.
+- 승인 경로에서는 기존 값과 ACL·Child APO 이력·설정·프리셋이 유지됐는지 확인한다. 추가된 값은 화면에서 승인한 개인 APO GUID 한 개여야 한다. 서비스 재시작은 한 번 관찰하고, 실제 EQ의 청감 변화는 별도로 검증한다.
+- 격리 시험에서 승인 전후 상태가 바뀐 경우 적용이 중단되는지 확인한다. 실패와 원상복구 시 기존 FX 값의 형식·데이터를 대조한다. 결과를 확정할 수 없는 경우 `repair.blocked`가 유지되어야 한다. 레지스트리를 수동으로 지우거나 원상복구용 표시 파일을 삭제하는 방식은 사용하지 않는다.
+- 충돌한 제조사/타사 슬롯, 다중 APO, 알 수 없는 형식, 처리 모드·향상 기능 불일치, 누락·변경된 이력 또는 모호한 Capture 모드는 수동 관리한다. R2가 Device Selector의 기존 등록 상태와 같은 값을 표시하는지만 대조한다.
 
 ## 재현 및 복원
 
@@ -75,11 +86,20 @@ try {
 
 ## 유휴 자원 측정
 
+`fc99bc9` 사용자 Windows 결과다.
+
+| 회차 | 시간 (초) | CPU (ms) | Working Set 시작 / 끝 (MiB) | Private Bytes 시작 / 끝 (MiB) |
+|---|---:|---:|---:|---:|
+| 1 | 60.005 | 0 | 21.574 / 21.781 | 2.793 / 2.824 |
+| 2 | 60.018 | 0 | 21.781 / 21.895 | 2.824 / 2.887 |
+| 3 | 60.007 | 0 | 21.895 / 21.844 | 2.887 / 2.797 |
+
+
  같은 전원 구성과 연결 장치 수에서 이전 버전과 현재 버전의 60초 유휴 CPU, Working Set, Private Bytes를 비교한다. 동일한 DAC 연결·해제 횟수와 관측 시간을 기록해 이벤트 처리 구간의 CPU 시간도 비교한다. [Manager 측정 명령](WINDOWS-MANAGER.md)
 
 ## Windows 전용 테스트
 
-저장소 루트에서 **일반 권한 x64 Native Tools Developer PowerShell**로 실행한다. 첫 테스트는 HKCU의 임의 이름 휘발성 테스트 키만 생성·정리하고, 두 번째 테스트는 읽기 전용이다.
+저장소 루트에서 **일반 권한 x64 Native Tools Developer PowerShell**로 실행한다. 두 테스트는 HKCU의 임의 이름 휘발성 테스트 키만 생성·정리한다. 실제 APO 키는 건드리지 않는다.
 
 ```powershell
 $repo = (Get-Location).Path
@@ -97,4 +117,4 @@ try {
 } finally { Pop-Location }
 ```
 
-완전 자동 복구는 비활성이다. 승인형 R1을 먼저 검증하고, 이후 R2 수동 재구성과 R3 장치 이전을 개발한다. 무인 권한 위임은 주 로드맵 완료 또는 사용자 명시 요청 이후 검토한다.
+완전 자동 복구는 비활성이다. 승인형 R1 및 R2의 통합 검증과 R3 장치 이전 개발이 남아 있다. 무인 권한 위임은 주 로드맵 완료 또는 사용자 명시 요청 이후 검토한다.

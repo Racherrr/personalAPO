@@ -5,6 +5,7 @@
 #include "SlotRepair.h"
 #include "RecoveryAuthorization.h"
 #include "TargetSettings.h"
+#include "Reconstruction.h"
 
 #include <objbase.h>
 #include <ktmw32.h>
@@ -48,21 +49,24 @@ bool prerequisites()
 class RegistryRepair
 {
 public:
-    RegistryRepair(std::wstring path, IMMDevice* device, Direction direction, std::function<bool()> permitted)
-        : path_(std::move(path)), device_(device), direction_(direction), permitted_(std::move(permitted)) {}
+    RegistryRepair(std::wstring path, IMMDevice* device, Direction direction, std::function<bool()> permitted,
+        const ReconstructionPlan* plan)
+        : path_(std::move(path)), device_(device), direction_(direction), permitted_(std::move(permitted)), plan_(plan) {}
 
     bool backup(unsigned mask)
     {
         // Restore only into absent slots. The complete before-image of those values is absence.
-        key_ = transaction_.open(path_, KEY_QUERY_VALUE | KEY_SET_VALUE);
-        return key_ && compatible(key_.get(), mask) && verifySlots(key_.get(), originalSlots_);
+        key_ = transaction_.open(path_, KEY_QUERY_VALUE | KEY_SET_VALUE | (plan_ ? READ_CONTROL : 0));
+        if (plan_) history_ = transaction_.open(historyKeyPath(plan_->guid), KEY_READ);
+        return key_ && compatible(key_.get(), mask) && matches(key_.get(), history_.get(), originalSlots());
     }
     bool write(unsigned mask)
     {
         if (!eligible(device_, direction_) || !prerequisites() || !permitted_()) return false;
+        if (plan_ && !matches(key_.get(), history_.get(), originalSlots())) return false;
         for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
         {
-            if (!(mask & (1U << i))) continue;
+            if (!((mask & ~originalSlots()) & (1U << i))) continue;
             const auto guid = apoSlotGuid(i);
             if (RegSetValueExW(key_.get(), fxValueName(i).c_str(), 0, REG_SZ,
                     reinterpret_cast<const BYTE*>(guid.c_str()),
@@ -70,40 +74,62 @@ public:
         }
         return true;
     }
-    bool verify(unsigned mask) const { return verifySlots(key_.get(), mask); }
-    bool commit() const { return CommitTransaction(transaction_.handle) != FALSE; }
+    bool verify(unsigned mask) const { return matches(key_.get(), history_.get(), mask); }
+    bool commit() const
+    {
+        // Compare the staged post-image and the associated history immediately before commit.
+        return (!plan_ || verify(plan_->expected)) && CommitTransaction(transaction_.handle) != FALSE;
+    }
     bool rollback() const { return RollbackTransaction(transaction_.handle) != FALSE; }
 
-    bool verifyCommitted(unsigned mask) const
-    {
-        HKEY raw{};
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, path_.c_str(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &raw);
-        const Key key(raw, RegCloseKey);
-        return verifySlots(key.get(), mask) && prerequisites();
-    }
+    bool verifyBefore() const { return verifyLive(originalSlots()); }
+    bool verifyCommitted(unsigned mask) const { return verifyLive(mask) && prerequisites(); }
+
     bool restoreCommitted(unsigned mask) const
     {
         Transaction restore;
-        const auto key = restore.open(path_, KEY_QUERY_VALUE | KEY_SET_VALUE);
-        if (!verifySlots(key.get(), mask)) return false;
+        const auto key = restore.open(path_, KEY_QUERY_VALUE | KEY_SET_VALUE | (plan_ ? READ_CONTROL : 0));
+        const auto history = plan_ ? restore.open(historyKeyPath(plan_->guid), KEY_READ) : Key(nullptr, RegCloseKey);
+        if (!matches(key.get(), history.get(), mask)) return false;
         for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
-            if ((mask & (1U << i)) && RegDeleteValueW(key.get(), fxValueName(i).c_str()) != ERROR_SUCCESS)
-                return false;
-        return verifySlots(key.get(), originalSlots_) && CommitTransaction(restore.handle);
+            if (((mask & ~originalSlots()) & (1U << i)) &&
+                RegDeleteValueW(key.get(), fxValueName(i).c_str()) != ERROR_SUCCESS) return false;
+        return matches(key.get(), history.get(), originalSlots()) && CommitTransaction(restore.handle);
     }
 
 private:
-    const unsigned originalSlots_ = 0;
+    unsigned originalSlots() const { return plan_ ? plan_->present : 0; }
+
+    bool matches(HKEY fx, HKEY history, unsigned mask) const
+    {
+        return plan_ ? plan_->matches(fx, history, mask) : verifySlots(fx, mask);
+    }
+
+    bool verifyLive(unsigned mask) const
+    {
+        const auto open = [](const std::wstring& path, REGSAM access) {
+            HKEY raw{};
+            RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, access | KEY_WOW64_64KEY, &raw);
+            return Key(raw, RegCloseKey);
+        };
+        const auto key = open(path_, KEY_QUERY_VALUE | (plan_ ? READ_CONTROL : 0));
+        const auto history = plan_ ? open(historyKeyPath(plan_->guid), KEY_READ) : Key(nullptr, RegCloseKey);
+        return matches(key.get(), history.get(), mask);
+    }
+
     std::wstring path_;
     IMMDevice* device_;
     Direction direction_;
     std::function<bool()> permitted_;
+    const ReconstructionPlan* plan_;
     Transaction transaction_;
     Key key_{nullptr, RegCloseKey};
+    Key history_{nullptr, RegCloseKey};
 };
 
-RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMode)
+RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMode, const std::wstring& reconstructionToken)
 {
+    const bool reconstruct = !reconstructionToken.empty();
     const std::wstring directionText(directionArg);
     if (directionText != L"input" && directionText != L"output") return RepairResult::invalidRequest;
     Target requested{directionText == L"input" ? Direction::input : Direction::output, id};
@@ -177,15 +203,22 @@ RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMo
     };
     if (!authorized()) return RepairResult::prerequisites;
     if (!authorization::recoveryUnblocked(directory)) return RepairResult::rollbackFailed;
-    if (previewSlotRepair(enumerator.Get(), *selected)) return RepairResult::conflictingSlot;
+    std::optional<ReconstructionPlan> plan;
+    if (reconstruct)
+    {
+        std::wstring reason;
+        plan = planReconstruction(enumerator.Get(), *selected, receipt, reason);
+        if (!plan || plan->token() != reconstructionToken) return RepairResult::planChanged;
+    }
+    else if (previewSlotRepair(enumerator.Get(), *selected)) return RepairResult::conflictingSlot;
 
     std::wstring slots;
     for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
-        if (mask & (1U << i)) slots += L" " + std::to_wstring(FxSlots[i]);
+        if ((plan ? plan->addition() : mask) & (1U << i)) slots += L" " + std::to_wstring(FxSlots[i]);
     auto name = endpointName(device.Get());
     if (name.size() > 160) name.resize(160);
     std::replace_if(name.begin(), name.end(), [](wchar_t c) { return c < L' '; }, L' ');
-    const auto message = L"장치: " + (name.empty() ? L"(이름 확인 불가)" : name) +
+    const auto message = plan ? plan->summary + L"\n\n등록을 재구성할까요?" : L"장치: " + (name.empty() ? L"(이름 확인 불가)" : name) +
         (requested.direction == Direction::input ? L" (입력)\n" : L" (출력)\n") +
         L"Endpoint ID: " + requested.id + L"\n복구할 빈 APO 슬롯:" + slots + L"\n슬롯 복구 후 오디오 서비스를 다시 시작합니다. 재생·녹음·통화가 잠시 중단됩니다. 계속하시겠습니까?";
     if (MessageBoxW(nullptr, message.c_str(), Caption, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
@@ -203,13 +236,20 @@ RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMo
     if (current->logicalId != logicalId || current->intent != RegistrationIntent::registered ||
         (approvalMode && !currentSettings.autoEnabled()) || !authorized()) return RepairResult::notSelected;
     if (!authorization::recoveryUnblocked(directory)) return RepairResult::rollbackFailed;
-    const unsigned previousAttempts = receipt.attempts;
+    if (plan)
+    {
+        std::wstring reason;
+        const auto latest = planReconstruction(enumerator.Get(), *current, receipt, reason);
+        if (!latest || latest->token() != reconstructionToken) return RepairResult::planChanged;
+    }
+    const auto previousReceipt = receipt;
     // Crash, rollback failure, or an interrupted service restart leaves the incident blocked.
     receipt.attempts = 2;
     receipt.last = authorization::utcSeconds();
-    if (!authorization::save(receiptPath, receipt)) return RepairResult::prerequisites;
     const auto interlock = directory / L"repair.blocked";
     if (!authorization::save(interlock, receipt)) return RepairResult::prerequisites;
+    if (!authorization::save(receiptPath, receipt))
+        return DeleteFileW(interlock.c_str()) ? RepairResult::prerequisites : RepairResult::rollbackFailed;
     const auto stillPermitted = [&] {
         TargetSettings preferences;
         std::vector<Target> records;
@@ -223,13 +263,14 @@ RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMo
             it->intent == RegistrationIntent::registered &&
             authorization::bound(receipt, mask, requested.id, identity.guid, live);
     };
-    RegistryRepair repair(path + L"\\FxProperties", device.Get(), requested.direction, stillPermitted);
-    const auto result = repairSlots(repair, mask);
+    RegistryRepair repair(path + L"\\FxProperties", device.Get(), requested.direction, stillPermitted, plan ? &*plan : nullptr);
+    const auto result = plan ? reconstructSlots(repair, mask) : repairSlots(repair, mask);
     if (result != RepairResult::success)
     {
-        if (result == RepairResult::rolledBack)
+        if (result == RepairResult::rolledBack || (plan && result == RepairResult::conflictingSlot))
         {
-            receipt.attempts = previousAttempts + 1;
+            if (result == RepairResult::rolledBack) receipt.attempts = previousReceipt.attempts + 1;
+            else receipt = previousReceipt;
             if (!authorization::save(receiptPath, receipt)) return RepairResult::rollbackFailed;
         }
         if (result != RepairResult::rollbackFailed && !DeleteFileW(interlock.c_str())) return RepairResult::rollbackFailed;
@@ -252,14 +293,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
     int count{};
     const std::unique_ptr<LPWSTR, decltype(&LocalFree)> args(CommandLineToArgvW(GetCommandLineW(), &count), LocalFree);
-    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) || !args || count != 5 || (std::wstring(args.get()[1]) != L"restore-slots" &&
-        std::wstring(args.get()[1]) != L"approve-r1"))
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) || !args || count < 5 || count > 6)
+        return static_cast<int>(RepairResult::invalidRequest);
+    const std::wstring command(args.get()[1]);
+    const bool reconstruct = command == L"reconstruct-r2";
+    if (reconstruct ? count != 6 || std::wstring(args.get()[2]) != L"output" :
+        count != 5 || (command != L"restore-slots" && command != L"approve-r1"))
+        return static_cast<int>(RepairResult::invalidRequest);
+    const std::wstring token = reconstruct ? args.get()[5] : L"";
+    if (reconstruct && (token.size() < 132 || token.size() > 134 ||
+        token.find_first_not_of(L"0123456789abcdef-") != std::wstring::npos))
         return static_cast<int>(RepairResult::invalidRequest);
     const auto sid = recoveryUserSid();
     if (sid.empty() || sid != args.get()[4]) return static_cast<int>(RepairResult::notSelected);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
         return static_cast<int>(RepairResult::prerequisites);
-    const auto result = run(args.get()[2], args.get()[3], std::wstring(args.get()[1]) == L"approve-r1");
+    const auto result = run(args.get()[2], args.get()[3], command == L"approve-r1", token);
     CoUninitialize();
     return static_cast<int>(result);
 }

@@ -8,6 +8,7 @@
 #include "EditorProcess.h"
 #include "Tray.h"
 #include "RegistryWatcher.h"
+#include "ReconstructionRules.h"
 
 #include <deque>
 #include <optional>
@@ -22,6 +23,7 @@ struct TargetAssessment
     manager::RecoveryCheck check;
     std::optional<manager::Decision> shown;
     std::wstring autoStatus;
+    ReconstructionCase reconstruction{ReconstructionCase::none};
 };
 
 class Manager
@@ -56,7 +58,7 @@ private:
 
     static constexpr UINT ApprovalMessage = WM_APP + 9;
     void offerApproval();
-    void startRepair(const manager::Target& target, bool approval = false);
+    void startRepair(const manager::Target& target, bool approval = false, bool reconstruct = false);
     bool launching_{};
     std::optional<Target> scheduled_, activeApproval_;
 

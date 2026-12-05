@@ -43,6 +43,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Reconstruction.cpp" />
     <ClCompile Include="SlotObservation.cpp" />
     <ClCompile Include="IdentityProperties.cpp" />
     <ClCompile Include="AudioStatus.cpp" />

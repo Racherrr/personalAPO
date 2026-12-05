@@ -263,12 +263,16 @@
 - [x] 복구 선택지 3개 표시, 기본 꺼짐, 승인형 설정 유지 및 완전 자동 복구 비활성 확인.
 - [x] 별도 재시작 확인 없이 스피커 해제 시 EQ 소실, 재등록 시 재부팅 없이 복귀, 완전 종료·재실행 후 등록 유지 확인.
 - [x] v4 이전 및 시험 장치 3대의 논리 ID·Endpoint ID·GUID·Stable ID·Container ID 수집. Render 2대에서 보호된 기록 생성 및 파일 ACL 확인. 소유자는 Administrators, SYSTEM과 Administrators는 모든 권한, Users는 읽기와 동기화 권한.
-- [ ] 시험 장치 3대의 PnP 속성이 비어 있던 문제를 새 진단과 연결 어댑터 탐색으로 재확인. Capture의 기존 `00`과 실제 슬롯·처리 모드도 대조한다.
-- [ ] Windows에서 보호된 기록 갱신, 승인·취소와 다시 묻지 않는 동작 확인.
-- [ ] 격리 Windows에서 실제 R1 복구·원상복구, 입력 복구 및 오디오 서비스 전이 검증.
-- [ ] R2 대화형 등록 재구성.
+- [x] `a516e6dc`의 Windows 사용자 회귀 10개 항목 통과. EQ 편집·전원·프리셋·별칭·DAC 재연결·등록/해제·재시작 후 유지 포함.
+- [x] `fc99bc9` Windows x64 빌드 및 보호 실행 파일 배치. 패키지 범위·매니페스트·변조 차단·읽기 전용 미리보기와 RegistryWatcher·RecoveryAuthorization 테스트 통과.
+- [x] 기존 논리 ID·Endpoint ID·GUID·Stable ID·Container ID 유지. 물리 ID·Hardware ID·인터페이스 함수 및 가능한 USB 인스턴스 접미사 수집. Render 기록 보완 및 설치 디렉터리·소유권 표식·실행 파일·의존성·기록 ACL 점검 통과.
+- [x] 시험 장치 세 대 모두 Endpoint InstanceId는 VT_EMPTY, SetupAPI 오류는 3758096933. DeviceTopology와 Configuration Manager 보조 경로로 물리 ID 확인. 즉시 부모 ID는 보조 경로에서 제공되지 않음.
+- [x] Realtek과 GO link Max의 Render 마스크 20은 R1 지원 유형. Criter CRT의 Capture 마스크 4는 슬롯 5 수동 관리 유형. 세 장치 모두 설치 이력 버전 2 확인.
+- [x] Manager 60초 유휴 실기 3회 측정. [측정값](docs/WINDOWS-RECOVERY.md#유휴-자원-측정)
+- [x] R2 대화형 등록 재구성 구현. 살아 있는 Render SFX/MFX·SFX/EFX 조합에서 한 슬롯이 빈 경우만 지원.
+- [ ] 격리 Windows에서 R1 실제 복구·취소·원상복구, 기록만 갱신할 때 음향 연속성, Capture 실제 DSP, R2 실제 재구성·취소·원상복구 및 서비스 전이 검증.
 - [ ] R3 대화형 Endpoint 이전.
-- [ ] 승인형 복구의 상위 경로·계정·세션 경계, 장치 호환성, 유휴 CPU·메모리 및 이벤트 비용 검증.
+- [ ] 승인형 복구의 파일시스템 변조 저항성, 장시간 메모리, 장치 이벤트 처리 비용, 다중 세션과 하드웨어 호환성 검증.
 
 이후 기존 프로젝트 로드맵을 계속 진행한다. 무인 복구는 주 로드맵 완료 또는 사용자 명시 요청 이후 최하위 순위에서 재검토한다.
 

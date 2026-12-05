@@ -28,9 +28,13 @@ if ($config -and (Test-Path -LiteralPath $config -PathType Leaf)) {
 $fx = Get-Item -LiteralPath "$endpoint\FxProperties" -ErrorAction SilentlyContinue
 if ($fx) {
     $effects = [ordered]@{}
+    $names = @($fx.GetValueNames())
     $prefix = '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}'
     foreach ($slot in 1,2,5,6,7,13,14,15) {
-        $effects["FX slot $slot"] = $fx.GetValue("$prefix,$slot") -join ', '
+        $valueName = "$prefix,$slot"
+        $effects["FX slot $slot"] = if ($names -contains $valueName) {
+            "$($fx.GetValueKind($valueName)): $($fx.GetValue($valueName) -join ', ')"
+        } else { '(absent)' }
     }
     $prefix = '{d3993a3f-99c2-4402-b5ec-a92a0367664b}'
     foreach ($mode in 5,6,7) { $effects["Processing modes $mode"] = $fx.GetValue("$prefix,$mode") -join ', ' }
@@ -91,6 +95,15 @@ if ($Recovery) {
     } catch { Write-Warning "Protected receipt unavailable: $($_.Exception.Message)" }
     $history = Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\EqualizerAPO\Child APOs\' + $guid) -ErrorAction SilentlyContinue
     Write-Output "Upstream install history version: $($history.Version)"
+    if ($history) {
+        [pscustomobject]@{ PreMixChild = $history.PreMixChild; PostMixChild = $history.PostMixChild
+            AllowSilentBufferModification = $history.AllowSilentBufferModification
+            DisableAutomaticAdjustment = $history.DisableAutomaticAdjustment } | Format-List
+        foreach ($slot in 1,2,5,6,7) {
+            $value = $history.PSObject.Properties["{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},$slot"]
+            if ($value) { Write-Output "Recorded previous FX slot ${slot}: $($value.Value)" }
+        }
+    }
 }
 
 $logs = @(
