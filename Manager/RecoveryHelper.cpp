@@ -6,6 +6,7 @@
 #include "RecoveryAuthorization.h"
 #include "TargetSettings.h"
 #include "Reconstruction.h"
+#include "MigrationJournal.h"
 
 #include <objbase.h>
 #include <ktmw32.h>
@@ -136,7 +137,7 @@ RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMo
     if (requested.id.empty() || requested.id.size() > EndpointIdLimit) return RepairResult::invalidRequest;
 
     DevLifecycleLock operation;
-    if (!operation) return RepairResult::busy;
+    if (!operation || migrationPending()) return RepairResult::busy;
 
     TargetSettings settings;
     std::vector<Target> targets;

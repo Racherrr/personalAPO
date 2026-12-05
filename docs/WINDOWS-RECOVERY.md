@@ -2,36 +2,42 @@
 
 기준 버전 `a516e6dc`에서 Windows 빌드와 보호 패키지 배치, EQ·프리셋, DAC 재연결, 스피커 등록·해제 및 v4 설정과 승인형 모드 유지를 확인했다. 세 장치에서 Stable ID와 Container ID를 수집했으나 부모·물리 장치·Hardware ID 등 PnP 속성은 비어 있었다. Render 두 장치의 기록과 파일 ACL을 확인했다. 이번 변경의 Windows 빌드, 상위 경로 ACL, 실제 R1 및 원상복구 검증은 대기 중이다. 실제 복구 시험은 복원 가능한 격리 환경에서 진행한다. [검증 기록](../ROADMAP.md)
 
-## R2 갱신
+## 통합 갱신
 
-트레이에서 완전히 종료하고 일반 x64 PowerShell에서 실행한다. 이번 변경의 대상은 Manager와 Recovery Helper다.
+트레이에서 Manager와 편집기를 완전히 종료하고 일반 x64 PowerShell에서 실행한다. UI 대상에 Manager 빌드와 앱 폴더 배치가 포함된다. 기존 보호된 Device Selector와 DSP DLL을 사용한다.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 git pull --ff-only origin main
 if ($LASTEXITCODE) { throw 'Git update failed' }
-foreach ($target in 'Manager','RecoveryHelper') {
+foreach ($target in 'UI','RecoveryHelper') {
     .\scripts\windows\Build-OriginalX64.ps1 -Target $target
 }
-$package = "build-dev-helper-r2-$([guid]::NewGuid().ToString('N'))"
+$package = "build-dev-helper-recovery-$([guid]::NewGuid().ToString('N'))"
 .\scripts\windows\New-DevApoPackage.ps1 -RecoveryHelperOnly -PackageDirectory $package
-```
-
-Manager만 다시 빌드하면 결과가 `x64\Release\personalAPO.exe`에 생긴다. UI와 짝을 이루는 기존 `x64\Release\personalAPO-app\personalAPO.exe`로 복사한다. 다른 앱 디렉터리에서 사용한다면 그 디렉터리의 Manager 바이너리를 갱신한다.
-
-```powershell
-Copy-Item .\x64\Release\personalAPO.exe .\x64\Release\personalAPO-app\personalAPO.exe -Force
 ```
 
 패키지와 검토한 `Update-DevApoDeviceSelector.ps1`, `DevApoLifecycle.ps1`을 일반 사용자가 쓸 수 없는 스테이징 폴더에 복사하고, 신뢰하는 별도 경로에서 매니페스트 해시를 확인한다. 관리자 x64 PowerShell에서 실행한다.
 
 ```powershell
 Set-Location 'C:\staging'
-$package = Read-Host '보호 스테이징에 복사한 R2 패키지 폴더'
+$package = Read-Host '보호 스테이징에 복사한 Helper 패키지 폴더'
 $hash = Read-Host '별도로 확인한 Helper 매니페스트 SHA-256'
 .\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory $package -ManifestSha256 $hash -WhatIf
 .\Update-DevApoDeviceSelector.ps1 -RecoveryHelperOnly -PackageDirectory $package -ManifestSha256 $hash
 ```
+
+일반 권한으로 `.\x64\Release\personalAPO-app\personalAPO.exe`를 연다. 기존 EQ, 별칭과 프리셋을 확인하고 DAC를 다시 연결한다. 정상 연결과 일반 EQ 편집을 확인하는 동안 승인 창이나 서비스 재시작이 나타나는지 확인한다. 트레이의 **수동 복구**에서 상황에 따라 슬롯 복구, 부분 등록 복구 또는 장치 이전을 확인할 수 있다.
+
+## R3 장치 이전
+
+예전에 등록한 장치의 연결 정보가 바뀌었고 동일한 교체 장치가 하나로 확인되면 트레이에 **장치 변경 감지 · 이전 내용 확인**이 표시된다. 친숙한 이름과 모델은 일치 근거에 포함하지 않는다. 대상에 설정·별칭·복구 대상이 이미 있거나 장치를 고유하게 확인할 수 없으면 기존 설정을 유지한다.
+
+1. 수동 복구 메뉴에서 이전 내용을 확인한다. 교체 장치에 보호된 기록이 없으면 Device Selector가 현재 등록만 읽어서 확인한다. 이 단계의 변경 범위는 교체 장치의 보호된 확인 기록이다. 교체 장치에 검증된 등록이 없거나 기존 기록이 다른 Endpoint와 충돌하면 장치 관리에서 별도로 확인한다.
+2. 이전 장치의 별칭 및 교체 장치를 확인하고 승인한다. 새 장치에서 기존 EQ 전원, 프리앰프·필터, 프리셋 및 프로그램 연결을 확인한다. 기존 장치의 APO 등록은 유지되며 오디오 서비스를 다시 시작하지 않는다. 실제 음향은 별도로 확인한다.
+3. 격리 Windows에서는 여러 동일 모델, 기존 설정 충돌, 등록 확인 취소, 설정 저장 중 중단, 재실행 뒤 복원을 확인한다. 이전 처리 중 `endpoint-migration.json`이 남으면 Manager와 편집기를 다시 실행해 상태를 확인한다. 다른 변경과 충돌해 자동 정리를 할 수 없다면 해당 기록과 원본 백업을 보관하고 복원 가능한 체크포인트에서 검증한다.
+
+R3는 별칭·편집기 설정·APO 설정을 검증한 뒤 개별 파일을 교체하고 Manager 매핑을 마지막에 저장한다. 여러 파일이 동시에 바뀌는 트랜잭션은 제공되지 않는다. 중간 종료 시 저널로 기존 매핑 기준의 복원을 시도하고, 승인 후 다른 변경이 발견되면 파일을 덮어쓰지 않는다. 실제 R1·R2·R3 및 서비스 실패 시험은 격리 환경에서 진행한다.
 
 ## R2 미리보기 및 격리 검증
 

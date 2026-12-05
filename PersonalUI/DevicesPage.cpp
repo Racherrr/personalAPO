@@ -55,6 +55,7 @@ QString Window::deviceName(const Endpoint& device) const
 
 bool Window::saveAlias(const QString& key, const QString& alias)
 {
+    if (!writable_) return false;
     auto next = aliases_;
     if (alias.isEmpty()) next.remove(key);
     else next[key] = alias;
@@ -492,7 +493,7 @@ void Window::openBatchDevices(const QString& selected)
     else statusBar()->showMessage(u"변경할 장치 등록이 없습니다."_s, 4000);
 }
 
-void Window::openDeviceSelector(const QString& id, bool remove, const QString& batch)
+void Window::openDeviceSelector(const QString& id, bool remove, const QString& batch, const QString& migrationTicket)
 {
 #ifdef Q_OS_WIN
     const auto path = ui::installedDevSelectorPath();
@@ -504,6 +505,8 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
             u"절차는 docs/WINDOWS-DEV-APO.md에 있습니다. 기존 Equalizer APO가 있으면 개발 설치가 중단됩니다."_s);
         return;
     }
+    if (!migrationTicket.isEmpty() && (!id.isEmpty() || remove || batch.contains(';') || !batch.endsWith(",1,1,v")))
+        return;
     const auto latest = readManager(snapshotPath_);
     const auto device = std::find_if(latest.devices.cbegin(), latest.devices.cend(),
         [&](const Endpoint& endpoint) { return endpoint.key == id; });
@@ -571,7 +574,7 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
         return target && SendMessageTimeoutW(target, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data),
             SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &reply) && reply;
     };
-    if (!recordIntent(u'B'))
+    if (migrationTicket.isEmpty() && !recordIntent(u'B'))
     {
         QMessageBox::warning(this, "personalAPO", u"장치 식별 또는 등록 의도 저장 실패. 장치 목록을 새로 고치세요."_s);
         return;
@@ -579,7 +582,8 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
     if (!ShellExecuteExW(&open))
     {
         const auto error = GetLastError();
-        recordIntent(u'X');
+        if (migrationTicket.isEmpty()) recordIntent(u'X');
+        else requestMigration(u'X', migrationTicket, winId());
         QMessageBox::information(this, "personalAPO", error == ERROR_CANCELLED
             ? u"장치 관리가 취소되었습니다."_s
             : u"Device Selector를 시작하지 못했습니다. Windows 오류: %1."_s.arg(error));
@@ -588,12 +592,19 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
     {
         auto* notifier = new QWinEventNotifier(open.hProcess, this);
         connect(notifier, &QObject::destroyed, [handle = open.hProcess] { CloseHandle(handle); });
-        connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, id, remove, recordIntent, handle = open.hProcess] {
+        connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, id, remove, recordIntent, migrationTicket, handle = open.hProcess] {
             DWORD exitCode{};
             const bool reported = GetExitCodeProcess(handle, &exitCode);
             notifier->setEnabled(false);
             notifier->deleteLater();
             const bool confirmed = reported && (exitCode == 0 || exitCode == 3);
+            if (!migrationTicket.isEmpty())
+            {
+                if (reported && exitCode == 0)
+                    QTimer::singleShot(0, this, [this, migrationTicket] { migrateEndpoint(migrationTicket); });
+                else requestMigration(u'X', migrationTicket, winId());
+                return;
+            }
             const bool intentSaved = confirmed && recordIntent(u'C');
             if (reported && exitCode == 1) recordIntent(u'X');
             const bool refreshed = requestManager(manager::RefreshStatus) == manager::Refreshed;
@@ -631,6 +642,7 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
     Q_UNUSED(id);
     Q_UNUSED(remove);
     Q_UNUSED(batch);
+    Q_UNUSED(migrationTicket);
 #endif
 }
 

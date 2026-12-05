@@ -22,7 +22,7 @@ manager::UiSnapshot::~UiSnapshot()
 }
 
 void manager::UiSnapshot::publish(const AudioStatus& status, const std::vector<Target>& targets,
-    const std::wstring& details, const std::deque<std::wstring>& log)
+    const std::wstring& details, const std::deque<std::wstring>& log, const MigrationTicket* migration)
 {
     if (path_.empty())
     {
@@ -57,6 +57,13 @@ void manager::UiSnapshot::publish(const AudioStatus& status, const std::vector<T
     };
     append(status.outputs, Direction::output);
     append(status.inputs, Direction::input);
+    if (migration)
+    {
+        contents += std::wstring(L"M\t") + (migration->direction == Direction::input ? L"I\t" : L"O\t") +
+            migration->token + L"\t" + migration->logicalId + L"\t" + field(migration->oldId) + L"\t" +
+            migration->oldGuid + L"\t" + field(migration->newId) + L"\t" + migration->newGuid +
+            L"\t" + field(migration->name) + L"\n";
+    }
     const auto addStatus = [&](const std::wstring& line) { contents += L"S\t" + field(line) + L"\n"; };
     size_t start = 0;
     while (start < details.size())

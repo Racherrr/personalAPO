@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "Programs.h"
 #include "ConfigImport.h"
+#include "MigrationTransaction.h"
 #include <QApplication>
 #include <QMimeData>
 #include <QClipboard>
@@ -41,7 +42,8 @@ Window::Window(const QString& directory, const QString& snapshot)
     : documentPath_(directory + "/ui-drafts.json"), snapshotPath_(snapshot)
 {
     auto initial = readJson(documentPath_);
-    writable_ = !QFile::exists(documentPath_) || (initial.isObject() && initial.object().value("version").toInt() == 1);
+    writable_ = !ui::hasMigrationJournal(directory) &&
+        (!QFile::exists(documentPath_) || (initial.isObject() && initial.object().value("version").toInt() == 1));
     data_ = initial.object();
     if (writable_ && ui::migrateLegacyVst(data_)) save();
     const bool seedDeviceDefaults = writable_ && !QFile::exists(documentPath_);
@@ -167,7 +169,7 @@ Window::Window(const QString& directory, const QString& snapshot)
     });
     refreshDevices();
     rebuildPresets();
-    if (!writable_) QMessageBox::warning(this, "personalAPO", u"초안 저장 파일을 읽을 수 없어 덮어쓰기를 차단했습니다."_s);
+    if (!writable_ && !ui::hasMigrationJournal(directory)) QMessageBox::warning(this, "personalAPO", u"초안 저장 파일을 읽을 수 없어 덮어쓰기를 차단했습니다."_s);
 }
 
 void Window::onManagerChanged()
@@ -321,6 +323,8 @@ void Window::activate(const QString& request)
     else show();
     raise();
     activateWindow();
+    if (ui::hasMigrationJournal(QFileInfo(documentPath_).absolutePath()) && !restoreMigration()) return;
+    if (request == "--migration") migrateEndpoint();
 }
 
 bool Window::eventFilter(QObject* watched, QEvent* event)

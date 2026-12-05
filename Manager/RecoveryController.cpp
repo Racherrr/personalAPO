@@ -3,6 +3,7 @@
 #include "IdentityProperties.h"
 #include "SlotRepair.h"
 #include "Reconstruction.h"
+#include "MigrationJournal.h"
 #include <shellapi.h>
 #include <algorithm>
 #include <filesystem>
@@ -33,12 +34,12 @@ std::wstring describeDecision(manager::Decision decision)
     case DryRunState::notInstalled: return L"APO 전역 미설치";
     case DryRunState::registrationPartial: return L"APO 전역 등록 불완전";
     case DryRunState::unreadable: return L"조회 실패 또는 확인 불가";
-    case DryRunState::registered: return L"등록·장치 연결·설정 파일 존재 확인";
+    case DryRunState::registered: return L"정상 연결 · 실제 음향은 미검증";
     case DryRunState::recheck:
     case DryRunState::candidate:
         break;
     }
-    std::wstring text = decision.state == DryRunState::candidate ? L"복구 필요 후보" : L"이상 감지 · 재확인 대기";
+    std::wstring text = decision.state == DryRunState::candidate ? L"연결 복구 필요" : L"이상 감지 · 재확인 대기";
     if (decision.faults & SlotMissing) text += L" / 장치 APO 슬롯 연결 없음";
     if (decision.faults & ConfigMissing) text += L" / 설정 파일 없음";
     return text;
@@ -94,7 +95,7 @@ std::vector<manager::Target> Manager::appendTargetMenu(HMENU menu) const
 
 void Manager::toggleTarget(const manager::Target& target)
 {
-    if (recoveryProcess_) return;
+    if (recoveryProcess_ || migrationPending()) return;
     auto next = targets_;
     const auto existing = std::find(next.begin(), next.end(), target);
     const bool enabling = existing == next.end();
@@ -128,22 +129,26 @@ void Manager::showRecoveryMenu(POINT point)
 {
     using namespace manager;
     if (recoveryProcess_) return;
-    std::vector<std::pair<Target, bool>> candidates;
+    std::vector<std::pair<Target, RecoveryRoute>> candidates;
     const HMENU menu = CreatePopupMenu();
     if (!menu) return;
     for (const auto& entry : assessments_)
     {
-        const bool reconstruct = entry.reconstruction != ReconstructionCase::none;
-        if (!reconstruct && (!entry.shown || entry.shown->state != DryRunState::candidate)) continue;
+        const auto route = recoveryRoute(entry.migration, entry.reconstruction == ReconstructionCase::partialModernRender,
+            entry.reconstruction == ReconstructionCase::manual,
+            entry.shown && entry.shown->state == DryRunState::candidate);
+        if (route == RecoveryRoute::none) continue;
         const auto& records = devicesFor(latest_, entry.target.direction).active;
         const auto endpoint = std::find_if(records.begin(), records.end(), [&](const auto& device) {
             return device.id == entry.target.id;
         });
         const auto caption = std::wstring(directionLabel(entry.target.direction)) + L" " +
             (endpoint == records.end() || endpoint->name.empty() ? entry.target.id : endpoint->name) +
-            L" · " + (reconstruct ? L"등록 재구성 미리보기" : describeDecision(*entry.shown));
+            L" · " + (route == RecoveryRoute::migration ? L"장치 변경 감지 · 이전 내용 확인" :
+                route == RecoveryRoute::slotRepair ? L"연결 복구 내용 확인" :
+                route == RecoveryRoute::manual ? L"수동 확인 필요" : L"등록 복구 내용 확인");
         if (AppendMenuW(menu, MF_STRING, FirstRecoveryCommand + candidates.size(), caption.c_str()))
-            candidates.emplace_back(entry.target, reconstruct);
+            candidates.emplace_back(entry.target, route);
     }
     if (candidates.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"확인된 복구 후보 없음");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -157,7 +162,8 @@ void Manager::showRecoveryMenu(POINT point)
     if (command >= FirstRecoveryCommand && command - FirstRecoveryCommand < candidates.size())
     {
         const auto& candidate = candidates[command - FirstRecoveryCommand];
-        startRepair(candidate.first, false, candidate.second);
+        if (candidate.second == RecoveryRoute::migration) openMigration(candidate.first);
+        else startRepair(candidate.first, false, candidate.second != RecoveryRoute::slotRepair);
     }
     else if (command >= FirstTargetCommand && command - FirstTargetCommand < choices.size())
         toggleTarget(choices[command - FirstTargetCommand]);
@@ -172,7 +178,7 @@ void Manager::repairMessage(const wchar_t* message)
 
 void Manager::offerApproval()
 {
-    if (!scheduled_ || !autoEnabled_ || closing_ || recoveryProcess_ || launching_) { scheduled_.reset(); return; }
+    if (migration_ || migrationPending() || !scheduled_ || !autoEnabled_ || closing_ || recoveryProcess_ || launching_) { scheduled_.reset(); return; }
     const Target target = *scheduled_;
     scheduled_.reset();
     auto it = std::find(targets_.begin(), targets_.end(), target);
@@ -190,7 +196,7 @@ void Manager::offerApproval()
 void Manager::startRepair(const manager::Target& target, bool approval, bool reconstruct)
 {
     using namespace manager;
-    if (recoveryProcess_) return;
+    if (recoveryProcess_ || migration_ || migrationPending()) return;
     const auto assessment = std::find_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
         return entry.target == target;
     });
@@ -443,6 +449,8 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
     const auto now = GetTickCount64();
     unsigned nextDelay = 0;
     std::optional<std::filesystem::path> protectedBin;
+    const bool migrationInProgress = migration_ || migrationPending();
+    if (migrationInProgress) status_ += L"\n  장치 이전 확인 중 · 다른 승인 요청 보류";
     for (auto& target : targets_)
     {
         auto assessment = std::find_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
@@ -524,40 +532,19 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
                 if (!settings_.save(targets_, autoEnabled_)) target.transaction = L"offered";
             }
         }
-        if (decision.state == DryRunState::disconnected)
+        if (decision.state == DryRunState::disconnected) autoRecovery_.disconnected(target);
+        assessment->migration = false;
+        if (!sameActiveIdentity && migrationSource(target) && list.complete)
         {
-            autoRecovery_.disconnected(target);
-            if (!target.identity.guid.empty() && notifications_.enumerator())
+            bool ambiguous = false;
+            if (const auto replacement = migrationDestination(target, snapshot, false, &ambiguous))
             {
-                MigrationCandidates candidates;
-                // Where supported Core Audio may resolve the saved Stable ID directly.
-                // Enumerating the bounded active list also detects non-unique matches.
-                Microsoft::WRL::ComPtr<IMMDevice> resolved;
-                std::wstring resolvedId;
-                if (!target.identity.stable.empty() && SUCCEEDED(notifications_.enumerator()->GetDevice(
-                    target.identity.stable.c_str(), resolved.GetAddressOf())))
-                {
-                    LPWSTR raw{};
-                    if (SUCCEEDED(resolved->GetId(&raw)) && raw) resolvedId = raw;
-                    CoTaskMemFree(raw);
-                }
-                for (const auto& endpoint : list.active)
-                {
-                    const auto* identity = identityFor(endpoint.id);
-                    if (!identity) continue;
-                    const auto match = matchIdentity(true, false, target.identity, *identity);
-                    const bool resolutionConflict = match == IdentityMatch::stableCandidate &&
-                        !resolvedId.empty() && resolvedId != endpoint.id;
-                    const bool mapped = std::find(targets_.begin(), targets_.end(),
-                        Target{target.direction, endpoint.id}) != targets_.end();
-                    candidates.observe(match, resolutionConflict || mapped, endpoint.name);
-                }
-                if (candidates.blocked) status_ += L" · R3 매핑 충돌. 기존 장치 기록 유지";
-                else if (candidates.count == 1) status_ += L" · R3 수동 확인 후보: " + candidates.name;
-                else if (candidates.count > 1) status_ += L" · R3 후보가 여러 개입니다. 자동 이전 보류";
+                assessment->migration = true;
+                status_ += L" · 장치 변경 감지 → " + replacement->name;
             }
+            else if (ambiguous) status_ += L" · 수동 확인 필요: 교체 후보 또는 기존 매핑 충돌";
         }
-        const auto automation = assessment->reconstruction == ReconstructionCase::none ?
+        const auto automation = !migrationInProgress && !assessment->migration && assessment->reconstruction == ReconstructionCase::none ?
             autoStatus(target, decision, now, active && device->emptyFxSlots) : std::wstring{};
         if (!automation.empty())
         {

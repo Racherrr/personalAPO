@@ -9,6 +9,7 @@
 #include "Tray.h"
 #include "RegistryWatcher.h"
 #include "ReconstructionRules.h"
+#include "EndpointMigration.h"
 
 #include <deque>
 #include <optional>
@@ -24,6 +25,7 @@ struct TargetAssessment
     std::optional<manager::Decision> shown;
     std::wstring autoStatus;
     ReconstructionCase reconstruction{ReconstructionCase::none};
+    bool migration{};
 };
 
 class Manager
@@ -50,6 +52,11 @@ private:
     std::vector<manager::Target> appendTargetMenu(HMENU menu) const;
 
     bool recordIntent(const COPYDATASTRUCT* data);
+    UINT handleMigration(HWND sender, const COPYDATASTRUCT& data);
+    void openMigration(const Target& target);
+    std::optional<Endpoint> migrationDestination(const Target& target, const AudioStatus& status, bool fresh, bool* ambiguous = nullptr);
+    std::optional<MigrationTicket> migration_;
+    static constexpr UINT_PTR MigrationTimer = 5;
     void toggleTarget(const manager::Target& target);
 
     void showRecoveryMenu(POINT point);

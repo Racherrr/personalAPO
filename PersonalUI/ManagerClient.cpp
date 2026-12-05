@@ -26,6 +26,27 @@ manager::UiReply requestManager(manager::UiRequest request)
     return manager::Unavailable;
 }
 
+std::optional<manager::MigrationReply> requestMigration(QChar action, const QString& token, quintptr sender)
+{
+#ifdef Q_OS_WIN
+    const auto target = FindWindowW(manager::ManagerWindowClass, nullptr);
+    auto packet = (action + token).toStdWString();
+    if (target && packet.size() == 39)
+    {
+        COPYDATASTRUCT data{manager::MigrationMessage, static_cast<DWORD>(packet.size() * sizeof(wchar_t)), packet.data()};
+        DWORD_PTR reply{};
+        if (SendMessageTimeoutW(target, WM_COPYDATA, sender, reinterpret_cast<LPARAM>(&data),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK, 15000, &reply) && reply <= manager::MigrationCancelled)
+            return static_cast<manager::MigrationReply>(reply);
+    }
+#else
+    Q_UNUSED(action);
+    Q_UNUSED(token);
+    Q_UNUSED(sender);
+#endif
+    return std::nullopt;
+}
+
 ManagerSnapshot readManager(const QString& path)
 {
     ManagerSnapshot state;
@@ -61,6 +82,9 @@ ManagerSnapshot readManager(const QString& path)
         if ((fields.size() == 7 || fields.size() == 8) && fields[0] == "D" && (fields[1] == "O" || fields[1] == "I"))
             state.devices.push_back({fields[1] + ':' + fields[2], fields[3], fields[4],
                 fields[5] == "1", fields[6] == "1", fields.value(7)});
+        else if (fields.size() == 9 && fields[0] == "M" && (fields[1] == "I" || fields[1] == "O"))
+            state.migration = {fields[2], fields[3], fields[1] + ':' + fields[4], fields[5],
+                fields[1] + ':' + fields[6], fields[7], fields[8]};
         else if (line == "R\t1") state.registrationReady = true;
         else if (line.startsWith("S\t")) state.status += line.mid(2) + '\n';
     }

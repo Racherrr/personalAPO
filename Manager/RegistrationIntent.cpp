@@ -1,5 +1,6 @@
 #include "ManagerProcess.h"
 #include "IdentityProperties.h"
+#include "MigrationJournal.h"
 #include <algorithm>
 #include <iterator>
 
@@ -8,7 +9,7 @@ namespace manager
 // Unprivileged preference IPC. Even a valid message cannot authorize a machine change.
 bool Manager::recordIntent(const COPYDATASTRUCT* data)
 {
-    if (!settings_.loaded() || !data || data->dwData != IntentMessage || !data->lpData ||
+    if (migrationPending() || !settings_.loaded() || !data || data->dwData != IntentMessage || !data->lpData ||
         data->cbData < 2 * sizeof(wchar_t) || data->cbData > 8192 * sizeof(wchar_t) ||
         data->cbData % sizeof(wchar_t)) return false;
     const std::wstring packet(static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t));

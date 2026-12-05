@@ -61,7 +61,10 @@ private:
     void reconcileSavedEdits();
     void refreshDevices();
     void openBatchDevices(const QString& selected = {});
-    void openDeviceSelector(const QString& id, bool remove = false, const QString& batch = {});
+    void openDeviceSelector(const QString& id, bool remove = false, const QString& batch = {}, const QString& migrationTicket = {});
+    void migrateEndpoint(const QString& verifiedTicket = {});
+    bool restoreMigration();
+    void reloadMigratedSettings(const QString& preferred = {});
     bool powered(const QString& id) const;
     void queueApply();
     void applyPending();

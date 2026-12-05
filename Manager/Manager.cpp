@@ -163,7 +163,11 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         finishRepair();
         return 0;
     case WM_COPYDATA:
-        return recordIntent(reinterpret_cast<const COPYDATASTRUCT*>(lParam));
+    {
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+        if (data && data->dwData == MigrationMessage) return handleMigration(reinterpret_cast<HWND>(wParam), *data);
+        return recordIntent(data);
+    }
     case WM_POWERBROADCAST:
         if (wParam != PBT_APMRESUMEAUTOMATIC && wParam != PBT_APMRESUMESUSPEND)
             return DefWindowProcW(window_, message, wParam, lParam);
@@ -193,6 +197,12 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         {
             KillTimer(window_, AudioTimer);
             processChanges();
+        }
+        else if (wParam == MigrationTimer)
+        {
+            KillTimer(window_, MigrationTimer);
+            migration_.reset();
+            refreshStatus({});
         }
         else if (wParam == RetryTimer)
         {
@@ -376,7 +386,7 @@ void Manager::log(std::wstring text)
 
 void Manager::publishStatus()
 {
-    uiSnapshot_.publish(latest_, targets_, status_, log_);
+    uiSnapshot_.publish(latest_, targets_, status_, log_, migration_ ? &*migration_ : nullptr);
 }
 }
 
