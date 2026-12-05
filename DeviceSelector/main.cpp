@@ -35,6 +35,7 @@
 
 #include "DeviceSelector.h"
 #include "ReceiveThread.h"
+#include "RegistrationActivation.h"
 
 namespace
 {
@@ -55,7 +56,8 @@ int applyBatch(const QString& request)
 		validated.append(row);
 	}
 	QStringList failures;
-	int successes = 0;
+	int unchanged = 0;
+	QList<activation::EndpointChange> changes;
 	for (const auto& row : validated)
 	{
 		const bool capture = row.captured(1) == "I";
@@ -66,39 +68,22 @@ int applyBatch(const QString& request)
 		QString name = guid;
 		try
 		{
-			const auto key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\" +
-				std::wstring(capture ? L"Capture\\" : L"Render\\") + guid.toStdWString();
-			DWORD state{}, size = sizeof(state);
 			DeviceAPOInfo info;
-			if (RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"DeviceState", RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY,
-					nullptr, &state, &size) != ERROR_SUCCESS || state != 1 ||
+			if (!activation::activeEndpoint(guid, capture) ||
 				!info.load(guid.toStdWString()) || info.isInput() != capture || info.isInstalled() != before)
 				throw RegistryException(L"The device or its APO registration changed.");
 			name = QString::fromStdWString(info.getDeviceName()) + " " + guid;
 			info.getSelectedInstallState() = info.getCurrentInstallState();
 			if (enabled && mode != "k")
 				info.getSelectedInstallState().installMode = static_cast<DeviceAPOInfo::InstallMode>(mode.toInt());
-			if (enabled && !before) info.install();
-			else if (!enabled && before) info.uninstall();
-			else if (enabled && (info.hasChanges() || info.isEnhancementsDisabled())) info.reinstall();
-			DeviceAPOInfo after;
-			if (!after.load(guid.toStdWString()) || after.isInput() != capture || after.isInstalled() != enabled ||
-				(enabled && mode != "k" && after.getCurrentInstallState().installMode != mode.toInt()))
-				throw RegistryException(L"Could not verify the requested APO registration.");
-			++successes;
+			const auto desired = info.getSelectedInstallState();
+			activation::EndpointChange change{guid, name, capture, enabled, desired};
+			if (activation::changeRegistration(info, change)) changes.append(change);
+			else ++unchanged;
 		}
 		catch (RegistryException& error) { failures.append(name + ": " + QString::fromStdWString(error.getMessage())); }
 	}
-	const auto summary = QStringLiteral("Devices updated: %1. Failed: %2.\nIf effects do not load, reopen the audio app or restart Windows manually.")
-		.arg(successes).arg(failures.size());
-	if (failures.isEmpty()) QMessageBox::information(nullptr, "personalAPO", summary);
-	else
-	{
-		QMessageBox details(QMessageBox::Warning, "personalAPO", summary);
-		details.setDetailedText(failures.join('\n'));
-		details.exec();
-	}
-	return failures.isEmpty() ? 0 : 2;
+	return activation::finishRegistration(nullptr, changes, unchanged, failures);
 }
 }
 

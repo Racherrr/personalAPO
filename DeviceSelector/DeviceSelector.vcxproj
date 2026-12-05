@@ -378,6 +378,9 @@
     <QtMoc Include="DeviceSelector.h" />
     <ClCompile Include="..\helpers\ServiceHelper.cpp" />
     <ClCompile Include="DeviceSelector.cpp" />
+    <ClCompile Include="RegistrationActivation.cpp" />
+    <ClInclude Include="RegistrationActivation.h" />
+    <ClInclude Include="AudioServiceRestart.h" />
     <ClInclude Include="..\helpers\ServiceHelper.h" />
     <QtMoc Include="DeviceTestDialog.h" />
     <QtMoc Include="DeviceTestThread.h" />

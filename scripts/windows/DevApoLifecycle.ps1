@@ -155,15 +155,16 @@ function Set-DevOwner([string]$Path) {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
-function Read-DevManifest([string]$PackageDirectory, [string]$ExpectedHash) {
+function Read-DevManifest([string]$PackageDirectory, [string]$ExpectedHash,
+    [string[]]$RequiredFiles = ($Binaries + $Runtime), [int]$Format = 1) {
     $bytes = [IO.File]::ReadAllBytes((Join-Path $PackageDirectory 'manifest.json'))
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $actual = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }
     finally { $sha.Dispose() }
     if ($actual -ne $ExpectedHash) { throw 'The approved package manifest hash does not match.' }
     $manifest = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json
-    if ($manifest.format -ne 1) { throw 'Unsupported package format.' }
-    foreach ($name in ($Binaries + $Runtime)) {
+    if ($manifest.format -ne $Format) { throw 'Unsupported package format.' }
+    foreach ($name in $RequiredFiles) {
         $property = $manifest.files.PSObject.Properties[$name]
         if (!$property -or $property.Value -notmatch '^[0-9A-Fa-f]{64}$') { throw "Missing or invalid package hash: $name" }
     }

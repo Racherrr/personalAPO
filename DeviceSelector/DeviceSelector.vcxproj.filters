@@ -27,6 +27,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="DeviceSelector.cpp" />
+    <ClCompile Include="RegistrationActivation.cpp" />
     <ClCompile Include="stdafx.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="..\helpers\ServiceHelper.cpp">
@@ -44,6 +45,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="stdafx.h" />
+    <ClInclude Include="RegistrationActivation.h" />
+    <ClInclude Include="AudioServiceRestart.h" />
     <ClInclude Include="..\helpers\ServiceHelper.h">
       <Filter>helpers</Filter>
     </ClInclude>

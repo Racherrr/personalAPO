@@ -564,15 +564,21 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
         connect(notifier, &QObject::destroyed, [handle = open.hProcess] { CloseHandle(handle); });
         connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, id, remove, handle = open.hProcess] {
             DWORD exitCode{};
-            const bool completed = GetExitCodeProcess(handle, &exitCode) && exitCode == 0;
+            const bool reported = GetExitCodeProcess(handle, &exitCode);
             notifier->setEnabled(false);
             notifier->deleteLater();
             const bool refreshed = requestManager(manager::RefreshStatus) == manager::Refreshed;
             refreshDevices();
-            if (!completed)
-                statusBar()->showMessage(u"장치 등록 작업이 실패했거나 취소되었습니다."_s);
-            else if (!refreshed)
+            if (!refreshed)
                 statusBar()->showMessage(u"Device Selector가 종료되었습니다. Manager 상태를 새로 고침하세요."_s);
+            else if (!reported || exitCode > 3)
+                statusBar()->showMessage(u"장치 등록 작업 결과를 확인할 수 없습니다."_s);
+            else if (exitCode == 1)
+                statusBar()->showMessage(u"장치 등록 작업이 취소되었습니다."_s);
+            else if (exitCode == 2)
+                statusBar()->showMessage(u"일부 또는 전체 장치 등록 결과를 확인하지 못했습니다. Device Selector의 결과를 확인하세요."_s);
+            else if (exitCode == 3)
+                statusBar()->showMessage(u"장치 등록 작업 후 오디오 서비스 또는 장치 상태를 확인하세요."_s);
             else if (!id.isEmpty())
             {
                 const auto device = std::find_if(snapshot_.devices.cbegin(), snapshot_.devices.cend(),

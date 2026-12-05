@@ -30,18 +30,7 @@
 #include "version.h"
 #include <mmdeviceapi.h>
 
-namespace
-{
-bool activeEndpoint(const QString& guid, bool capture)
-{
-	const std::wstring key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\"
-		+ std::wstring(capture ? L"Capture\\" : L"Render\\") + guid.toStdWString();
-	DWORD state{}, size = sizeof(state);
-	return RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"DeviceState",
-		RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, nullptr, &state, &size) == ERROR_SUCCESS &&
-		state == DEVICE_STATE_ACTIVE;
-}
-}
+#include "RegistrationActivation.h"
 
 DeviceSelector::DeviceSelector(QWidget* parent, QString endpoint, bool capture, bool remove)
 	: QDialog(parent), endpoint(endpoint), capture(capture), scopedRemove(remove)
@@ -61,7 +50,7 @@ DeviceSelector::DeviceSelector(QWidget* parent, QString endpoint, bool capture, 
 			if (!endpoint.isEmpty() && input != capture) return;
 			std::vector<std::shared_ptr<AbstractAPOInfo>> devices;
 			if (endpoint.isEmpty()) devices = DeviceAPOInfo::loadAllInfos(input);
-			else if (activeEndpoint(endpoint, capture))
+			else if (activation::activeEndpoint(endpoint, capture))
 			{
 				auto device = std::make_shared<DeviceAPOInfo>();
 				if (device->load(endpoint.toStdWString()) && device->isInput() == capture)
@@ -194,7 +183,9 @@ void DeviceSelector::onDialogAccepted()
 {
 	bool deviceUpdated = false;
 	bool scopedDeviceFound = false;
-	if (!endpoint.isEmpty() && (!activeEndpoint(endpoint, capture) || !DeviceAPOInfo::checkAPORegistration(false)))
+	QList<activation::EndpointChange> changes;
+	int unchanged = 0;
+	if (!endpoint.isEmpty() && (!activation::activeEndpoint(endpoint, capture) || !DeviceAPOInfo::checkAPORegistration(false)))
 	{
 		QMessageBox::warning(this, tr("Device registration"), tr("The device or global APO registration changed."));
 		QCoreApplication::exit(2);
@@ -217,12 +208,20 @@ void DeviceSelector::onDialogAccepted()
 				{
 					scopedDeviceFound = true;
 					DeviceAPOInfo current;
-					if (!current.load(endpoint.toStdWString()) || current.isInput() != capture ||
-						current.isInstalled() != info->isInstalled())
+					if (!deviceInfo || !activation::activeEndpoint(endpoint, capture) || !current.load(endpoint.toStdWString()) ||
+						current.isInput() != capture || current.isInstalled() != info->isInstalled() ||
+						!activation::sameSettings(current.getCurrentInstallState(), deviceInfo->getCurrentInstallState()) ||
+						current.isEnhancementsDisabled() != deviceInfo->isEnhancementsDisabled())
 						throw RegistryException(L"Endpoint registration changed; reopen Device Selector.");
 					if (scopedRemove == checked)
 						throw RegistryException(scopedRemove ? L"Uncheck the selected endpoint to remove its APO registration."
 							: L"Use the separate Remove action to unregister the endpoint.");
+					const auto desired = deviceInfo->getSelectedInstallState();
+					activation::EndpointChange change{endpoint,
+						QString::fromStdWString(current.getDeviceName()) + " " + endpoint, capture, checked, desired};
+					if (activation::changeRegistration(current, change)) changes.append(change);
+					else ++unchanged;
+					continue;
 				}
 				if (checked && !info->isInstalled())
 				{
@@ -236,19 +235,11 @@ void DeviceSelector::onDialogAccepted()
 					if (deviceInfo != NULL)
 						deviceUpdated = true;
 				}
-				else if (checked && (info->hasChanges() || (endpoint.isEmpty() &&
-					(info->canBeUpgraded() || info->isEnhancementsDisabled()))))
+				else if (checked && (info->hasChanges() || info->canBeUpgraded() || info->isEnhancementsDisabled()))
 				{
 					info->reinstall();
 					if (deviceInfo != NULL)
 						deviceUpdated = true;
-				}
-				if (!endpoint.isEmpty())
-				{
-					DeviceAPOInfo after;
-					if (!after.load(endpoint.toStdWString()) || after.isInput() != capture ||
-						after.isInstalled() != checked)
-						throw RegistryException(L"Could not verify the requested endpoint registration.");
 				}
 			}
 			catch (RegistryException e)
@@ -272,10 +263,7 @@ void DeviceSelector::onDialogAccepted()
 			QCoreApplication::exit(2);
 			return;
 		}
-		if (deviceUpdated)
-			QMessageBox::information(this, tr("Device registration"),
-				tr("Registration changed. Restart audio applications or reboot manually if the effect is not active."));
-		QCoreApplication::exit(0);
+		QCoreApplication::exit(activation::finishRegistration(this, changes, unchanged, {}));
 		return;
 	}
 	VoicemeeterAPOInfo::ensureVoicemeeterClientRunning();

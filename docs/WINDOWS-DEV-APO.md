@@ -18,15 +18,39 @@
 
 설치 경로는 %ProgramFiles%\personalAPO-Dev\bin, 설정 경로는 %ProgramFiles%\personalAPO-Dev\config다. 동일 패키지 재실행 시 보호된 파일과 등록을 점검한다. 원본 NSIS와 동일하게 DisableProtectedAudioDG를 설정하고 실패 또는 제거 시 기존 값을 복원한다. 바이너리의 해시와 AMD64 PE 헤더를 검증한다. 개발용 패키지는 관리자가 명령에서 직접 설치를 승인한다.
 
+## 설치된 Device Selector만 갱신
+
+트레이에서 앱을 종료하고 Device Selector 창을 닫는다. 일반 PowerShell에서 저장소를 갱신하고 Device Selector를 빌드한다. 편집기의 새 결과 메시지를 사용하려면 UI도 빌드한다.
+
+    git pull --ff-only
+    .\scripts\windows\Build-OriginalX64.ps1 -Target DeviceSelector
+    .\scripts\windows\Build-OriginalX64.ps1 -Target UI
+    .\scripts\windows\New-DevApoPackage.ps1 -DeviceSelectorOnly -PackageDirectory .\build-dev-selector
+
+출력된 매니페스트 SHA-256을 검토 후 승인한다. 새 패키지와 Update-DevApoDeviceSelector.ps1, DevApoLifecycle.ps1을 일반 사용자가 쓸 수 없는 관리자 스테이징 폴더에 보관한다. 스크립트가 있는 폴더에서 관리자 x64 PowerShell로 실행한다.
+
+    .\Update-DevApoDeviceSelector.ps1 -PackageDirectory 'C:\staging\build-dev-selector' -ManifestSha256 '<승인된 SHA-256>' -WhatIf
+    .\Update-DevApoDeviceSelector.ps1 -PackageDirectory 'C:\staging\build-dev-selector' -ManifestSha256 '<승인된 SHA-256>'
+
+갱신은 기존 개발 설치, 경로와 ACL, 승인된 매니페스트 및 AMD64 파일을 검증한다. 공유 작업 뮤텍스를 잡고 보호된 EXE만 교체하며 실패 시 이전 파일 복원을 시도한다. DSP DLL, 설정, COM 등록과 장치 슬롯은 그대로 유지된다. 최초 설치에는 전체 패키지 승인 절차를 사용한다.
+
+## 등록 변경 후 오디오 다시 시작
+
+원본 DeviceTestThread는 등록 후 AudioSrv를 다시 시작하고 공유 모드 스트림을 초기화해 APO 테스트 메시지를 받는다. 이전 personalAPO 경로는 등록 확인 후 종료했다. 재부팅 의존성의 정확한 런타임 원인은 실기 확인이 필요하다.
+
+단일·일괄 등록, 해제, 모드 변경은 등록 변경을 확인한 경우에 한해 재시작을 한 번 제안한다. 기본 선택은 **나중에**다. 승인 시 AudioSrv와 현재 실행 중인 종속 서비스를 재시작한다. 재생·녹음·통화가 일시적으로 끊길 수 있다. 상태 전이 대기 시간을 제한하고, 일부 중지·시작 실패 시 이 작업이 영향을 준 기존 실행 서비스의 복원을 시도한다.
+
+새 공유 스트림을 열었다는 사실만으로 APO 초기화를 확인할 수 없다. 원본 테스트 파이프는 발신자 신원을 제한하지 않아 새 승인 경로에서 초기화 증거로 사용하지 않는다. 결과에 초기화와 실제 음향 적용을 미검증으로 표시한다. 효과가 들리지 않으면 아래 진단 절차에서 같은 시간대의 Endpoint GUID, 초기화 로그, ConfigPath 및 설정 로드 결과를 비교한다.
+
 ## 장치 등록과 실제 음향 확인
 
 저장소 루트의 일반 PowerShell에서 실행한다.
 
     Start-Process .\x64\Release\personalAPO-app\personalAPO.exe
 
-1. Manager를 갱신하고 전역 등록을 확인한다. 출력 장치 전원 버튼을 눌러 해당 장치 등록을 승인한 뒤 슬롯 연결을 확인한다. 효과가 로드되지 않으면 앱을 다시 열거나 테스트 PC를 수동으로 재부팅한다.
-2. 전원 버튼을 다시 눌러 실설정 적용을 승인한다. 같은 음원과 시스템 볼륨에서 프리앰프 -12 dB의 실제 음량 감소와 EQ 변경을 확인한다. OFF로 원래 음량이 복원되고 슬롯은 유지되는지 확인한다. 다시 켠 뒤 UI를 닫아 효과가 유지되는지 확인한다.
-3. 입력 장치도 등록하고 동일한 녹음 조건에서 변경 전후를 비교한다. 프리셋 전환, 기존 설정 백업, 장치 재연결도 확인한다. 슬롯 확인과 파일 저장은 실제 음향 측정과 별개다.
+1. Manager를 갱신하고 전역 등록을 확인한다. 출력 장치 전원 버튼을 눌러 해당 장치 등록을 승인한 뒤 슬롯 연결을 확인한다. 먼저 **나중에**를 눌러 등록이 유지되는지 확인한다. 테스트 장치 등록을 해제한 뒤 다시 등록하고 이번에는 **다시 시작**을 승인한다. 완료 메시지를 확인한 후 재생 앱을 다시 연다.
+2. 전원 버튼을 다시 눌러 실설정 적용을 승인한다. 기존 프리셋을 저장하고 같은 테스트 트랙과 시스템 볼륨에서 프리앰프 -12 dB의 실제 음량 감소를 확인한다. 재부팅 없이 검증한 뒤 원래 프리셋을 복원한다. 일반 EQ 편집 중 서비스 재시작 창이 열리지 않는지도 확인한다. OFF로 원래 음량이 복원되고 슬롯은 유지되는지 확인한다. 다시 켠 뒤 UI를 닫아 효과가 유지되는지 확인한다.
+3. 입력 장치도 등록하고 동일한 녹음 조건에서 변경 전후를 비교한다. 일괄 등록·해제의 재시작 제안이 최대 한 번인지 확인한다. 프리셋 전환, 설정 백업, 장치 재연결 및 트레이 갱신도 확인한다. 슬롯 확인과 파일 저장은 실제 음향 측정과 별개다.
 4. 전원을 끄고 우클릭 메뉴에서 등록을 해제한다. 제조사 APO 슬롯과 기존 효과가 복원되는지 확인한다. 모든 장치의 등록을 해제한 뒤 관리자 PowerShell에서 제거한다.
 
     .\Uninstall-DevApo.ps1 -WhatIf
