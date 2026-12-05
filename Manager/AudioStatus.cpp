@@ -236,9 +236,9 @@ manager::EndpointList readEndpoints(IMMDeviceEnumerator& enumerator, EDataFlow f
         if (!defaultId.empty() && id == defaultId) list.defaultId = id;
         unsigned observed{};
         bool emptySlots{};
-        const auto guid = readIdentityGuid(device.Get());
+        const auto guid = manager::readIdentityGuid(device.Get());
         const auto binding = guid.empty() ? Presence::unknown :
-            observeSlots(endpointPath(guid, flow == eCapture), observed, emptySlots);
+            manager::observeSlots(manager::endpointPath(guid, flow == eCapture), observed, emptySlots);
         list.active.push_back({std::move(id), std::move(name), binding, observed, emptySlots, std::move(guid)});
     }
     return list;
