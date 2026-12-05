@@ -20,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QStandardItemModel>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -27,11 +28,13 @@ using namespace Qt::StringLiterals;
 
 namespace ui
 {
-void Window::syncDryRun()
+void Window::syncRecoveryMode()
 {
-    const auto reply = requestManager(manager::ReadDryRun);
-    dryRun_->setEnabled(reply == manager::DryRunOn || reply == manager::DryRunOff);
-    dryRun_->setChecked(reply == manager::DryRunOn);
+    if (!recoveryMode_) return;
+    const auto reply = requestManager(manager::ReadMode);
+    const QSignalBlocker blocker(recoveryMode_);
+    recoveryMode_->setEnabled(reply == manager::ModeOff || reply == manager::ModeApproval);
+    recoveryMode_->setCurrentIndex(reply == manager::ModeApproval ? 1 : reply == manager::ModeOff ? 0 : -1);
 }
 
 void Window::applyEditorTheme()
@@ -101,12 +104,14 @@ void Window::createSettingsPage()
     });
     options->addRow(u"편집 창을 닫을 때 확인"_s, confirmClose);
     options = section(u"복구"_s);
-    dryRun_ = new ui::ToggleSwitch(u"자동 복구 검증 (Dry-run)"_s);
-    dryRun_->setToolTip(u"복구 조건만 검증합니다. 실제 자동 복구는 준비 중입니다."_s);
-    options->addRow(u"자동 복구"_s, dryRun_);
-    connect(dryRun_, &QCheckBox::clicked, this, [this](bool enabled) {
-        const auto reply = requestManager(enabled ? manager::EnableDryRun : manager::DisableDryRun);
-        syncDryRun();
+    recoveryMode_ = new QComboBox;
+    recoveryMode_->addItems({u"사용 안 함"_s, u"승인 후 자동 복구"_s, u"완전 자동 복구"_s});
+    if (auto* model = qobject_cast<QStandardItemModel*>(recoveryMode_->model())) model->item(2)->setEnabled(false);
+    recoveryMode_->setToolTip(u"승인 후 복구는 보호된 등록 기록이 있는 장치에만 적용됩니다. 복구 중 재생·녹음·통화가 잠시 중단됩니다. 무인 복구는 사용할 수 없습니다."_s);
+    options->addRow(u"자동 복구"_s, recoveryMode_);
+    connect(recoveryMode_, &QComboBox::activated, this, [this](int mode) {
+        const auto reply = requestManager(mode == 1 ? manager::ApprovalMode : manager::DisableMode);
+        syncRecoveryMode();
         if (reply == manager::Unavailable)
             QMessageBox::warning(this, "personalAPO", u"Manager에 연결할 수 없거나 설정을 저장하지 못했습니다."_s);
     });

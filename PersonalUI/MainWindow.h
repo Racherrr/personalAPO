@@ -55,7 +55,7 @@ private:
     void loadAliases();
     bool save();
     void createDevicesPage();
-    void syncDryRun();
+    void syncRecoveryMode();
     void applyBundleDefaults();
     void recoverManagedState();
     void reconcileSavedEdits();
@@ -119,7 +119,7 @@ private:
     QLabel *title_{}, *registration_{};
     QWidget* detailControls_{};
     QLabel* liveStatus_{};
-    QCheckBox* dryRun_{};
+    QComboBox* recoveryMode_{};
     LiveApplyState live_;
     QHash<QString, QToolButton*> powerButtons_;
     QVBoxLayout* details_{};

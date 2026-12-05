@@ -1,4 +1,7 @@
 #include "ApoConfig.h"
+#ifdef Q_OS_WIN
+#include "../Manager/DevLifecycleLock.h"
+#endif
 #include "TrustedVst.h"
 
 #include <QCryptographicHash>
@@ -450,6 +453,10 @@ QString ui::cleanConfigBackups(const QString& directory, const QByteArray& origi
 QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
     const QByteArray& current, const QByteArray& next, bool checkpoint, const QByteArray& originalHash)
 {
+#ifdef Q_OS_WIN
+    manager::DevLifecycleLock lifecycle;
+    if (!lifecycle) return u"장치 등록 또는 복구가 진행 중입니다. 완료 후 다시 적용하세요."_s;
+#endif
     QLockFile lock(backupDirectory + "/live-config.lock");
     if (!QDir().mkpath(backupDirectory) || !lock.tryLock(0)) return u"백업 폴더 또는 설정 잠금을 확보하지 못했습니다."_s;
     const auto unchanged = [&] {

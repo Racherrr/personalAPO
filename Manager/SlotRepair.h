@@ -13,7 +13,7 @@ constexpr bool knownMode(unsigned mask, bool input)
 enum class RepairResult : unsigned
 {
     success, cancelled, busy, notSelected, inactive, prerequisites, unclearMode, conflictingSlot,
-    rolledBack, rollbackFailed, invalidRequest
+    rolledBack, rollbackFailed, invalidRequest, restartFailed, postRestartUnknown
 };
 
 // Adapter owns the backup and the transaction. Only the supplied slot mask may be changed.

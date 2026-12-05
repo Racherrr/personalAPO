@@ -7,11 +7,20 @@
 namespace manager
 {
 enum class Direction { output, input };
+enum class RegistrationIntent { legacy, pending, registered, unregistered };
 struct Target
 {
     Direction direction;
     std::wstring id;
     unsigned observedSlots{};
+    std::wstring logicalId{};
+    RegistrationIntent intent{RegistrationIntent::legacy};
+    DeviceIdentity identity{};
+    std::wstring transaction{};
+    bool pendingRegistration() const { return intent == RegistrationIntent::pending ||
+        (!transaction.empty() && transaction != L"offered"); }
+    bool selected() const { return !pendingRegistration() &&
+        (intent == RegistrationIntent::registered || intent == RegistrationIntent::legacy); }
     bool operator==(const Target& other) const { return direction == other.direction && id == other.id; }
 };
 constexpr size_t TargetLimit = 64;

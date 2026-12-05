@@ -39,14 +39,17 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
-      <AdditionalDependencies>Shcore.lib;Gdi32.lib;Advapi32.lib;Ole32.lib;Shell32.lib;User32.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Shcore.lib;Gdi32.lib;Bcrypt.lib;Cfgmgr32.lib;Advapi32.lib;Ole32.lib;Shell32.lib;User32.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="IdentityProperties.cpp" />
     <ClCompile Include="AudioStatus.cpp" />
     <ClCompile Include="DeviceState.cpp" />
     <ResourceCompile Include="Manager.rc" />
     <ClCompile Include="Manager.cpp" />
+    <ClCompile Include="RegistrationIntent.cpp" />
+    <ClCompile Include="RegistryWatcher.cpp" />
     <ClCompile Include="DeviceNotifications.cpp" />
     <ClCompile Include="EditorProcess.cpp" />
     <ClCompile Include="Tray.cpp" />

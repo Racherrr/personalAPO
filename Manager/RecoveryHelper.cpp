@@ -1,6 +1,9 @@
 #include "AudioStatus.h"
+#include "IdentityProperties.h"
+#include "DevLifecycleLock.h"
+#include "../DeviceSelector/NativeAudioRestart.h"
 #include "SlotRepair.h"
-#include "RecoveryIdentity.h"
+#include "RecoveryAuthorization.h"
 #include "TargetSettings.h"
 
 #include <objbase.h>
@@ -10,6 +13,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <functional>
 #include <utility>
 #include <memory>
 #include <type_traits>
@@ -44,8 +48,8 @@ bool prerequisites()
 class RegistryRepair
 {
 public:
-    RegistryRepair(std::wstring path, IMMDevice* device, Direction direction)
-        : path_(std::move(path)), device_(device), direction_(direction) {}
+    RegistryRepair(std::wstring path, IMMDevice* device, Direction direction, std::function<bool()> permitted)
+        : path_(std::move(path)), device_(device), direction_(direction), permitted_(std::move(permitted)) {}
 
     bool backup(unsigned mask)
     {
@@ -55,7 +59,7 @@ public:
     }
     bool write(unsigned mask)
     {
-        if (!eligible(device_, direction_) || !prerequisites()) return false;
+        if (!eligible(device_, direction_) || !prerequisites() || !permitted_()) return false;
         for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
         {
             if (!(mask & (1U << i))) continue;
@@ -93,28 +97,32 @@ private:
     std::wstring path_;
     IMMDevice* device_;
     Direction direction_;
+    std::function<bool()> permitted_;
     Transaction transaction_;
     Key key_{nullptr, RegCloseKey};
 };
 
-RepairResult run(const wchar_t* directionArg, const wchar_t* id)
+RepairResult run(const wchar_t* directionArg, const wchar_t* id, bool approvalMode)
 {
     const std::wstring directionText(directionArg);
     if (directionText != L"input" && directionText != L"output") return RepairResult::invalidRequest;
     Target requested{directionText == L"input" ? Direction::input : Direction::output, id};
     if (requested.id.empty() || requested.id.size() > EndpointIdLimit) return RepairResult::invalidRequest;
 
-    const HANDLE lock = CreateMutexW(nullptr, FALSE, L"Global\\personalAPO.Recovery.88F444D1-FA5E-4D2B-825F-66FBACCE1069");
-    const auto lockError = GetLastError();
-    if (!lock) return RepairResult::busy;
-    const std::unique_ptr<void, decltype(&CloseHandle)> owned(lock, CloseHandle);
-    if (lockError == ERROR_ALREADY_EXISTS) return RepairResult::busy;
+    DevLifecycleLock operation;
+    if (!operation) return RepairResult::busy;
 
     TargetSettings settings;
     std::vector<Target> targets;
-    if (!settings.load(targets)) return RepairResult::notSelected;
+    if (!settings.load(targets, false)) return RepairResult::notSelected;
     const auto selected = std::find(targets.begin(), targets.end(), requested);
     if (selected == targets.end()) return RepairResult::notSelected;
+    if (!selected->selected())
+        return RepairResult::notSelected;
+    if ((approvalMode && !settings.autoEnabled()) || selected->intent != RegistrationIntent::registered ||
+        selected->identity.guid.empty()) return RepairResult::notSelected;
+    const auto logicalId = selected->logicalId;
+    const auto identity = selected->identity;
     const auto mask = selected->observedSlots;
     if (!knownMode(mask, requested.direction == Direction::input)) return RepairResult::unclearMode;
 
@@ -125,27 +133,111 @@ RepairResult run(const wchar_t* directionArg, const wchar_t* id)
         FAILED(enumerator->GetDevice(id, device.GetAddressOf())) || !eligible(device.Get(), requested.direction))
         return RepairResult::inactive;
 
+    if (!identity.guid.empty() && matchIdentity(true, true, identity, readIdentity(device.Get())) != IdentityMatch::exact)
+        return RepairResult::inactive;
     const auto path = endpointRegistryPath(device.Get(), requested.direction);
     if (path.empty() || !hasInstallHistory(path) || !prerequisites()) return RepairResult::prerequisites;
+
+    const auto directory = authorization::bin();
+    wchar_t executable[32768]{};
+    const auto length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+    if (directory.empty() || !length || length >= ARRAYSIZE(executable) ||
+        _wcsicmp((directory / L"PersonalApoRecovery.exe").c_str(), executable) ||
+        !authorization::protectedObject(executable))
+        return RepairResult::prerequisites;
+    DWORD owner{}, ownerSize = sizeof(owner);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\EqualizerAPO", L"PersonalApoDev",
+        RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, nullptr, &owner, &ownerSize) != ERROR_SUCCESS || owner != 1)
+        return RepairResult::prerequisites;
+    for (const auto* key : {L"InstallPath", L"ConfigPath"})
+    {
+        wchar_t value[32768]{};
+        DWORD bytes = sizeof(value);
+        const auto expected = std::wstring(key) == L"InstallPath" ? directory : directory.parent_path() / L"config";
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\EqualizerAPO", key, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            nullptr, value, &bytes) != ERROR_SUCCESS || _wcsicmp(value, expected.c_str())) return RepairResult::prerequisites;
+    }
+    for (const auto* name : {L"EqualizerAPO.dll", L"fftw3f.dll", L"sndfile.dll"})
+        if (!authorization::protectedObject(directory / name)) return RepairResult::prerequisites;
+    for (unsigned index : {0U, 1U})
+    {
+        wchar_t dll[32768]{};
+        DWORD size = sizeof(dll);
+        const auto com = L"SOFTWARE\\Classes\\CLSID\\" + apoSlotGuid(index) + L"\\InprocServer32";
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, com.c_str(), nullptr, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            nullptr, dll, &size) != ERROR_SUCCESS || _wcsicmp(dll, (directory / L"EqualizerAPO.dll").c_str()))
+            return RepairResult::prerequisites;
+    }
+    const auto receiptPath = authorization::receiptPath(directory, identity.guid, requested.direction == Direction::input);
+    authorization::Receipt receipt;
+    const auto authorized = [&] {
+        return authorization::load(receiptPath, receipt) && authorization::available(receipt) &&
+            authorization::bound(receipt, mask, requested.id, identity.guid, readIdentity(device.Get()));
+    };
+    if (!authorized()) return RepairResult::prerequisites;
 
     std::wstring slots;
     for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)
         if (mask & (1U << i)) slots += L" " + std::to_wstring(FxSlots[i]);
     const auto message = L"이 장치의 비어 있는 APO 슬롯을 이전에 확인한 구성으로 복구합니다.\n" +
-        directionText + L" " + requested.id + L"\nFX 슬롯 번호:" + slots + L"\n\n계속하시겠습니까?";
+        directionText + L" " + requested.id + L"\nFX 슬롯 번호:" + slots + L"\n슬롯 복구 후 오디오 서비스를 다시 시작합니다. 재생·녹음·통화가 잠시 중단됩니다. 계속하시겠습니까?";
     if (MessageBoxW(nullptr, message.c_str(), Caption, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
         return RepairResult::cancelled;
 
     TargetSettings currentSettings;
     targets.clear();
-    if (!currentSettings.load(targets)) return RepairResult::notSelected;
+    if (!currentSettings.load(targets, false)) return RepairResult::notSelected;
     const auto current = std::find(targets.begin(), targets.end(), requested);
-    if (current == targets.end() || current->observedSlots != mask) return RepairResult::notSelected;
+    if (current == targets.end() || current->observedSlots != mask ||
+        !current->selected()) return RepairResult::notSelected;
     if (!eligible(device.Get(), requested.direction)) return RepairResult::inactive;
     if (!hasInstallHistory(path) || !prerequisites()) return RepairResult::prerequisites;
 
-    RegistryRepair repair(path + L"\\FxProperties", device.Get(), requested.direction);
-    return repairSlots(repair, mask);
+    if (current->logicalId != logicalId || current->intent != RegistrationIntent::registered ||
+        (approvalMode && !currentSettings.autoEnabled()) || !authorized()) return RepairResult::notSelected;
+    if (!authorization::recoveryUnblocked(directory)) return RepairResult::rollbackFailed;
+    const unsigned previousAttempts = receipt.attempts;
+    // Crash, rollback failure, or an interrupted service restart leaves the incident blocked.
+    receipt.attempts = 2;
+    receipt.last = authorization::utcSeconds();
+    if (!authorization::save(receiptPath, receipt)) return RepairResult::prerequisites;
+    const auto interlock = directory / L"repair.blocked";
+    if (!authorization::save(interlock, receipt)) return RepairResult::prerequisites;
+    const auto stillPermitted = [&] {
+        TargetSettings preferences;
+        std::vector<Target> records;
+        if (!preferences.load(records, false) || !eligible(device.Get(), requested.direction) ||
+            endpointRegistryPath(device.Get(), requested.direction) != path || !hasInstallHistory(path)) return false;
+        const auto it = std::find(records.begin(), records.end(), requested);
+        if (it == records.end() || !it->selected() || it->observedSlots != mask) return false;
+        const auto live = readIdentity(device.Get());
+        if (!identity.guid.empty() && matchIdentity(true, true, identity, live) != IdentityMatch::exact) return false;
+        return (!approvalMode || preferences.autoEnabled()) && it->logicalId == logicalId &&
+            it->intent == RegistrationIntent::registered &&
+            authorization::bound(receipt, mask, requested.id, identity.guid, live);
+    };
+    RegistryRepair repair(path + L"\\FxProperties", device.Get(), requested.direction, stillPermitted);
+    const auto result = repairSlots(repair, mask);
+    if (result != RepairResult::success)
+    {
+        if (result == RepairResult::rolledBack)
+        {
+            receipt.attempts = previousAttempts + 1;
+            if (!authorization::save(receiptPath, receipt)) return RepairResult::rollbackFailed;
+        }
+        if (result != RepairResult::rollbackFailed && !DeleteFileW(interlock.c_str())) return RepairResult::rollbackFailed;
+        return result;
+    }
+    const auto restart = activation::restartRegisteredAudio();
+    if (!restart.error.empty() || !restart.unrestored.empty()) return RepairResult::restartFailed;
+    ComPtr<IMMDevice> restarted;
+    if (!repair.verifyCommitted(mask) || FAILED(enumerator->GetDevice(id, restarted.GetAddressOf())) ||
+        !eligible(restarted.Get(), requested.direction) ||
+        !authorization::bound(receipt, mask, requested.id, identity.guid, readIdentity(restarted.Get())))
+        return RepairResult::postRestartUnknown;
+    receipt.attempts = 0;
+    if (!authorization::save(receiptPath, receipt)) return RepairResult::prerequisites;
+    return DeleteFileW(interlock.c_str()) ? RepairResult::success : RepairResult::rollbackFailed;
 }
 }
 
@@ -153,13 +245,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
     int count{};
     const std::unique_ptr<LPWSTR, decltype(&LocalFree)> args(CommandLineToArgvW(GetCommandLineW(), &count), LocalFree);
-    if (!args || count != 5 || std::wstring(args.get()[1]) != L"restore-slots")
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) || !args || count != 5 || (std::wstring(args.get()[1]) != L"restore-slots" &&
+        std::wstring(args.get()[1]) != L"approve-r1"))
         return static_cast<int>(RepairResult::invalidRequest);
     const auto sid = recoveryUserSid();
     if (sid.empty() || sid != args.get()[4]) return static_cast<int>(RepairResult::notSelected);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
         return static_cast<int>(RepairResult::prerequisites);
-    const auto result = run(args.get()[2], args.get()[3]);
+    const auto result = run(args.get()[2], args.get()[3], std::wstring(args.get()[1]) == L"approve-r1");
     CoUninitialize();
     return static_cast<int>(result);
 }

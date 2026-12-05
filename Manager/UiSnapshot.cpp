@@ -45,7 +45,8 @@ void manager::UiSnapshot::publish(const AudioStatus& status, const std::vector<T
         if (!endpoints.complete) return;
         for (const auto& endpoint : endpoints.active)
         {
-            const bool selected = std::find(targets.begin(), targets.end(), Target{direction, endpoint.id}) != targets.end();
+            const auto target = std::find(targets.begin(), targets.end(), Target{direction, endpoint.id});
+            const bool selected = target != targets.end() && target->selected();
             const wchar_t* binding = endpoint.apoBinding == Presence::found ? L"연결 확인" :
                 (endpoint.apoBinding == Presence::missing ? L"연결 없음" : L"조회 불가");
             contents += (direction == Direction::output ? L"D\tO\t" : L"D\tI\t") + field(endpoint.id) +

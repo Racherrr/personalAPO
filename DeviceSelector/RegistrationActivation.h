@@ -18,14 +18,16 @@ struct EndpointChange
     bool capture{};
     bool installed{};
     DeviceAPOInfo::InstallState settings;
+    bool receiptFailed{};
 };
 
+bool confirmRegistration(QWidget* parent, qsizetype count);
 bool activeEndpoint(const QString& guid, bool capture);
 bool sameSettings(const DeviceAPOInfo::InstallState& left, const DeviceAPOInfo::InstallState& right);
-bool changeRegistration(DeviceAPOInfo& before, const EndpointChange& endpoint);
+bool changeRegistration(DeviceAPOInfo& before, EndpointChange& endpoint);
 
 // Executes after registration verification while the scoped lifecycle mutex is held.
-// Returns the registration result independently from optional service reinitialization.
+// Returns the registration result independently from service reinitialization.
 int finishRegistration(QWidget* parent, const QList<EndpointChange>& changes,
     int unchanged, const QStringList& failures);
 }

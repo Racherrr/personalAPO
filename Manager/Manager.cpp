@@ -1,4 +1,5 @@
 #include "ManagerProcess.h"
+#include "RecoveryAuthorization.h"
 #include <objbase.h>
 #include <shellapi.h>
 #include <cwchar>
@@ -135,24 +136,43 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
             return manager::Refreshed;
         }
         if (!settings_.loaded()) return manager::Unavailable;
-        if (wParam == manager::EnableDryRun || wParam == manager::DisableDryRun)
+        if (wParam == manager::ApprovalMode || wParam == manager::DisableMode)
         {
-            const bool enabled = wParam == manager::EnableDryRun;
+            const bool enabled = wParam == manager::ApprovalMode;
+            const auto directory = authorization::bin();
+            if (enabled && (directory.empty() || !authorization::protectedObject(directory / L"PersonalApoRecovery.exe")))
+                return manager::Unavailable;
             if (enabled != autoEnabled_)
             {
                 if (!settings_.save(targets_, enabled)) return manager::Unavailable;
                 autoEnabled_ = enabled;
-                refreshStatus(enabled ? L"자동 복구 Dry-run 활성화" : L"자동 복구 Dry-run 비활성화");
+                refreshStatus(enabled ? L"승인 후 자동 복구 활성화" : L"자동 복구 비활성화");
             }
         }
-        else if (wParam != manager::ReadDryRun) return manager::Unavailable;
-        return autoEnabled_ ? manager::DryRunOn : manager::DryRunOff;
+        else if (wParam != manager::ReadMode) return manager::Unavailable;
+        const auto directory = autoEnabled_ ? authorization::bin() : std::filesystem::path{};
+        return !directory.empty() && authorization::protectedObject(directory / L"PersonalApoRecovery.exe") ?
+            manager::ModeApproval : manager::ModeOff;
     }
     switch (message)
     {
+    case ApprovalMessage:
+        offerApproval();
+        return 0;
     case RecoveryFinishedMessage:
         finishRepair();
         return 0;
+    case WM_COPYDATA:
+        return recordIntent(reinterpret_cast<const COPYDATASTRUCT*>(lParam));
+    case WM_POWERBROADCAST:
+        if (wParam != PBT_APMRESUMEAUTOMATIC && wParam != PBT_APMRESUMESUSPEND)
+            return DefWindowProcW(window_, message, wParam, lParam);
+        identities_.clear();
+        [[fallthrough]];
+    case RegistryWatcher::message:
+        registryDirty_ = true;
+        if (!SetTimer(window_, AudioTimer, MergeIntervalMs, nullptr)) processChanges();
+        return TRUE;
     case manager::DeviceNotifications::message:
         if (notifications_.active() && !SetTimer(window_, AudioTimer, MergeIntervalMs, nullptr)) processChanges();
         return 0;
@@ -173,6 +193,11 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         {
             KillTimer(window_, AudioTimer);
             processChanges();
+        }
+        else if (wParam == RetryTimer)
+        {
+            KillTimer(window_, RetryTimer);
+            refreshStatus({});
         }
         else if (wParam == RecoveryTimer)
         {
@@ -211,6 +236,8 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         closeRecoveryHandles();
         KillTimer(window_, AudioTimer);
         KillTimer(window_, RecoveryTimer);
+        KillTimer(window_, RetryTimer);
+        registry_.stop();
         notifications_.stop();
         editor_.reset();
         tray_.remove(window_);
@@ -265,11 +292,31 @@ void Manager::closeApplication()
 
 void Manager::processChanges()
 {
-    if (notifications_.takeChanges()) refreshStatus({});
+    const auto changed = notifications_.takeChanges();
+    if (changed) identities_.clear();
+    if (std::exchange(registryDirty_, false) || changed) refreshStatus({});
 }
 
 void Manager::refreshStatus(std::wstring reason)
 {
+    std::set<std::wstring> keys{L"SOFTWARE\\EqualizerAPO"};
+    for (unsigned index : {0U, 1U})
+    {
+        const auto guid = apoSlotGuid(index);
+        keys.insert(L"SOFTWARE\\Classes\\CLSID\\" + guid + L"\\InprocServer32");
+        keys.insert(L"SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects\\" + guid);
+    }
+    for (const auto& target : targets_)
+    {
+        GUID verified{};
+        if (!target.selected() || target.identity.guid.size() != 38 || FAILED(IIDFromString(target.identity.guid.c_str(), &verified))) continue;
+        keys.insert(std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\") +
+            (target.direction == Direction::input ? L"Capture\\" : L"Render\\") + target.identity.guid + L"\\FxProperties");
+        keys.insert(L"SOFTWARE\\EqualizerAPO\\Child APOs\\" + target.identity.guid);
+    }
+    const bool complete = registry_.update(window_, keys);
+    if (!complete && registryComplete_) log(L"Registry change notification unavailable");
+    registryComplete_ = complete;
     auto snapshot = manager::readAudioStatus(notifications_.enumerator());
     status_ = manager::formatAudioStatus(snapshot);
     updateRecovery(snapshot);

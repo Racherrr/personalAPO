@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include <QUuid>
 #include "SettingsStore.h"
 #include <QRegularExpression>
 #include "EditorLabels.h"
@@ -276,7 +277,7 @@ void Window::applyBundleDefaults()
 void Window::refreshDevices()
 {
     pendingRefresh_ = false;
-    syncDryRun();
+    syncRecoveryMode();
     if (!watcher_.files().contains(snapshotPath_) && QFile::exists(snapshotPath_))
         watcher_.addPath(snapshotPath_);
     snapshot_ = readManager(snapshotPath_);
@@ -524,9 +525,6 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
             u"APO DLL 또는 Device Selector의 Qt 런타임이 없습니다. 개발용 패키지와 설치 경로를 확인하세요."_s);
         return;
     }
-    if (QMessageBox::question(this, "personalAPO",
-            u"선택한 장치의 APO 등록을 변경할까요? 적용에 관리자 승인이 필요합니다."_s,
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     if (path != ui::installedDevSelectorPath())
     {
         QMessageBox::warning(this, "personalAPO", u"설치 경로가 바뀌었습니다. 다시 시도하세요."_s);
@@ -551,9 +549,34 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
     open.lpParameters = parameters.c_str();
     open.lpDirectory = workingDirectory.c_str();
     open.nShow = SW_SHOWNORMAL;
+    QString records;
+    if (batch.isEmpty())
+        records = id.left(1) + (remove ? u"0"_s : u"1"_s) + device->guid;
+    else for (const auto& row : batch.split(';'))
+    {
+        const auto fields = row.split(',');
+        if (fields.size() != 5) return;
+        records += fields[0] + fields[3] + fields[1];
+    }
+    const auto operation = QUuid::createUuid().toString() + ':' + records;
+    const auto recordIntent = [operation](QChar phase) {
+        const auto packet = (phase + operation).toStdWString();
+        COPYDATASTRUCT data{manager::IntentMessage, static_cast<DWORD>(packet.size() * sizeof(wchar_t)),
+            const_cast<wchar_t*>(packet.data())};
+        DWORD_PTR reply{};
+        const auto target = FindWindowW(manager::ManagerWindowClass, nullptr);
+        return target && SendMessageTimeoutW(target, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &reply) && reply;
+    };
+    if (!recordIntent(u'B'))
+    {
+        QMessageBox::warning(this, "personalAPO", u"장치 식별 또는 등록 의도 저장 실패. 장치 목록을 새로 고치세요."_s);
+        return;
+    }
     if (!ShellExecuteExW(&open))
     {
         const auto error = GetLastError();
+        recordIntent(u'X');
         QMessageBox::information(this, "personalAPO", error == ERROR_CANCELLED
             ? u"장치 관리가 취소되었습니다."_s
             : u"Device Selector를 시작하지 못했습니다. Windows 오류: %1."_s.arg(error));
@@ -562,14 +585,19 @@ void Window::openDeviceSelector(const QString& id, bool remove, const QString& b
     {
         auto* notifier = new QWinEventNotifier(open.hProcess, this);
         connect(notifier, &QObject::destroyed, [handle = open.hProcess] { CloseHandle(handle); });
-        connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, id, remove, handle = open.hProcess] {
+        connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, id, remove, recordIntent, handle = open.hProcess] {
             DWORD exitCode{};
             const bool reported = GetExitCodeProcess(handle, &exitCode);
             notifier->setEnabled(false);
             notifier->deleteLater();
+            const bool confirmed = reported && (exitCode == 0 || exitCode == 3);
+            const bool intentSaved = confirmed && recordIntent(u'C');
+            if (reported && exitCode == 1) recordIntent(u'X');
             const bool refreshed = requestManager(manager::RefreshStatus) == manager::Refreshed;
             refreshDevices();
-            if (!refreshed)
+            if (confirmed && !intentSaved)
+                statusBar()->showMessage(u"장치 상태 또는 등록 의도를 재확인하지 못했습니다. 복구를 보류합니다."_s);
+            else if (!refreshed)
                 statusBar()->showMessage(u"Device Selector가 종료되었습니다. Manager 상태를 새로 고침하세요."_s);
             else if (!reported || exitCode > 3)
                 statusBar()->showMessage(u"장치 등록 작업 결과를 확인할 수 없습니다."_s);

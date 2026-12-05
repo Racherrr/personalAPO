@@ -36,6 +36,7 @@
 #include "DeviceSelector.h"
 #include "ReceiveThread.h"
 #include "RegistrationActivation.h"
+#include "../Manager/DevLifecycleLock.h"
 
 namespace
 {
@@ -55,6 +56,7 @@ int applyBatch(const QString& request)
 		seen.insert(guid);
 		validated.append(row);
 	}
+    if (!activation::confirmRegistration(nullptr, validated.size())) return 1;
 	QStringList failures;
 	int unchanged = 0;
 	QList<activation::EndpointChange> changes;
@@ -80,6 +82,7 @@ int applyBatch(const QString& request)
 			activation::EndpointChange change{guid, name, capture, enabled, desired};
 			if (activation::changeRegistration(info, change)) changes.append(change);
 			else ++unchanged;
+			if (change.receiptFailed) failures.append(name + QStringLiteral(" : recovery receipt unavailable"));
 		}
 		catch (RegistryException& error) { failures.append(name + ": " + QString::fromStdWString(error.getMessage())); }
 	}
@@ -157,16 +160,12 @@ int main(int argc, char* argv[])
 			QMessageBox::critical(nullptr, "personalAPO", "Invalid endpoint request or development APO installation.");
 			return 2;
 		}
-		const HANDLE operation = CreateMutexW(nullptr, FALSE, L"Global\\personalAPO.DevLifecycle.v1");
-		if (!operation) return 2;
-		const auto closeOperation = qScopeGuard([&] { CloseHandle(operation); });
-		const auto acquired = WaitForSingleObject(operation, 0);
-		if (acquired != WAIT_OBJECT_0 && acquired != WAIT_ABANDONED)
+		manager::DevLifecycleLock operation;
+		if (!operation)
 		{
 			QMessageBox::warning(nullptr, "personalAPO", "Another APO installation or device operation is running.");
 			return 2;
 		}
-		const auto releaseOperation = qScopeGuard([&] { ReleaseMutex(operation); });
 		if (bulk) return applyBatch(args.at(2));
 		DeviceSelector dialog(nullptr, args.at(2), args.at(3) == "input", args.at(4) == "remove");
 		dialog.show();

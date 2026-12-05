@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DeviceIdentity.h"
 #include <deque>
 #include <optional>
 #include <string>
@@ -18,6 +19,7 @@ struct Endpoint
     unsigned observedSlots{};
     bool emptyFxSlots{};
     std::wstring guid{};
+    std::optional<DeviceIdentity> identity;
 };
 
 struct EndpointList

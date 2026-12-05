@@ -1,5 +1,8 @@
 #include "LiveConfigTransaction.h"
 #include "ApoConfig.h"
+#ifdef Q_OS_WIN
+#include "../Manager/DevLifecycleLock.h"
+#endif
 #include "ManagerClient.h"
 
 using namespace Qt::StringLiterals;
@@ -8,6 +11,10 @@ namespace ui
 {
 WriteResult writeConfig(const ConfigWrite& request)
 {
+#ifdef Q_OS_WIN
+    manager::DevLifecycleLock lifecycle;
+    if (!lifecycle) return WriteResult{u"장치 등록 또는 복구가 진행 중입니다. 완료 후 다시 적용하세요."_s, {}, {}};
+#endif
     const auto current = readConfig(request.path);
     if (!current.error.isEmpty()) return WriteResult{current.error, {}, {}};
     const auto result = prepareConfig(current.bytes, request.expected, request.guid, request.nodes, request.enabled);

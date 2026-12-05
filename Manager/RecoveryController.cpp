@@ -1,5 +1,6 @@
 #include "ManagerProcess.h"
-#include "RecoveryIdentity.h"
+#include "RecoveryAuthorization.h"
+#include "IdentityProperties.h"
 #include "SlotRepair.h"
 #include <shellapi.h>
 #include <algorithm>
@@ -96,7 +97,20 @@ void Manager::toggleTarget(const manager::Target& target)
     auto next = targets_;
     const auto existing = std::find(next.begin(), next.end(), target);
     const bool enabling = existing == next.end();
-    if (enabling) next.push_back(target);
+    if (!enabling && existing->intent != RegistrationIntent::legacy)
+    {
+        repairMessage(L"등록 의도는 장치 관리에서 변경하세요. 기존 장치 기록을 유지합니다.");
+        return;
+    }
+    if (enabling)
+    {
+        Target added = target;
+        Microsoft::WRL::ComPtr<IMMDevice> endpoint;
+        if (notifications_.enumerator() && SUCCEEDED(notifications_.enumerator()->GetDevice(target.id.c_str(), endpoint.GetAddressOf())))
+            added.identity = readIdentity(endpoint.Get());
+        if (!TargetSettings::assignLogicalId(added)) { repairMessage(L"장치 식별자를 생성하지 못했습니다."); return; }
+        next.push_back(std::move(added));
+    }
     else next.erase(existing);
     if (next.size() > manager::TargetLimit || !settings_.save(next, autoEnabled_))
     {
@@ -151,7 +165,24 @@ void Manager::repairMessage(const wchar_t* message)
     MessageBoxW(window_, message, AppName, MB_OK | MB_ICONINFORMATION);
 }
 
-void Manager::startRepair(const manager::Target& target)
+void Manager::offerApproval()
+{
+    if (!scheduled_ || !autoEnabled_ || closing_ || recoveryProcess_ || launching_) { scheduled_.reset(); return; }
+    const Target target = *scheduled_;
+    scheduled_.reset();
+    auto it = std::find(targets_.begin(), targets_.end(), target);
+    if (it == targets_.end() || it->intent != RegistrationIntent::registered || !it->transaction.empty()) return;
+    auto next = targets_;
+    next[static_cast<size_t>(it - targets_.begin())].transaction = L"offered";
+    if (!settings_.save(next, autoEnabled_)) { log(L"Could not persist recovery prompt suppression"); return; }
+    targets_ = std::move(next);
+    launching_ = true;
+    startRepair(target, true);
+    launching_ = false;
+    if (!recoveryProcess_ && window_) PostMessageW(window_, RegistryWatcher::message, 0, 0);
+}
+
+void Manager::startRepair(const manager::Target& target, bool approval)
 {
     using namespace manager;
     if (recoveryProcess_) return;
@@ -164,16 +195,14 @@ void Manager::startRepair(const manager::Target& target)
         repairMessage(L"슬롯만 누락된 복구 후보가 아닙니다. 설정 파일과 최근 상태를 확인하십시오.");
         return;
     }
+    if (target.intent != RegistrationIntent::registered)
+    {
+        repairMessage(L"장치 관리에서 장치 등록과 보호된 복구 기록을 먼저 확인하세요.");
+        return;
+    }
     if (!knownMode(target.observedSlots, target.direction == Direction::input))
     {
         repairMessage(L"이전에 확인한 설치 모드가 없어 복구를 중단했습니다.");
-        return;
-    }
-    const auto message = target.id + L"\n" + describeDecision(*assessment->shown) +
-        L"\n\n이 장치의 APO 슬롯만 복구하시겠습니까?";
-    if (MessageBoxW(window_, message.c_str(), AppName, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
-    {
-        log(L"수동 복구 취소");
         return;
     }
     if (!window_) return;
@@ -208,8 +237,14 @@ void Manager::startRepair(const manager::Target& target)
         }
     }
     const auto path = protectedPath.wstring();
+    const auto directory = authorization::bin();
+    if (directory.empty() || !authorization::protectedObject(path) || directory != protectedPath.parent_path())
+    {
+        repairMessage(L"복구 Helper 보호 권한을 확인할 수 없습니다.");
+        return;
+    }
     const auto workingDirectory = protectedPath.parent_path().wstring();
-    const auto args = std::wstring(L"restore-slots ") +
+    const auto args = std::wstring(approval ? L"approve-r1 " : L"restore-slots ") +
         (target.direction == Direction::input ? L"input " : L"output ") + L"\"" + target.id +
         L"\" " + sid;
     SHELLEXECUTEINFOW launch{};
@@ -231,6 +266,7 @@ void Manager::startRepair(const manager::Target& target)
         CloseHandle(launch.hProcess);
         return;
     }
+    if (approval) activeApproval_ = target;
     recoveryProcess_ = launch.hProcess;
     if (!RegisterWaitForSingleObject(&recoveryWait_, recoveryProcess_, recoveryDone, window_,
             INFINITE, WT_EXECUTEONLYONCE))
@@ -254,6 +290,21 @@ void Manager::finishRepair()
     DWORD code{};
     const bool gotResult = GetExitCodeProcess(recoveryProcess_, &code) != FALSE;
     closeRecoveryHandles();
+    auto approval = std::exchange(activeApproval_, std::nullopt);
+    if (approval && gotResult && code == static_cast<DWORD>(RepairResult::rolledBack))
+    {
+        auto next = targets_;
+        auto it = std::find(next.begin(), next.end(), *approval);
+        if (it != next.end() && it->transaction == L"offered")
+        {
+            it->transaction.clear();
+            if (settings_.save(next, autoEnabled_))
+            {
+                targets_ = std::move(next);
+                SetTimer(window_, RetryTimer, 31000, nullptr);
+            }
+        }
+    }
     const wchar_t* message = L"복구 결과를 확인할 수 없습니다.";
     if (gotResult)
     {
@@ -261,6 +312,8 @@ void Manager::finishRepair()
         switch (static_cast<RepairResult>(code))
         {
         case RepairResult::success: message = L"APO 슬롯 복구 확인. 실제 음향 처리는 미검증입니다."; break;
+        case RepairResult::restartFailed: message = L"슬롯 등록 복구 확인. 오디오 서비스 재시작 실패."; break;
+        case RepairResult::postRestartUnknown: message = L"서비스 재시작 후 슬롯 재확인 실패."; break;
         case RepairResult::cancelled: message = L"수동 복구 취소."; break;
         case RepairResult::busy: message = L"다른 복구 요청이 진행 중입니다."; break;
         case RepairResult::notSelected: message = L"동일 계정의 적용 대상 설정을 확인할 수 없습니다."; break;
@@ -278,44 +331,70 @@ void Manager::finishRepair()
 }
 
 std::wstring Manager::autoStatus(const manager::Target& target, manager::Decision decision,
-    std::uint64_t now, bool emptySlots)
+    std::uint64_t, bool emptySlots)
 {
     using namespace manager;
-    if (!autoEnabled_) return {};
+    if (!autoEnabled_ || target.intent != RegistrationIntent::registered)
+    {
+        if (decision.state == DryRunState::candidate && decision.faults == SlotMissing)
+        {
+            if (!knownMode(target.observedSlots, target.direction == Direction::input) || !emptySlots)
+                return L"R2 · 설치 모드 또는 슬롯 수동 확인";
+            const auto* blocked = previewSlotRepair(notifications_.enumerator(), target);
+            return blocked ? std::wstring(L"수동 확인 필요 · ") + blocked : L"R1 조건 확인 · 읽기 전용";
+        }
+        return {};
+    }
     if (decision.state != DryRunState::candidate) return {};
     if (decision.faults != SlotMissing) return L"보류 · 설정 파일 문제";
     if (!knownMode(target.observedSlots, target.direction == Direction::input))
         return L"보류 · 이전 설치 모드 확인 불가";
-    if (!emptySlots) return L"보류 · FX 키 조회 불가 또는 기존 슬롯 값 존재";
+    if (!emptySlots) return L"R2 · 기존 슬롯 또는 조회 불가. 장치 관리에서 확인";
     if (recoveryProcess_) return L"대기 · 수동 복구 진행 중";
 
-    switch (autoRecovery_.begin(target, now))
+    if (autoRecovery_.stopped()) return L"중단 · 원상복구 실패";
+    if (!target.transaction.empty()) return L"승인 요청 처리됨 · 같은 이상에 대한 재요청 보류";
+    const auto reason = previewSlotRepair(notifications_.enumerator(), target);
+    if (reason) return std::wstring(L"수동 확인 필요 · ") + reason;
+    const auto dir = authorization::bin();
+    if (!authorization::recoveryUnblocked(dir)) return L"복구 차단 · 보호된 설치 또는 이전 작업 상태 확인 필요";
+    const auto path = authorization::receiptPath(dir, target.identity.guid, target.direction == Direction::input);
+    authorization::Receipt record;
+    Microsoft::WRL::ComPtr<IMMDevice> device;
+    if (dir.empty() || !authorization::protectedObject(dir / L"PersonalApoRecovery.exe") || !authorization::load(path, record) ||
+        !notifications_.enumerator() || FAILED(notifications_.enumerator()->GetDevice(target.id.c_str(), device.GetAddressOf())) ||
+        !authorization::bound(record, target.observedSlots, target.id, target.identity.guid, readIdentity(device.Get())))
+        return L"수동 확인 필요 · 보호된 Helper 또는 관리자 등록 기록 불일치";
+    if (!authorization::available(record))
     {
-    case AutoState::ready:
+        const auto seconds = authorization::utcSeconds();
+        if (record.attempts < 2 && seconds >= record.last && seconds - record.last < 30)
+            SetTimer(window_, RetryTimer, static_cast<UINT>((30 - (seconds - record.last)) * 1000), nullptr);
+        return L"복구 보류 · 보호된 재시도 간격 또는 횟수 제한";
+    }
+    if (!scheduled_ && !launching_ && !recoveryProcess_)
     {
-        const auto global = readAudioStatus(nullptr, true);
-        const wchar_t* blocked = global.registration != Registration::present || global.config != Presence::found
-            ? L"전역 등록 또는 설정 파일 재확인 실패"
-            : previewSlotRepair(notifications_.enumerator(), target);
-        autoRecovery_.finish(blocked ? RepairResult::prerequisites : RepairResult::success, true);
-        if (blocked)
-        {
-            log(std::wstring(L"자동 복구 Dry-run 차단 · ") + target.id + L" · " + blocked);
-            return std::wstring(L"보류 · ") + blocked;
-        }
-        return L"검증 통과 · 슬롯 복구 조건 확인 (Dry-run)";
+        scheduled_ = target;
+        if (!PostMessageW(window_, ApprovalMessage, 0, 0)) scheduled_.reset();
     }
-    case AutoState::previewed: return L"검증 통과 · 슬롯 복구 조건 확인 (Dry-run)";
-    case AutoState::completed: return L"등록 복구 확인";
-    case AutoState::running: return L"대기 · 다른 복구 진행 중";
-    case AutoState::cooldown: return L"보류 · 재확인 간격 제한";
-    case AutoState::paused: return L"일시 중단 · 재확인 한도 도달";
-    case AutoState::stopped: return L"중단 · 이전 원상복구 실패";
-    }
-    return {};
+    return L"R1 · 관리자 승인 대기";
+
 }
 
-void Manager::updateRecovery(const manager::AudioStatus& snapshot)
+const DeviceIdentity* Manager::identityFor(const std::wstring& id)
+{
+    auto cached = identities_.find(id);
+    if (cached == identities_.end())
+    {
+        if (identities_.size() >= TargetLimit * 4) return nullptr;
+        Microsoft::WRL::ComPtr<IMMDevice> device;
+        if (!notifications_.enumerator() || FAILED(notifications_.enumerator()->GetDevice(id.c_str(), device.GetAddressOf()))) return nullptr;
+        cached = identities_.emplace(id, readIdentity(device.Get())).first;
+    }
+    return &cached->second;
+}
+
+void Manager::updateRecovery(manager::AudioStatus& snapshot)
 {
     using namespace manager;
     assessments_.erase(std::remove_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
@@ -323,14 +402,14 @@ void Manager::updateRecovery(const manager::AudioStatus& snapshot)
     }), assessments_.end());
 
     autoRecovery_.retain(targets_);
-    status_ += autoEnabled_ ? L"\n\n자동 복구 검증: 켜짐 (Dry-run)" : L"\n\n자동 복구 검증: 꺼짐";
+    status_ += autoEnabled_ ? L"\n\n자동 복구: 승인 후 복구" : L"\n\n자동 복구: 사용 안 함";
     if (autoRecovery_.stopped()) status_ += L"\n자동 복구 검증 중단 · 원상복구 실패";
-    status_ += L"\nAPO 적용 대상 · Dry-run";
+    status_ += L"\nAPO 등록 의도 및 복구 판단";
     if (!settings_.loaded()) status_ += L"\n  적용 대상 설정을 읽을 수 없어 판단 및 편집 중지";
     else if (targets_.empty()) status_ += L"\n  지정된 대상 없음 (모든 장치 판단 제외)";
     const auto now = GetTickCount64();
     unsigned nextDelay = 0;
-    for (const auto& target : targets_)
+    for (auto& target : targets_)
     {
         auto assessment = std::find_if(assessments_.begin(), assessments_.end(), [&](const auto& entry) {
             return entry.target == target;
@@ -340,24 +419,77 @@ void Manager::updateRecovery(const manager::AudioStatus& snapshot)
             assessments_.push_back({target, {}, {}, {}});
             assessment = std::prev(assessments_.end());
         }
-        const auto& list = devicesFor(snapshot, target.direction);
+        assessment->target = target;
+        auto& list = target.direction == Direction::input ? snapshot.inputs : snapshot.outputs;
         const auto device = std::find_if(list.active.begin(), list.active.end(), [&](const auto& entry) {
             return entry.id == target.id;
         });
         const bool active = device != list.active.end();
         const auto connection = active ? Presence::found : (list.complete ? Presence::missing : Presence::unknown);
-        const auto slot = active ? device->apoBinding : Presence::unknown;
-        const auto decision = assessment->check.observe(assessRecovery(true, connection,
+        bool identityConflict = false;
+        if (active && !target.identity.guid.empty())
+        {
+            const auto* live = identityFor(device->id);
+            if (live) device->identity = *live;
+            identityConflict = !live || matchIdentity(true, true, target.identity, *live) != IdentityMatch::exact;
+        }
+        const auto slot = active && !identityConflict ? device->apoBinding : Presence::unknown;
+        const bool intended = target.selected();
+        const auto decision = assessment->check.observe(assessRecovery(intended, connection,
             snapshot.registration, slot, snapshot.config), now);
         const std::wstring name = active && !device->name.empty() ? device->name : target.id;
-        const auto line = std::wstring(directionLabel(target.direction)) + L" " + name + L": " + describeDecision(decision);
+        const bool changedMode = decision.state == DryRunState::registered && target.observedSlots &&
+            device->observedSlots != target.observedSlots;
+        const auto line = std::wstring(directionLabel(target.direction)) + L" " + name + L": " + (changedMode ? L"R2 · 설치 모드 또는 슬롯 변경. 장치 관리에서 확인" : describeDecision(decision));
         status_ += L"\n  " + line;
+        if (identityConflict) status_ += L" · 장치 식별 불일치 또는 조회 실패";
+        if (target.pendingRegistration()) status_ += L" · 등록 작업 결과 재확인 필요";
+        if (target.intent == RegistrationIntent::unregistered) status_ += L" · 사용자 등록 해제";
         if (!assessment->shown || !(*assessment->shown == decision)) log(L"Dry-run " + line);
         assessment->shown = decision;
         if (decision.state == DryRunState::registered && active && device->observedSlots &&
             device->observedSlots == target.observedSlots)
+        {
             autoRecovery_.healthy(target);
-        if (decision.state == DryRunState::disconnected) autoRecovery_.disconnected(target);
+            if (target.transaction == L"offered" && !launching_ && !recoveryProcess_)
+            {
+                target.transaction.clear();
+                if (!settings_.save(targets_, autoEnabled_)) target.transaction = L"offered";
+            }
+        }
+        if (decision.state == DryRunState::disconnected)
+        {
+            autoRecovery_.disconnected(target);
+            if (!target.identity.guid.empty() && notifications_.enumerator())
+            {
+                MigrationCandidates candidates;
+                // Where supported Core Audio may resolve the saved Stable ID directly.
+                // Enumerating the bounded active list also detects non-unique matches.
+                Microsoft::WRL::ComPtr<IMMDevice> resolved;
+                std::wstring resolvedId;
+                if (!target.identity.stable.empty() && SUCCEEDED(notifications_.enumerator()->GetDevice(
+                    target.identity.stable.c_str(), resolved.GetAddressOf())))
+                {
+                    LPWSTR raw{};
+                    if (SUCCEEDED(resolved->GetId(&raw)) && raw) resolvedId = raw;
+                    CoTaskMemFree(raw);
+                }
+                for (const auto& endpoint : list.active)
+                {
+                    const auto* identity = identityFor(endpoint.id);
+                    if (!identity) continue;
+                    const auto match = matchIdentity(true, false, target.identity, *identity);
+                    const bool resolutionConflict = match == IdentityMatch::stableCandidate &&
+                        !resolvedId.empty() && resolvedId != endpoint.id;
+                    const bool mapped = std::find(targets_.begin(), targets_.end(),
+                        Target{target.direction, endpoint.id}) != targets_.end();
+                    candidates.observe(match, resolutionConflict || mapped, endpoint.name);
+                }
+                if (candidates.blocked) status_ += L" · R3 매핑 충돌. 기존 장치 기록 유지";
+                else if (candidates.count == 1) status_ += L" · R3 수동 확인 후보: " + candidates.name;
+                else if (candidates.count > 1) status_ += L" · R3 후보가 여러 개입니다. 자동 이전 보류";
+            }
+        }
         const auto automation = autoStatus(target, decision, now, active && device->emptyFxSlots);
         if (!automation.empty())
         {

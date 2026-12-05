@@ -27,3 +27,11 @@ Use this map to locate the implementation and its immediate dependencies. See [A
 | Recovery | `Manager/RecoveryController.cpp` contains Manager recovery coordination. `TargetSettings`, `Recovery`, and `AutoRecovery` handle target data and decisions. `RecoveryHelper.cpp` is the privileged entry point and `SlotRepair.h` provides the transaction. | Dry-run remains read-only. Test `ManagerAutoRecovery.cpp` and `ManagerSlotRepair.cpp`. Verify actual writes only in the approved isolated Windows workflow. |
 | DSP and packaging | Upstream `EqualizerAPO/`, `FilterEngine.cpp`, `filters/`, and `helpers/` implement the DLL and configuration processing. `Setup/` and `scripts/windows/` implement packaging and development deployment. | The DLL reads APO-compatible configuration. Use the existing [DSP baseline and Windows validation](docs/WINDOWS-DSP-BASELINE.md). |
 | Build registration | `PersonalUI/PersonalUI.pro` and `InlineEditor.pri` register Qt sources, MOC inputs, forms, and resources. `Manager/Manager.vcxproj` registers native sources and libraries. | [Windows x64 build instructions](docs/WINDOWS-X64-BUILD.md) cover all targets. The UI target includes Manager and stages both programs. |
+
+
+### Registration intent and recovery
+
+- `Manager/RegistrationIntent.cpp`, `TargetFormat.h`, and `TargetSettings.cpp` own ordinary-user registration preferences. Endpoint ID plus direction continues to reference the editor's EQ, alias and preset state.
+- `IdentityProperties.cpp` reads Core Audio and PnP properties. `DeviceIdentity.h` compares them. `RegistryWatcher.cpp` handles one-shot registry notifications on the Manager message loop.
+- `RecoveryAuthorization.h` checks protected objects and scoped interactive receipts. `InstallHistory.h` fingerprints upstream install history. `RecoveryHelper.cpp` owns the slot transaction and crash interlock. Both registration tools use `DeviceSelector/NativeAudioRestart.h`.
+- Portable tests: `ManagerDeviceIdentity`, `ManagerTargetFormat`, `ManagerAutoRecovery`, `ManagerSlotRepair`, `AudioServiceRestart`. Windows fixture tests and deployment commands: `docs/WINDOWS-RECOVERY.md`.

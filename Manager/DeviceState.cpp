@@ -21,7 +21,8 @@ std::vector<manager::EndpointChange> manager::DeviceTracker::update(const Endpoi
             if (reactivated) recentInactive_.erase(inactive);
             changes.push_back({reactivated ? ChangeKind::reactivated : ChangeKind::added, endpoint.id, endpoint.name});
         }
-        else if (previous->second.name != endpoint.name || previous->second.apoBinding != endpoint.apoBinding)
+        else if (previous->second.name != endpoint.name || previous->second.apoBinding != endpoint.apoBinding ||
+            previous->second.observedSlots != endpoint.observedSlots || previous->second.guid != endpoint.guid)
             changes.push_back({ChangeKind::updated, endpoint.id, endpoint.name});
     }
 

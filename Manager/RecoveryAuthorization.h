@@ -1,0 +1,177 @@
+#pragma once
+#include "RecoveryIdentity.h"
+#include "DeviceIdentity.h"
+#include "InstallHistory.h"
+#include <objbase.h>
+#include <aclapi.h>
+#include <filesystem>
+#include <sstream>
+#include <vector>
+#include <algorithm>
+
+namespace manager::authorization
+{
+namespace fs = std::filesystem;
+inline bool trustedSid(PSID sid)
+{
+    return sid && (IsWellKnownSid(sid, WinBuiltinAdministratorsSid) || IsWellKnownSid(sid, WinLocalSystemSid));
+}
+inline bool trustedInstaller(PSID sid)
+{
+    PSID raw{};
+    if (!sid || !ConvertStringSidToSidW(L"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", &raw)) return false;
+    const std::unique_ptr<void, decltype(&LocalFree)> owned(raw, LocalFree);
+    return EqualSid(sid, raw) != FALSE;
+}
+inline bool protectedObject(const fs::path& path, bool systemAncestor = false)
+{
+    const auto flags = GetFileAttributesW(path.c_str());
+    if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    PSID owner{};
+    PACL acl{};
+    PSECURITY_DESCRIPTOR sd{};
+    if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        &owner, nullptr, &acl, nullptr, &sd) != ERROR_SUCCESS) return false;
+    const std::unique_ptr<void, decltype(&LocalFree)> descriptor(sd, LocalFree);
+    if ((!trustedSid(owner) && !(systemAncestor && trustedInstaller(owner))) || !acl || !IsValidAcl(acl)) return false;
+    for (DWORD i = 0; i < acl->AceCount; ++i)
+    {
+        void* value{};
+        if (!GetAce(acl, i, &value)) return false;
+        const auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(value);
+        if ((ace->Header.AceFlags & INHERIT_ONLY_ACE) || ace->Header.AceType == ACCESS_DENIED_ACE_TYPE) continue;
+        if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE) return false;
+        auto* sid = const_cast<DWORD*>(&ace->SidStart);
+        if (trustedSid(sid) || (systemAncestor && trustedInstaller(sid))) continue;
+        DWORD unsafe = GENERIC_ALL | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER | DELETE | FILE_DELETE_CHILD |
+            FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA;
+        if (!systemAncestor) unsafe |= FILE_WRITE_DATA | FILE_APPEND_DATA;
+        if (ace->Mask & unsafe) return false;
+    }
+    return true;
+}
+
+inline fs::path bin()
+{
+    wchar_t programFiles[MAX_PATH]{};
+    DWORD bytes = sizeof(programFiles);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
+        L"ProgramFilesDir", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, programFiles, &bytes) != ERROR_SUCCESS)
+        return {};
+    const fs::path base(programFiles);
+    if (!base.is_absolute() || GetDriveTypeW(base.root_path().c_str()) != DRIVE_FIXED) return {};
+    for (auto ancestor = base;; ancestor = ancestor.parent_path())
+    {
+        if (!protectedObject(ancestor, true)) return {};
+        if (ancestor == ancestor.root_path()) break;
+    }
+    const auto root = base / L"personalAPO-Dev";
+    const auto path = root / L"bin";
+    if (!protectedObject(root) || !protectedObject(path) || !protectedObject(root / L"personalAPO-dev.owner")) return {};
+    return path;
+}
+
+inline bool recoveryUnblocked(const fs::path& directory)
+{
+    if (directory.empty()) return false;
+    return GetFileAttributesW((directory / L"repair.blocked").c_str()) == INVALID_FILE_ATTRIBUTES &&
+        GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+
+// An administrator-confirmed receipt is evidence for interactive R1 only. No scheduler consumes it.
+struct Receipt
+{
+    std::wstring sid;
+    unsigned mask{};
+    unsigned attempts{};
+    unsigned long long last{};
+    std::wstring endpoint, stable, container, parent, physical, hardware, interfaceId, unique, serial, history;
+};
+inline bool bound(const Receipt& receipt, unsigned mask, const std::wstring& endpoint,
+    const std::wstring& guid, const DeviceIdentity& live)
+{
+    const DeviceIdentity saved{guid, receipt.stable, receipt.container, receipt.parent, receipt.physical,
+        receipt.hardware, receipt.interfaceId, receipt.unique, receipt.serial};
+    return receipt.mask == mask && receipt.endpoint == endpoint && receipt.sid == recoveryUserSid() &&
+        receipt.history.size() == 64 && historyDigest(guid) == receipt.history &&
+        matchIdentity(true, true, saved, live) == IdentityMatch::exact;
+}
+inline unsigned long long utcSeconds()
+{
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER value{};
+    value.LowPart = now.dwLowDateTime;
+    value.HighPart = now.dwHighDateTime;
+    return value.QuadPart / 10000000;
+}
+inline bool available(const Receipt& receipt)
+{
+    const auto now = utcSeconds();
+    return receipt.attempts < 2 && now >= receipt.last && now - receipt.last >= 30;
+}
+inline std::vector<std::wstring*> fields(Receipt& value)
+{
+    return {&value.sid, &value.endpoint, &value.stable, &value.container, &value.parent,
+        &value.physical, &value.hardware, &value.interfaceId, &value.unique, &value.serial, &value.history};
+}
+inline fs::path receiptPath(const fs::path& directory, const std::wstring& guid, bool input)
+{
+    GUID parsed{};
+    wchar_t canonical[39]{};
+    if (directory.empty() || guid.size() != 38 || FAILED(IIDFromString(guid.c_str(), &parsed)) ||
+        !StringFromGUID2(parsed, canonical, 39) || _wcsicmp(canonical, guid.c_str())) return {};
+    return directory / ((input ? std::wstring(L"capture-") : std::wstring(L"render-")) + canonical + L".r1");
+}
+inline bool save(const fs::path& path, Receipt value)
+{
+    if (path.empty()) return false;
+    std::wstring text = L"R1-v1\n" + std::to_wstring(value.mask) + L" " + std::to_wstring(value.attempts) +
+        L" " + std::to_wstring(value.last) + L"\n";
+    for (const auto* field : fields(value))
+    {
+        if (field->size() > 2048 || field->find_first_of(L"\r\n") != std::wstring::npos ||
+            field->find(L'\0') != std::wstring::npos) return false;
+        text += *field + L'\n';
+    }
+    GUID nonce{};
+    wchar_t suffix[39]{};
+    if (FAILED(CoCreateGuid(&nonce)) || !StringFromGUID2(nonce, suffix, 39)) return false;
+    const auto temp = path.wstring() + suffix;
+    PSECURITY_DESCRIPTOR sd{};
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)", SDDL_REVISION_1, &sd, nullptr)) return false;
+    const std::unique_ptr<void, decltype(&LocalFree)> descriptor(sd, LocalFree);
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), sd, FALSE};
+    const auto handle = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    DWORD written{}, bytes = static_cast<DWORD>(text.size() * sizeof(wchar_t));
+    const bool ok = WriteFile(handle, text.data(), bytes, &written, nullptr) && written == bytes && FlushFileBuffers(handle);
+    CloseHandle(handle);
+    if (ok && protectedObject(temp) && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(temp.c_str());
+    return false;
+}
+inline bool load(const fs::path& path, Receipt& value)
+{
+    if (path.empty() || !protectedObject(path)) return false;
+    const auto handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    const std::unique_ptr<void, decltype(&CloseHandle)> file(handle, CloseHandle);
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(handle, &size) || size.QuadPart <= 0 || size.QuadPart > 65536 || size.QuadPart % sizeof(wchar_t)) return false;
+    std::wstring text(static_cast<size_t>(size.QuadPart) / sizeof(wchar_t), L'\0');
+    DWORD read{};
+    if (!ReadFile(handle, text.data(), static_cast<DWORD>(size.QuadPart), &read, nullptr) || read != size.QuadPart ||
+        text.find(L'\0') != std::wstring::npos) return false;
+    std::wistringstream lines(text);
+    std::wstring line;
+    if (!std::getline(lines, line) || line != L"R1-v1" || !std::getline(lines, line)) return false;
+    std::wistringstream numbers(line);
+    if (!(numbers >> value.mask >> value.attempts >> value.last) || !numbers.eof() || value.attempts > 2) return false;
+    for (auto* field : fields(value))
+        if (!std::getline(lines, *field) || field->size() > 2048) return false;
+    return !std::getline(lines, line) && !value.sid.empty() && !value.endpoint.empty();
+}
+}

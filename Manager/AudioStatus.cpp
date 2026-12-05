@@ -165,6 +165,16 @@ bool manager::compatible(HKEY key, unsigned mask)
         size = sizeof(modes);
         if (RegGetValueW(key, nullptr, name.c_str(), RRF_RT_REG_MULTI_SZ, nullptr, modes, &size) != ERROR_SUCCESS ||
             !modes[0]) return false;
+        bool defaultMode = false;
+        const size_t count = size / sizeof(wchar_t);
+        for (size_t pos = 0; pos < count && modes[pos]; )
+        {
+            const auto length = wcsnlen_s(modes + pos, count - pos);
+            if (length == count - pos) return false;
+            if (_wcsicmp(modes + pos, L"{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}") == 0) defaultMode = true;
+            pos += length + 1;
+        }
+        if (!defaultMode) return false;
     }
     return true;
 }

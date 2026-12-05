@@ -7,7 +7,7 @@ flowchart LR
     CoreAudio[Windows Core Audio] --> Manager[personalAPO.exe]
     Manager -->|UTF-16 status snapshot and change notification| Editor[PersonalApoUI.exe]
     Editor -->|bounded Win32 requests| Manager
-    Manager -->|confirmed manual recovery| Helper[Recovery Helper]
+    Manager -->|interactive recovery| Helper[Recovery Helper]
     Editor -->|confirmed registration change| DeviceSelector[Protected Device Selector]
     Editor -->|serialized, atomic writes| Config[APO configuration]
     Config -->|existing reload mechanism| DSP[EqualizerAPO.dll]
@@ -21,7 +21,7 @@ All targets remain C++17 and Windows x64. The Manager uses Win32 and Core Audio.
 
 `Tray` reads theme, aliases, and configured EQ state on demand. Its menu drawing state exists only during the popup. `EditorProcess` owns the editor process handle and locates the editor window using the shared property in `UiMessage.h`. Manager coordinates the editor's close acknowledgement and its timeout. The snapshot and Windows messages retain the existing protocol and session location.
 
-`RecoveryController.cpp` is part of the Manager coordinator. It owns the implementation of candidate assessment, Dry-run scheduling, and approved manual recovery. The coordinator holds its status, timer, process, and wait handles. The elevated Helper independently validates the target and preserves the existing slot repair and rollback policy. The protected Device Selector holds the lifecycle mutex through scoped or batch registration, readback, and the optional user-approved restart. Its `RegistrationActivation` module reuses the original endpoint operations and rechecks affected endpoints after restart. The SCM adapter stops active dependents before `AudioSrv` and restores previously running services in reverse order. Registration and restart results are independent of audio verification. Elevated processes exit after their operation.
+`RecoveryController.cpp` is part of the Manager coordinator. It owns the implementation of candidate assessment, approval scheduling, and manual recovery. The coordinator holds its status, timer, process, and wait handles. The elevated Helper independently validates the target and preserves the existing slot repair and rollback policy. The protected Device Selector holds the lifecycle mutex through scoped or batch registration, readback, and the restart covered by registration consent. Its `RegistrationActivation` module reuses the original endpoint operations and rechecks affected endpoints after restart. The SCM adapter stops active dependents before `AudioSrv` and restores previously running services in reverse order. Registration and restart results are independent of audio verification. Elevated processes exit after their operation.
 
 ## Editor and persistence
 
@@ -41,3 +41,14 @@ The application entry point creates the instance lock and activation server. `Wi
 A valid managed block describes configured EQ. APO registration, configuration, and actual DSP operation are separate states. Windows audio and VST processing must be validated in a live session.
 
 The [module map](MODULE_MAP.md) provides test and edit entry points. The [Windows app guide](docs/WINDOWS-INTEGRATED-APP.md) covers regression checks.
+
+
+## Registration intent and privilege
+
+Manager persists bounded UTF-16 v4 targets with atomic replacement. Opening a registration transaction records a token before elevation. A confirmed result commits intent only after direction, active endpoint, GUID, identity and slot readback agree. Cancellation can clear its own token. Interrupted or partially failed batches stay ineligible until explicitly reconciled. Preferences cannot grant unattended access. Existing endpoint keys still index EQ settings.
+
+Recovery compares direction, endpoint ID and GUID first and rejects contradictory properties. A changed endpoint with a matching Stable ID and ancestry, or matching container and ancestry, is a manual candidate. Names and location paths do not participate. Conflicting or multiple mappings leave existing records intact. No configuration or preset is transferred automatically.
+
+Only protected Device Selector writes a per-direction/GUID receipt in the protected installation after upstream readback. Each receipt binds the approving SID, endpoint, hardware observations, approved slot mask and install-history digest. Before a change it invalidates any old receipt. Different-account elevation cannot approve R1 on the original user's behalf. R1 requires ordinary-user intent, a protected receipt, a live identity match, known empty slots and explicit administrative approval. A shared lifecycle mutex covers registration, repair, service activation and protected updates. The Helper reserves the attempt on disk before writing. A crash or uncertain restoration leaves a machine interlock; clean rollback permits one further attempt after 30 seconds. The Manager saves prompt suppression before launch.
+
+R2 is referred to protected interactive device management. R3 preserves the original endpoint and uses manual configuration review. Fully automatic mode has no task, credential, or privileged worker. Enabling it requires a separately validated task security descriptor, caller/session binding and revocation transaction.

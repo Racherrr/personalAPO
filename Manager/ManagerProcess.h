@@ -7,6 +7,7 @@
 #include "DeviceNotifications.h"
 #include "EditorProcess.h"
 #include "Tray.h"
+#include "RegistryWatcher.h"
 
 #include <deque>
 #include <optional>
@@ -46,13 +47,18 @@ private:
 
     std::vector<manager::Target> appendTargetMenu(HMENU menu) const;
 
+    bool recordIntent(const COPYDATASTRUCT* data);
     void toggleTarget(const manager::Target& target);
 
     void showRecoveryMenu(POINT point);
 
     void repairMessage(const wchar_t* message);
 
-    void startRepair(const manager::Target& target);
+    static constexpr UINT ApprovalMessage = WM_APP + 9;
+    void offerApproval();
+    void startRepair(const manager::Target& target, bool approval = false);
+    bool launching_{};
+    std::optional<Target> scheduled_, activeApproval_;
 
     static void CALLBACK recoveryDone(void* context, BOOLEAN);
 
@@ -67,7 +73,8 @@ private:
     std::wstring autoStatus(const manager::Target& target, manager::Decision decision,
         std::uint64_t now, bool emptySlots);
 
-    void updateRecovery(const manager::AudioStatus& snapshot);
+    void updateRecovery(manager::AudioStatus& snapshot);
+    const DeviceIdentity* identityFor(const std::wstring& id);
 
     void log(std::wstring text);
     void publishStatus();
@@ -77,6 +84,10 @@ private:
     HWND window_{};
     UINT taskbarCreated_{};
     manager::DeviceNotifications notifications_;
+    std::map<std::wstring, DeviceIdentity> identities_;
+    static constexpr UINT_PTR RetryTimer = 4;
+    RegistryWatcher registry_;
+    bool registryDirty_{}, registryComplete_{true};
     manager::Tray tray_;
     std::wstring status_ = L"아직 상태를 확인하지 않았습니다.";
     manager::DeviceTracker outputTracker_;
