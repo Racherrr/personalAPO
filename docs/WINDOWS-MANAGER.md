@@ -25,7 +25,7 @@ Core Audio에서 DEVICE_STATE_ACTIVE인 입력과 출력을 별도 열거하고,
 실행 직후 30초 동안 안정화를 기다린다. 장치 변경이나 메뉴 조작 없이 아래 명령으로 60초 동안 측정한다. CPU 비율은 한 논리 코어를 100%로 환산한다. 메모리는 구간 시작과 끝의 작업 집합 및 Private Bytes를 기록한다. 같은 PC에서 Windows 버전, 전원 계획, 커밋, 출력 장치 수와 함께 최소 세 번 기록한다.
 
 ~~~powershell
-$process = Get-Process -Name PersonalApoManager -ErrorAction Stop
+$process = Get-Process -Name personalAPO -ErrorAction Stop
 if (@($process).Count -ne 1) { throw 'Manager 한 개만 실행하십시오.' }
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $before = [pscustomobject]@{ Cpu = $process.CPU; Working = $process.WorkingSet64; Private = $process.PrivateMemorySize64 }

@@ -39,3 +39,15 @@ GPT가 지시를 정리하고 Codex가 코드와 정적 검토 결과를 전달�
 - 변경 경로와 핵심 변경, 검증 결과 및 미해결 항목, 주요 판단의 근거를 한국어로 보고한다. PR을 사용한 경우 PR 링크와 병합 커밋을 포함한다.
 
 UI 안내는 한국어로 작성하며 Equalizer APO의 필터·DSP·플러그인 명칭과 Windows 장치명은 원문을 우선한다. 신규 내부 진단·로그·주석은 영어를 기본으로 한다.
+
+## AI navigation and validation
+
+1. Read AGENTS.md.
+2. Find the task and entry points in MODULE_MAP.md.
+3. Read the relevant sections of ARCHITECTURE.md.
+4. Inspect the target module and its direct dependencies.
+5. Expand the search only when ownership, compatibility, or the build requires it.
+
+Keep state with the component that owns its lifetime. Prefer narrow interfaces and reuse the direct dependencies listed in the module map. Preserve idle behavior, audio correctness, data durability, and the existing privilege boundaries. Update the map and architecture when a relevant boundary, public entry point, or persistence contract changes.
+
+Match validation to risk. Use focused syntax, build, and regression checks for refactoring; add failure-path and lifecycle verification when changing transactions or process boundaries. Record implementation and Windows validation separately. Do not infer runtime performance from file size or structural changes.
