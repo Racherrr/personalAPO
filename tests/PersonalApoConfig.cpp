@@ -31,7 +31,7 @@ int main()
     require(first.error.isEmpty() && first.bytes.startsWith(original) && first.bytes.contains("Preamp: -4.500000 dB"));
     require(first.bytes.contains("Channel: L R LFE"));
     require(first.bytes.contains("Copy: L=0.500000*L+-0.250000*R"));
-    require(first.bytes.contains("# Device: all") && !first.bytes.contains("Include: foreign.txt"));
+    require(!first.bytes.contains("Device: all") && !first.bytes.contains("Include: foreign.txt"));
     require(first.bytes.indexOf("Preamp:") < first.bytes.indexOf("Delay:") &&
         first.bytes.indexOf("Delay:") < first.bytes.indexOf("Filter:"));
     const QString endpoint = "{C6973F18-FA20-40A3-992A-CE955F33B0A2}";

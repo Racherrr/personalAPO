@@ -69,4 +69,26 @@ int main(int argc, char** argv)
     QKeyEvent remove(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
     QApplication::sendEvent(&plot, &remove);
     require(deleted == 0);
+
+    ui::ResponseCalculator response;
+    const QJsonObject active{{"type", BiQuad::PEAKING}, {"hz", 1000}, {"gain", 7}, {"q", 12}};
+    auto bypassed = active;
+    bypassed["gain"] = -4;
+    bypassed["enabled"] = false;
+    response.rebuild(QJsonArray{active, bypassed}, 200, false);
+    const auto combined = response.combined();
+    const auto selected = response.selected(1);
+    require(!combined.empty() && selected.size() == combined.size());
+    require(response.combined() == combined);
+    for (size_t i = 0; i < combined.size(); ++i)
+    {
+        require(combined[i].x() == selected[i].x());
+        if (std::abs(combined[i].x() - 1000) < 1e-9)
+        {
+            require(std::abs(combined[i].y() - 7) < 1e-8);
+            require(std::abs(selected[i].y() + 4) < 1e-8);
+        }
+    }
+    require(std::abs(response.handles().at(0).y() - 7) < 1e-8);
+    require(response.handles().at(1) == QPointF(1000, -4));
 }

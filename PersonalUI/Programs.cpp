@@ -131,22 +131,10 @@ QString chooseProgram(QWidget* parent)
     return dialog.exec() == QDialog::Accepted ? selected : QString{};
 }
 
-QJsonObject registered(const QJsonObject& data)
-{
-    auto programs = data.value("programs").toObject();
-    const auto devices = data.value("devices").toObject();
-    for (const auto& device : devices)
-    {
-        const auto apps = device.toObject().value("apps").toObject();
-        for (const auto& id : apps.keys())
-            if (!programs.contains(id)) programs[id] = QJsonObject{{"path", id}};
-    }
-    return programs;
-}
 }
 
 ui::Programs::Programs(QJsonObject& data, std::function<void()> save)
-    : data_(data), save_(std::move(save))
+    : settings_(data), save_(std::move(save))
 {
     auto* layout = new QHBoxLayout(this);
     auto* left = new QVBoxLayout;
@@ -204,7 +192,7 @@ ui::Programs::Programs(QJsonObject& data, std::function<void()> save)
     connect(device_, &QComboBox::currentIndexChanged, this, [this] { details(); });
     connect(rename, &QAction::triggered, this, [this] {
         const auto id = selected();
-        auto programs = registered(data_);
+        auto programs = settings_.registered();
         auto program = programs.value(id).toObject();
         bool ok = false;
         const auto name = QInputDialog::getText(this, u"프로그램 이름"_s, u"표시 이름"_s, QLineEdit::Normal,
@@ -212,36 +200,30 @@ ui::Programs::Programs(QJsonObject& data, std::function<void()> save)
         if (!ok || name.isEmpty()) return;
         program["name"] = name;
         programs[id] = program;
-        data_["programs"] = programs;
+        settings_.setRegistered(programs);
         persist();
     });
     connect(remove, &QAction::triggered, this, [this] {
         const auto id = selected();
         if (QMessageBox::question(this, "personalAPO", u"프로그램 등록과 해당 장치 매핑을 삭제할까요?"_s) != QMessageBox::Yes) return;
-        auto programs = registered(data_);
+        auto programs = settings_.registered();
         programs.remove(id);
-        data_["programs"] = programs;
-        moveMappings(id, {});
+        settings_.setRegistered(programs);
+        settings_.moveMappings(id, {});
         persist();
     });
     connect(enabled_, &QCheckBox::clicked, this, [this](bool checked) {
-        auto programs = registered(data_);
+        auto programs = settings_.registered();
         auto program = programs.value(selected()).toObject();
         program["enabled"] = checked;
         programs[selected()] = program;
-        data_["programs"] = programs;
+        settings_.setRegistered(programs);
         save_();
     });
     connect(preset_, &QComboBox::activated, this, [this](int) {
         const auto key = device_->currentData().toString();
         if (key.isEmpty() || selected().isEmpty()) return;
-        auto devices = data_.value("devices").toObject();
-        auto device = devices.value(key).toObject();
-        auto apps = device.value("apps").toObject();
-        apps[selected()] = preset_->currentData().toString();
-        device["apps"] = apps;
-        devices[key] = device;
-        data_["devices"] = devices;
+        settings_.setMapping(key, selected(), preset_->currentData().toString());
         save_();
     });
 }
@@ -267,7 +249,7 @@ void ui::Programs::refresh()
     const QSignalBlocker blocker(list_);
     list_->clear();
     QFileIconProvider icons;
-    const auto programs = registered(data_);
+    const auto programs = settings_.registered();
     for (auto it = programs.begin(); it != programs.end(); ++it)
     {
         const auto program = it.value().toObject();
@@ -304,33 +286,23 @@ void ui::Programs::details()
     const auto id = selected();
     detail_->setVisible(!id.isEmpty());
     if (id.isEmpty()) return;
-    const auto program = registered(data_).value(id).toObject();
+    const auto program = settings_.registered().value(id).toObject();
     path_->setText(program.value("path").toString(id));
     enabled_->setChecked(program.value("enabled").toBool(true));
-    const auto device = data_.value("devices").toObject().value(device_->currentData().toString()).toObject();
-    const auto name = device.value("apps").toObject().value(id).toString();
+    refreshPresetChoices();
+}
+
+void ui::Programs::refreshPresetChoices()
+{
+    const auto id = selected();
+    if (id.isEmpty()) return;
+    const auto name = settings_.mapping(device_->currentData().toString(), id);
     const QSignalBlocker blocker(preset_);
     preset_->clear();
     preset_->addItem(u"장치 기본 프리셋"_s, QString{});
-    for (const auto& presetName : data_.value("presets").toObject().keys()) preset_->addItem(presetName, presetName);
+    for (const auto& presetName : settings_.presetNames()) preset_->addItem(presetName, presetName);
     preset_->setCurrentIndex(qMax(0, preset_->findData(name)));
     preset_->setEnabled(device_->count() > 0);
-}
-
-void ui::Programs::moveMappings(const QString& from, const QString& to)
-{
-    auto devices = data_.value("devices").toObject();
-    for (const auto& key : devices.keys())
-    {
-        auto device = devices.value(key).toObject();
-        auto apps = device.value("apps").toObject();
-        if (!apps.contains(from)) continue;
-        const auto preset = apps.take(from);
-        if (!to.isEmpty()) apps[to] = preset;
-        device["apps"] = apps;
-        devices[key] = device;
-    }
-    data_["devices"] = devices;
 }
 
 void ui::Programs::editPath(bool replace)
@@ -342,7 +314,7 @@ void ui::Programs::editPath(bool replace)
     const auto canonical = file.canonicalFilePath();
     const auto id = pathKey(canonical.isEmpty() ? path : canonical);
     const auto old = replace ? selected() : QString{};
-    auto programs = registered(data_);
+    auto programs = settings_.registered();
     if (programs.contains(id) && id != old)
     {
         QMessageBox::information(this, "personalAPO", u"이미 등록된 실행 파일입니다."_s);
@@ -351,8 +323,8 @@ void ui::Programs::editPath(bool replace)
     auto item = programs.take(old).toObject();
     item["path"] = canonical.isEmpty() ? path : canonical;
     programs[id] = item;
-    data_["programs"] = programs;
-    if (!old.isEmpty() && old != id) moveMappings(old, id);
+    settings_.setRegistered(programs);
+    if (!old.isEmpty() && old != id) settings_.moveMappings(old, id);
     persist();
     for (int row = 0; row < list_->count(); ++row)
         if (list_->item(row)->data(Qt::UserRole).toString() == id)

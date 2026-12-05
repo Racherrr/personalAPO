@@ -7,6 +7,8 @@ INCLUDEPATH += $$PWD/..
 LIBS += -luser32 -ldwmapi -ladvapi32 -lshell32
 SOURCES += TrustedVst.cpp ConfigImport.cpp PersonalApoUiMain.cpp HelpButton.cpp InlineEditor.cpp Programs.cpp ApoConfig.cpp Theme.cpp ResponsePlot.cpp ../filters/BiQuad.cpp ../helpers/GainIterator.cpp
 HEADERS += TrustedVst.h ConfigImport.h HelpButton.h InlineEditor.h NodeHelp.h Programs.h ApoConfig.h Theme.h ResponsePlot.h
+SOURCES += PresetStore.cpp ResponseCalculator.cpp MainWindow.cpp DevicesPage.cpp LiveApply.cpp NodeEditor.cpp NodeDetails.cpp Presets.cpp SettingsPage.cpp EditorLabels.cpp ManagerClient.cpp SettingsStore.cpp LiveConfigTransaction.cpp
+HEADERS += PresetStore.h ResponseCalculator.h MainWindow.h EditorWidgets.h EditorLabels.h ManagerClient.h SettingsStore.h LiveConfigTransaction.h LiveApplyState.h NodeHistory.h
 RESOURCES += theme.qrc defaults.qrc
 RC_ICONS = $$PWD/../assets/icons/personalapo.ico
 include(InlineEditor.pri)

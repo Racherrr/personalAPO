@@ -1,4 +1,5 @@
 #pragma once
+#include "SettingsStore.h"
 #include <QWidget>
 #include <functional>
 
@@ -17,14 +18,14 @@ public:
     Programs(QJsonObject& data, std::function<void()> save);
     void refreshDevices(const QList<QPair<QString, QString>>& devices);
     void refresh();
+    void refreshPresetChoices();
 private:
     void filterList();
     void details();
     void editPath(bool replace);
     void persist();
-    void moveMappings(const QString& from, const QString& to);
     QString selected() const;
-    QJsonObject& data_;
+    ProgramSettings settings_;
     std::function<void()> save_;
     QListWidget* list_{};
     QLabel* empty_{};

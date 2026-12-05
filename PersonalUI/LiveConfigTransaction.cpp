@@ -1,0 +1,22 @@
+#include "LiveConfigTransaction.h"
+#include "ApoConfig.h"
+#include "ManagerClient.h"
+
+using namespace Qt::StringLiterals;
+
+namespace ui
+{
+WriteResult writeConfig(const ConfigWrite& request)
+{
+    const auto current = readConfig(request.path);
+    if (!current.error.isEmpty()) return WriteResult{current.error, {}, {}};
+    const auto result = prepareConfig(current.bytes, request.expected, request.guid, request.nodes, request.enabled);
+    if (!result.error.isEmpty()) return WriteResult{result.error, {}, {}};
+    if (installedConfigPath() != request.path || availableEndpoint(readManager(request.snapshotPath), request.id, request.enabled) != request.guid)
+        return WriteResult{u"설정 경로 또는 장치 상태가 변경되었습니다."_s, {}, {}};
+    const auto error = current.bytes == result.bytes ? QString{} :
+        replaceConfig(request.path, request.backup, current.bytes, result.bytes, request.checkpoint,
+            request.first ? configHash(current.bytes) : request.originalHash);
+    return WriteResult{error, current.bytes, result.bytes};
+}
+}

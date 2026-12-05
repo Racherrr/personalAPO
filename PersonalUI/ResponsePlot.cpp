@@ -1,7 +1,4 @@
 #include "ResponsePlot.h"
-#include <cfloat>
-#include "../filters/BiQuad.h"
-#include "../helpers/GainIterator.h"
 
 #include <QJsonObject>
 #include <QPainter>
@@ -29,125 +26,41 @@ ResponsePlot::ResponsePlot(QJsonArray filters, QWidget* parent, bool graphic)
 
 void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
 {
-    plottedArea_ = plot;
-    plottedColumns_ = columns;
-    plottedSelection_ = selected_;
-    plottedFilters_ = filters_;
-    responseCurve_ = {};
-    selectedCurve_ = {};
-    constexpr double sampleRate = 48000;
-    std::vector<BiQuad> sections;
-    std::vector<bool> enabledSections;
-    std::vector<FilterNode> points;
-    int selectedSection = -1;
-    std::vector<double> frequencies;
-    const auto addFrequency = [&](double hz) {
-        if (std::isfinite(hz) && hz >= 20 && hz <= 20000) frequencies.push_back(hz);
-    };
-    for (int row = 0; row < filters_.size(); ++row)
+    const bool dataChanged = plottedColumns_ != columns || plottedFilters_ != filters_;
+    if (dataChanged)
     {
-        const auto filter = filters_.at(row).toObject();
-        if (graphic_)
-        {
-            const double hz = filter.value("hz").toDouble();
-            addFrequency(hz);
-            if (hz >= 20 && hz <= 20000 && (points.empty() || hz > points.back().freq))
-                points.emplace_back(hz, filter.value("gain").toDouble());
-            continue;
-        }
-        const auto type = filter.value("type").toInt(BiQuad::PEAKING);
-        if (type < BiQuad::LOW_PASS || type > BiQuad::HIGH_SHELF) continue;
-        const auto command = filter.value("editorParameters").toString();
-        const bool shelf = type == BiQuad::LOW_SHELF || type == BiQuad::HIGH_SHELF;
-        auto width = filter.value("q").toDouble(1);
-        bool isBandwidthOrSlope = false;
-        bool corner = false;
-        if (command.isEmpty() && shelf) corner = true;
-        if (!command.isEmpty())
-        {
-            const auto mode = command.section(' ', 1, 1);
-            isBandwidthOrSlope = command.contains(" BW Oct ");
-            if (shelf)
-            {
-                const bool explicitQ = command.contains(" Q ");
-                const bool explicitSlope = command.section(" Fc ", 0, 0).endsWith(" dB");
-                isBandwidthOrSlope = !explicitQ;
-                if (explicitSlope) width /= 12.0;
-                else if (!explicitQ) width = 0.9;
-                corner = (explicitQ || explicitSlope) && !mode.endsWith('C');
-            }
-            else if (!isBandwidthOrSlope && !command.contains(" Q "))
-                width = type == BiQuad::NOTCH ? 30.0 : std::sqrt(0.5);
-        }
-        auto frequency = filter.value("hz").toDouble(1000);
-        const auto gain = filter.value("gain").toDouble();
-        // The native shelf labels can describe the corner rather than the BiQuad center.
-        if (corner && width > 0)
-        {
-            const auto a = std::pow(10.0, gain / 40);
-            const auto slope = isBandwidthOrSlope ? width :
-                1.0 / ((1.0 / (width * width) - 2.0) / (a + 1.0 / a) + 1.0);
-            const auto adjustment = std::pow(10.0, std::abs(gain) / 80.0 / slope);
-            frequency = type == BiQuad::LOW_SHELF ? frequency * adjustment : frequency / adjustment;
-        }
-        if (frequency <= 0 || frequency >= sampleRate / 2 || width <= 0) continue;
-        addFrequency(frequency);
-        // Sample around each resonance as well as across the visible pixel grid.
-        const double span = isBandwidthOrSlope && !shelf ? width * std::log(2.0) :
-            1.0 / (isBandwidthOrSlope ? 1.0 : width);
-        for (const double offset : {-2., -1., -.5, -.25, -.125, .125, .25, .5, 1., 2.})
-            addFrequency(frequency * std::exp(span * offset));
-        if (row == selected_) selectedSection = static_cast<int>(sections.size());
-        enabledSections.push_back(filter.value("enabled").toBool(true));
-        sections.emplace_back(static_cast<BiQuad::Type>(type),
-            gain, frequency, sampleRate, width, isBandwidthOrSlope);
+        calculator_.rebuild(filters_, columns, graphic_);
+        plottedColumns_ = columns;
+        plottedFilters_ = filters_;
     }
 
-    for (int i = 0; i <= columns; ++i)
-        frequencies.push_back(20 * std::pow(1000.0, static_cast<double>(i) / columns));
-    std::sort(frequencies.begin(), frequencies.end());
-    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
-    GainIterator graphicCurve(points);
-    const auto gainAt = [sampleRate](BiQuad& section, double hz) {
-        auto db = section.gainAt(hz, sampleRate);
-        if (!std::isfinite(db))
-        {
-            // At an exact transfer-function zero the dB response has no finite value.
-            db = section.gainAt(hz * (1 + 1e-5), sampleRate);
-            if (!std::isfinite(db)) db = -160;
-        }
-        return db;
+    const auto project = [this](const std::vector<QPointF>& points) {
+        QPainterPath path;
+        if (points.empty()) return path;
+        path.reserve(static_cast<int>(points.size()));
+        path.moveTo(location(points.front().x(), points.front().y()));
+        for (auto point = points.begin() + 1; point != points.end(); ++point)
+            path.lineTo(location(point->x(), point->y()));
+        return path;
     };
-    for (const auto hz : frequencies)
-    {
-        double db = graphic_ ? graphicCurve.gainAt(hz) : 0;
-        for (size_t j = 0; j < sections.size(); ++j)
-            if (enabledSections[j]) db += gainAt(sections[j], hz);
-        const auto point = location(hz, db);
-        if (responseCurve_.elementCount() == 0) responseCurve_.moveTo(point);
-        else responseCurve_.lineTo(point);
-        if (selectedSection >= 0)
-        {
-            const auto selected = location(hz, gainAt(sections[selectedSection], hz));
-            if (selectedCurve_.elementCount() == 0) selectedCurve_.moveTo(selected);
-            else selectedCurve_.lineTo(selected);
-        }
-    }
-    handles_.clear();
-    for (const auto& entry : filters_)
-    {
-        const auto filter = entry.toObject();
-        const auto hz = filter.value("hz").toDouble(1000);
-        double db = filter.value("type").toInt(5) >= 5 ? filter.value("gain").toDouble() : 0;
-        if (!graphic_ && filter.value("enabled").toBool(true))
-        {
-            db = 0;
-            for (size_t j = 0; j < sections.size(); ++j)
-                if (enabledSections[j]) db += gainAt(sections[j], hz);
-        }
-        handles_.append(location(hz, std::clamp(db, -range_, range_)));
-    }
 
+    const bool geometryChanged = plottedArea_ != plot;
+    if (dataChanged || geometryChanged)
+    {
+        responseCurve_ = project(calculator_.combined());
+        handles_.clear();
+        for (const auto& handle : calculator_.handles())
+            handles_.append(location(handle.x(), std::clamp(handle.y(), -range_, range_)));
+        plottedArea_ = plot;
+    }
+    if (dataChanged || selected_ != plottedSelection_)
+    {
+        selectedResponse_ = calculator_.selected(selected_);
+        plottedSelection_ = selected_;
+        selectedCurve_ = project(selectedResponse_);
+    }
+    else if (geometryChanged)
+        selectedCurve_ = project(selectedResponse_);
 }
 
 void ResponsePlot::paintEvent(QPaintEvent*)

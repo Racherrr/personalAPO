@@ -1,4 +1,5 @@
 #pragma once
+#include "ResponseCalculator.h"
 #include <QJsonArray>
 #include <QWidget>
 #include <QPainterPath>
@@ -29,6 +30,8 @@ private:
     QPointF location(double hz, double db) const;
     QJsonArray filters_;
     QJsonArray plottedFilters_;
+    ui::ResponseCalculator calculator_;
+    std::vector<QPointF> selectedResponse_;
     QRectF plottedArea_;
     int plottedColumns_{};
     int plottedSelection_{-2};
