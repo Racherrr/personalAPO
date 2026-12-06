@@ -59,6 +59,8 @@ private:
     void openComparison();
     bool closeComparison();
     void themeComparison();
+    void checkComparisonEndpoint();
+    bool configurationReserved() const { return comparisonOwnsConfig_ || configurationRecoveryBlocked_; }
     void syncRecoveryMode();
     void applyBundleDefaults();
     void recoverManagedState();
@@ -76,7 +78,7 @@ private:
     void applyLive(bool enabled, const QString& id, bool automatic = false);
     void finishApply(const QString& path, const QJsonObject& live, QJsonObject applied, bool enabled,
         const QString& id, const QJsonObject& entry, const QByteArray& before, const QByteArray& after,
-        const std::function<void(const QString&)>& fail, bool forceSave = false);
+        const std::function<void(const QString&)>& fail, const QString& auditionCommit = {});
     void finishComment();
     void select(const QString& key);
     QJsonObject draft() const;
@@ -124,6 +126,8 @@ private:
     QListWidget *outputs_{}, *inputs_{};
     ui::Programs* programs_{};
     QPointer<ComparisonWindow> comparison_;
+    bool comparisonOwnsConfig_{}, configurationRecoveryBlocked_{};
+    QString comparisonEndpoint_, comparisonGuid_;
     QLabel *title_{}, *registration_{};
     QWidget* detailControls_{};
     QLabel* liveStatus_{};

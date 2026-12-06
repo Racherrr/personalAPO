@@ -451,7 +451,8 @@ QString ui::cleanConfigBackups(const QString& directory, const QByteArray& origi
 }
 
 QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
-    const QByteArray& current, const QByteArray& next, bool checkpoint, const QByteArray& originalHash)
+    const QByteArray& current, const QByteArray& next, bool checkpoint, const QByteArray& originalHash,
+    const QByteArray* checkpointContents)
 {
 #ifdef Q_OS_WIN
     manager::DevLifecycleLock lifecycle;
@@ -464,25 +465,26 @@ QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
         return actual.error.isEmpty() && actual.bytes == current;
     };
     if (!unchanged()) return u"설정이 외부에서 변경되어 적용을 중단했습니다."_s;
-    if (current == next) return {};
+    if (current == next && !checkpointContents) return {};
+    const auto& contents = checkpointContents ? *checkpointContents : current;
     if (checkpoint)
     {
-        const auto backupPath = backupDirectory + '/' + QString::fromLatin1(configHash(current)) + ".txt";
+        const auto backupPath = backupDirectory + '/' + QString::fromLatin1(configHash(contents)) + ".txt";
         if (QFileInfo(backupPath).isSymLink()) return u"백업 경로를 확인할 수 없습니다."_s;
         if (QFileInfo::exists(backupPath))
         {
             const auto previous = readConfig(backupPath);
-            if (!previous.error.isEmpty() || previous.bytes != current) return u"동일 이름의 백업이 손상되었습니다."_s;
+            if (!previous.error.isEmpty() || previous.bytes != contents) return u"동일 이름의 백업이 손상되었습니다."_s;
         }
         else
         {
             QSaveFile backup(backupPath);
-            if (!backup.open(QIODevice::WriteOnly) || backup.write(current) != current.size() || !backup.commit())
+            if (!backup.open(QIODevice::WriteOnly) || backup.write(contents) != contents.size() || !backup.commit())
                 return u"원본 백업에 실패했습니다. 설정 파일은 교체하지 않았습니다."_s;
         }
     }
 
-    if (checkpoint && originalHash == configHash(current))
+    if (checkpoint && originalHash == configHash(contents))
     {
         const auto marker = QDir(backupDirectory).filePath(QString::fromLatin1(originalHash) + ".original");
         if (!QFileInfo::exists(marker))
@@ -493,6 +495,7 @@ QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
         }
     }
 
+    if (current == next) return {};
     QSaveFile target(path);
     if (!target.open(QIODevice::WriteOnly) || target.write(next) != next.size())
         return u"임시 설정 파일을 작성할 수 없습니다. 설정 폴더의 쓰기 권한을 확인하세요. (%1)"_s.arg(target.errorString());

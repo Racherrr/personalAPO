@@ -37,6 +37,7 @@ QByteArray configHash(const QByteArray& bytes);
 ConfigResult prepareConfig(const QByteArray& current, const QByteArray& expectedHash,
     const QString& guid, const QJsonArray& nodes, bool enabled);
 QString replaceConfig(const QString& path, const QString& backupDirectory,
-    const QByteArray& current, const QByteArray& next, bool checkpoint = true, const QByteArray& originalHash = {});
+    const QByteArray& current, const QByteArray& next, bool checkpoint = true, const QByteArray& originalHash = {},
+    const QByteArray* checkpointContents = nullptr);
 QString cleanConfigBackups(const QString& directory, const QByteArray& originalHash);
 }

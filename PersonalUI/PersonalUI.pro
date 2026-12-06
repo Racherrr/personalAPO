@@ -27,3 +27,6 @@ HEADERS += ComparisonWindow.h ComparisonSession.h
 
 SOURCES += OutputAnalysis.cpp
 HEADERS += OutputAnalysis.h ComparisonControls.h IntegratedCaption.h GraphRange.h
+
+SOURCES += AuditionJournal.cpp AuditionController.cpp
+HEADERS += AuditionJournal.h AuditionController.h

@@ -203,10 +203,10 @@ void ResponsePlot::paintComparison(QPainter& painter, const QRectF& plot) const
         for (int i = 0; i < 2; ++i)
         {
             auto color = curves_[i].color;
-            color.setAlpha(35);
+            color.setAlpha(25);
             painter.fillPath(areas[i], color);
         }
-        painter.fillPath(clipping, QColor(214, 74, 55, 65));
+        painter.fillPath(clipping, QColor(191, 76, 62, 38));
     }
     for (bool selected : {false, true})
         for (const auto& curve : curves_)
@@ -288,6 +288,8 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     if (comparison_) painter.drawRect(plot);
     else painter.drawRoundedRect(plot, 6, 6);
     painter.setBrush(Qt::NoBrush);
+    painter.setPen(palette().color(QPalette::Text));
+    painter.drawText(QPointF(5, plot.top() + 1), QStringLiteral("dB"));
     const auto grid = palette().color(QPalette::Mid);
     const auto axisLabel = palette().color(QPalette::Disabled, QPalette::Text);
     const auto x = [&](double hz) { return location(hz, 0).x(); };
@@ -300,7 +302,11 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         painter.drawText(QPointF(x(hz) - 13, plot.bottom() + 18),
             hz >= 1000 ? QString::number(hz / 1000) + "k" : QString::number(hz));
     }
-    const int step = static_cast<int>(std::max(1., std::ceil(range_ / 5)));
+    int step = 1;
+    const double target = range_ / 5;
+    while (step * 10 < target) step *= 10;
+    for (const int multiplier : {1, 2, 3, 5, 6, 10})
+        if (step * multiplier >= target) { step *= multiplier; break; }
     const int bound = static_cast<int>(range_ / step) * step;
     for (int db = -bound; db <= bound; db += step)
     {

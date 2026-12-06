@@ -1,11 +1,12 @@
 #include "MainWindow.h"
 #include "ComparisonWindow.h"
+#include "AuditionController.h"
 #include "ApoConfig.h"
 #include "LiveConfigTransaction.h"
 #include "PresetStore.h"
 #include "SettingsStore.h"
 #include <QMessageBox>
-#include <QScopedValueRollback>
+#include <QFileInfo>
 
 using namespace Qt::StringLiterals;
 
@@ -21,6 +22,11 @@ void Window::openComparison()
         return;
     }
     if (key_.isEmpty()) return;
+    if (!writable_ || configurationReserved() || live_.applyInFlight || !live_.pendingApplies.isEmpty())
+    {
+        QMessageBox::information(this, u"EQ 비교"_s, u"이전 설정 적용이나 복원 결과를 먼저 확인하세요."_s);
+        return;
+    }
     finishComment();
     const auto device = key_;
     const auto endpointSnapshot = readManager(snapshotPath_);
@@ -31,11 +37,30 @@ void Window::openComparison()
     const auto path = installedConfigPath();
     const auto baseline = data_.value("liveConfig").toObject();
     const auto expected = baseline.value("hash").toString().toLatin1();
-    const auto guid = availableEndpoint(readManager(snapshotPath_), device, true);
+    const auto guid = availableEndpoint(endpointSnapshot, device, true);
     auto expectedDraft = draft();
     const auto reason = validateComparison(nodes_);
-    if (!reason.isEmpty())
-        QMessageBox::information(this, u"EQ 비교"_s, reason + u" 빈 비교 프리셋으로 시작합니다."_s);
+    const auto record = QFileInfo(documentPath_).absolutePath() + "/eq-audition.json";
+    QString unavailable = reason;
+    if (unavailable.isEmpty() && !baseline.isEmpty() &&
+        (baseline.value("path").toString() != path || expected.isEmpty()))
+        unavailable = u"비교를 시작할 설정 경로와 저장 해시를 확인할 수 없습니다."_s;
+    std::shared_ptr<AuditionController> controller;
+    if (unavailable.isEmpty())
+    {
+        comparisonOwnsConfig_ = true;
+        controller = std::make_shared<AuditionController>(record,
+            ConfigWrite{path, backupDirectory(), device, guid, snapshotPath_, expected,
+                baseline.value("originalHash").toString().toLatin1(), {}, false, false, false}, powered(device));
+        unavailable = controller->error();
+        if (!unavailable.isEmpty()) comparisonOwnsConfig_ = false;
+        else
+        {
+            comparisonEndpoint_ = device;
+            comparisonGuid_ = guid;
+            centralWidget()->setEnabled(false);
+        }
+    }
 
     ComparisonWindow::Actions actions;
     actions.presets = [this] { return presets(); };
@@ -65,53 +90,56 @@ void Window::openComparison()
         data_ = before;
         return false;
     };
-    actions.apply = [this, device, path, expected, guid, baseline, expectedDraft, reason,
-        revision = expected, pinnedLive = baseline](const QJsonArray& nodes) mutable {
-        if (!reason.isEmpty())
-            return u"현재 장치에는 범위가 다른 처리가 포함되어 있습니다. 일반 편집기에서 장치 설정을 관리하세요."_s;
-        if (!writable_ || key_ != device || !powered(device) || path.isEmpty() || expected.isEmpty() || guid.isEmpty() ||
-            baseline.value("path").toString() != path)
-            return u"비교를 시작할 때 EQ가 켜진 관리 대상 장치만 적용할 수 있습니다."_s;
-        if (live_.applyInFlight || !live_.pendingApplies.isEmpty() ||
-            draft() != expectedDraft || data_.value("liveConfig").toObject() != pinnedLive ||
-            readJson(documentPath_).object() != data_)
+    actions.audition = [controller, this, unavailable](AuditionEdit edit) {
+        if (controller && unavailable.isEmpty()) controller->submit(std::move(edit));
+        else if (comparison_) comparison_->auditionFinished(unavailable);
+    };
+    actions.restore = [this, controller, record] {
+        const auto result = controller ? controller->close(readJson(documentPath_).object()) : QString{};
+        comparisonOwnsConfig_ = false;
+        comparisonEndpoint_.clear();
+        comparisonGuid_.clear();
+        configurationRecoveryBlocked_ = !result.isEmpty() || AuditionJournal::exists(record);
+        centralWidget()->setEnabled(true);
+        updateLiveControls();
+        return result;
+    };
+    actions.apply = [this, controller, device, path, expectedDraft, unavailable, record, pinnedLive = baseline]
+        (const QJsonArray& nodes) mutable {
+        if (!controller || !unavailable.isEmpty()) return unavailable;
+        if (!writable_ || !comparisonOwnsConfig_ || key_ != device || draft() != expectedDraft ||
+            data_.value("liveConfig").toObject() != pinnedLive || readJson(documentPath_).object() != data_)
             return u"일반 편집기 또는 적용 상태가 바뀌었습니다. 비교 창을 다시 열어 주세요."_s;
-        if (auto reason = validateComparison(nodes); !reason.isEmpty()) return reason;
 
-        const auto originalFile = readConfig(path);
-        if (!originalFile.error.isEmpty()) return originalFile.error;
-        if (configHash(originalFile.bytes) != revision) return u"실제 설정 파일이 외부에서 변경되었습니다."_s;
-        const auto managed = inspectManagedConfig(originalFile.bytes);
-        if (!managed.managed || !managed.error.isEmpty() || !managed.blocks.contains(guid.toLower()))
-            return u"관리 중인 장치의 EQ 구역을 확인할 수 없습니다."_s;
-        const auto currentBlock = managed.blocks.value(guid.toLower()).commands;
-        if (const auto activeError = validateComparison(importNodes(currentBlock)); !activeError.isEmpty())
-            return u"현재 적용된 EQ에 다른 명령이 포함되어 있습니다. 일반 편집기에서 확인하세요."_s;
-        const ConfigWrite request{path, backupDirectory(), device, guid, snapshotPath_, revision,
-            pinnedLive.value("originalHash").toString().toLatin1(), nodes, true, true, false};
-        const QScopedValueRollback<bool> applying(live_.applyInFlight, true);
-        const auto result = writeConfig(request);
-        if (!result.error.isEmpty()) return result.error;
+        const auto commit = controller->stageCommit(nodes);
+        if (!commit.write.error.isEmpty()) return commit.write.error;
 
         const auto previousData = data_;
         auto entry = expectedDraft;
         entry["nodes"] = nodes;
-        entry.remove("preset"); // Applying a working copy must not modify a saved preset.
+        entry.remove("preset");
         auto devices = data_.value("devices").toObject();
         devices[device] = entry;
         data_["devices"] = devices;
         QString error;
         finishApply(path, pinnedLive, pinnedLive.value("devices").toObject(), true, device, entry,
-            result.before, result.after, [&](const QString& failure) { error = failure; }, true);
+            commit.write.before, commit.write.after, [&](const QString& failure) { error = failure; }, commit.token);
         if (!error.isEmpty())
         {
             data_ = previousData;
+            const auto restored = controller->close(readJson(documentPath_).object());
+            configurationRecoveryBlocked_ = !restored.isEmpty() || AuditionJournal::exists(record);
             updateLiveControls();
-            return error;
+            return restored.isEmpty() ? error + u" 이전 설정을 복원했습니다. 비교 창을 다시 열어 주세요."_s : error + ' ' + restored;
+        }
+        const auto cleanup = controller->confirmCommit();
+        if (!cleanup.isEmpty())
+        {
+            configurationRecoveryBlocked_ = AuditionJournal::exists(record);
+            QMessageBox::warning(this, u"EQ 적용"_s, u"최종 설정을 저장했습니다. 추가 청음을 중단합니다. "_s + cleanup);
         }
         pinnedLive = data_.value("liveConfig").toObject();
         expectedDraft = draft();
-        revision = configHash(result.after);
         history_.record(nodes_, false);
         nodes_ = nodes;
         renderedNodes_ = {};
@@ -121,8 +149,21 @@ void Window::openComparison()
     };
     comparison_ = new ComparisonWindow(this, reason.isEmpty() ? nodes_ : QJsonArray{},
         data_.value("comparison").toObject(), std::move(actions), powered(device), renderId);
+    if (controller && unavailable.isEmpty())
+    {
+        const auto view = comparison_;
+        controller->finished = [view](const QString& error) { if (view) view->auditionFinished(error); };
+    }
+    else comparison_->auditionFinished(unavailable);
     comparison_->setDark(dark_);
     comparison_->showAtInitialGeometry();
+}
+
+void Window::checkComparisonEndpoint()
+{
+    if (!comparison_ || !comparisonOwnsConfig_ || !snapshot_.ready || snapshot_.deviceReadIncomplete) return;
+    if (availableEndpoint(snapshot_, comparisonEndpoint_, true) != comparisonGuid_)
+        comparison_->stopAuditionForDeviceChange();
 }
 
 bool Window::closeComparison()

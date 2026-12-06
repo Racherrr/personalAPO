@@ -35,6 +35,7 @@ void Window::reloadMigratedSettings(const QString& preferred)
 
 bool Window::restoreMigration()
 {
+    if (configurationReserved()) return false;
     const auto result = reconcileMigration(QFileInfo(documentPath_).absolutePath(), winId());
     if (result.outcome != MigrationOutcome::pending) reloadMigratedSettings();
     statusBar()->showMessage(result.message, result.outcome == MigrationOutcome::pending ? 0 : 8000);
@@ -43,6 +44,7 @@ bool Window::restoreMigration()
 
 void Window::migrateEndpoint(const QString& verifiedTicket)
 {
+    if (configurationReserved()) return;
     const auto snapshot = readManager(snapshotPath_);
     const auto ticket = snapshot.migration;
     if (QApplication::activeModalWidget() || !validMigration(ticket) || !writable_ || (!verifiedTicket.isEmpty() && verifiedTicket != ticket.token)) return;

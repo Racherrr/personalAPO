@@ -235,6 +235,7 @@ void Window::createDevicesPage()
 
 void Window::applyBundleDefaults()
 {
+    if (configurationReserved()) return;
     if (!writable_ || !snapshot_.ready) return;
     if (data_.value("bundleMapPending").toBool() && !snapshot_.devices.isEmpty())
     {
@@ -286,6 +287,7 @@ void Window::refreshDevices()
     if (!watcher_.files().contains(snapshotPath_) && QFile::exists(snapshotPath_))
         watcher_.addPath(snapshotPath_);
     snapshot_ = readManager(snapshotPath_);
+    checkComparisonEndpoint();
     recoverManagedState();
     reconcileSavedEdits();
     const QSignalBlocker outputBlock(outputs_), inputBlock(inputs_);
@@ -394,6 +396,7 @@ void Window::refreshDevices()
 
 void Window::openBatchDevices(const QString& selected)
 {
+    if (configurationReserved()) return;
     requestManager(manager::RefreshStatus);
     const auto current = readManager(snapshotPath_);
     const bool canApply = current.registrationReady && !ui::installedDevSelectorPath().isEmpty();
@@ -499,6 +502,7 @@ void Window::openBatchDevices(const QString& selected)
 
 void Window::openDeviceSelector(const QString& id, bool remove, const QString& batch, const QString& migrationTicket)
 {
+    if (configurationReserved()) return;
 #ifdef Q_OS_WIN
     const auto path = ui::installedDevSelectorPath();
     if (path.isEmpty())

@@ -7,6 +7,7 @@
 #include <QKeyEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSlider>
 #include <QTabBar>
 #include <QTableWidget>
 #include <QToolButton>
@@ -124,10 +125,12 @@ int main(int argc, char* argv[])
 
     QWidget owner;
     int applications = 0;
+    QList<AuditionEdit> audioRequests;
     ComparisonWindow window(&owner, parsed.nodes, {}, {
         [&] { return QJsonObject{{"saved", QJsonObject{{"nodes", parsed.nodes}}}}; },
         [](const QString&, const QJsonArray&, const QJsonObject&, bool) { return QString{}; },
-        [&](const QJsonArray&) { ++applications; return QString{}; }, [](const QJsonObject&) { return true; }});
+        [&](const QJsonArray&) { ++applications; return QString{}; }, [](const QJsonObject&) { return true; },
+        [&](AuditionEdit edit) { audioRequests.push_back(std::move(edit)); }, {}});
     window.setAttribute(Qt::WA_DeleteOnClose, false);
     window.resize(800, 560);
     window.show();
@@ -148,13 +151,16 @@ int main(int argc, char* argv[])
     auto* tabs = window.findChild<QTabBar*>();
     assert(table->rowCount() == 5 && tabs->count() == 3 && tabs->currentIndex() == 1);
     assert(table->cellWidget(1, 4)->findChild<QDial*>());
+    assert(!audioRequests.isEmpty() && audioRequests.last().enabled);
     tabs->setCurrentIndex(0);
+    assert(!audioRequests.last().enabled);
     assert(!table->isEnabled() && table->rowCount() == 5);
     for (auto* button : window.findChildren<QPushButton*>())
         if (button->text() == u"최종 적용"_s) assert(!button->isEnabled());
     tabs->setCurrentIndex(1);
     table->item(1, 4)->setText("71.25");
     assert(table->item(1, 4)->text() == "71.25");
+    assert(audioRequests.last().enabled && comparisonEq(audioRequests.last().nodes).filters.at(1).toObject().value("hz").toDouble() == 71.25);
     for (int i = 0; i < 12; ++i) tabs->setCurrentIndex(1 + i % 2);
     assert(table->item(1, 4)->text() == "63");
     tabs->setCurrentIndex(1);
@@ -173,5 +179,20 @@ int main(int argc, char* argv[])
     assert(table->rowCount() == 5);
     key(Qt::Key_Y, Qt::ControlModifier);
     assert(table->rowCount() == 6);
+    auto* slider = window.findChild<QSlider*>();
+    assert(slider && slider->minimum() == -240 && slider->maximum() == 240);
+    auto preamps = window.findChildren<QLineEdit*>();
+    auto end = std::find_if(preamps.begin(), preamps.end(), [](const auto* field) {
+        return field->accessibleName() == u"Preamp 직접 입력"_s;
+    });
+    assert(end != preamps.end());
+    auto* preamp = *end;
+    preamp->setText("40.125");
+    preamp->setModified(true);
+    preamp->editingFinished();
+    assert(slider->value() == 240 && preamp->text() == "40.125");
+    assert(comparisonEq(audioRequests.last().nodes).preampGain() == 40.125);
+    slider->setValue(-52);
+    assert(comparisonEq(audioRequests.last().nodes).preampGain() == -5.2);
     assert(applications == 0);
 }

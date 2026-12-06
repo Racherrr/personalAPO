@@ -2,6 +2,8 @@
 
 #include "ComparisonSession.h"
 #include "OutputAnalysis.h"
+#include "AuditionJournal.h"
+#include <optional>
 #include <QTimer>
 #include <QMainWindow>
 #include <QHash>
@@ -32,12 +34,16 @@ public:
         std::function<QString(const QString&, const QJsonArray&, const QJsonObject&, bool)> savePreset;
         std::function<QString(const QJsonArray&)> apply;
         std::function<bool(const QJsonObject&)> saveSettings;
+        std::function<void(AuditionEdit)> audition;
+        std::function<QString()> restore;
     };
 
     ComparisonWindow(QWidget* parent, const QJsonArray& nodes, const QJsonObject& settings, Actions actions, bool powered = true, const QString& renderEndpoint = {});
     void setDark(bool dark);
     bool canClose();
     void showAtInitialGeometry();
+    void auditionFinished(const QString& error);
+    void stopAuditionForDeviceChange();
 
 protected:
     void closeEvent(QCloseEvent*) override;
@@ -86,6 +92,8 @@ private:
     bool confirmDiscard(const ComparisonSlot& slot);
     bool persistOptions();
     void apply();
+    void requestAudition();
+    AuditionEdit currentAudition() const;
 
     Actions actions_;
     ComparisonSession session_;
@@ -102,6 +110,8 @@ private:
     QWidget* caption_{};
     QPushButton *commit_{}, *addFilterButton_{};
     QLabel* captureStatus_{};
+    QLabel* auditionStatus_{};
+    std::optional<AuditionEdit> requested_;
     class OutputMeterWidget* outputMeter_{};
     QString renderEndpoint_;
     OutputAnalysis output_;

@@ -21,6 +21,7 @@ namespace ui
 {
 void Window::recoverManagedState()
 {
+    if (configurationReserved()) return;
     if (!writable_ || live_.applyInFlight) return;
     auto live = data_.value("liveConfig").toObject();
     const auto path = ui::installedConfigPath();
@@ -77,6 +78,7 @@ void Window::recoverManagedState()
 
 void Window::reconcileSavedEdits()
 {
+    if (configurationReserved()) return;
     if (!writable_ || live_.applyInFlight || !snapshot_.registrationReady) return;
     const auto live = data_.value("liveConfig").toObject();
     const auto expected = live.value("hash").toString().toLatin1();
@@ -129,6 +131,7 @@ bool Window::powered(const QString& id) const
 
 void Window::queueApply()
 {
+    if (configurationReserved()) return;
     if (key_.isEmpty() || (!powered(key_) && live_.writingDevice != key_) ||
         (live_.writingDevice == key_ && !live_.writingEnabled)) return;
     live_.backupIdle.start();
@@ -138,6 +141,7 @@ void Window::queueApply()
 
 void Window::applyPending()
 {
+    if (configurationReserved()) return;
     if (live_.applyInFlight || live_.pendingApplies.isEmpty()) return;
     const auto* modal = QApplication::activeModalWidget();
     if (modal && modal->objectName() != "VSTPluginFilterGUIDialog") return;
@@ -152,6 +156,7 @@ void Window::applyPending()
 
 void Window::updateLiveControls()
 {
+    if (comparisonOwnsConfig_) return;
     const auto path = ui::installedConfigPath();
     const auto live = data_.value("liveConfig").toObject();
     const bool validPath = !path.isEmpty() && (live.isEmpty() || live.value("path").toString() == path);
@@ -193,6 +198,7 @@ void Window::updateLiveControls()
 
 void Window::applyLive(bool enabled, const QString& id, bool automatic)
 {
+    if (configurationReserved()) return;
     if (live_.applyInFlight)
     {
         live_.pendingApplies.insert(id, {enabled, automatic});
@@ -270,7 +276,7 @@ void Window::applyLive(bool enabled, const QString& id, bool automatic)
 
 void Window::finishApply(const QString& path, const QJsonObject& live, QJsonObject applied, bool enabled,
     const QString& id, const QJsonObject& entry, const QByteArray& before, const QByteArray& after,
-    const std::function<void(const QString&)>& fail, bool forceSave)
+    const std::function<void(const QString&)>& fail, const QString& auditionCommit)
 {
     if (enabled) applied[id] = entry.value("preset").toString();
     auto devices = data_.value("devices").toObject();
@@ -290,8 +296,15 @@ void Window::finishApply(const QString& path, const QJsonObject& live, QJsonObje
     if (live.isEmpty()) nextLive["originalHash"] = QString::fromLatin1(ui::configHash(before));
     data_["liveConfig"] = nextLive;
     data_["lastBackupOriginal"] = data_.value("liveConfig").toObject().value("originalHash");
-    if ((forceSave || data_.value("liveConfig").toObject() != live) && !(forceSave ? writeJson(documentPath_, data_) : save()))
+    const bool comparing = !auditionCommit.isEmpty();
+    if (comparing) data_["auditionCommit"] = auditionCommit;
+    if ((comparing || data_.value("liveConfig").toObject() != live) && !(comparing ? writeJson(documentPath_, data_) : save()))
     {
+        if (comparing)
+        {
+            fail(u"최종 EQ 관리 정보를 저장하지 못했습니다."_s);
+            return;
+        }
         const auto rollback = after == before ? QString{} : ui::replaceConfig(path, backupDirectory(), after, before, false);
         if (live.isEmpty()) data_.remove("liveConfig");
         else data_["liveConfig"] = live;
@@ -308,6 +321,7 @@ QString Window::backupDirectory() const { return QFileInfo(documentPath_).absolu
 
 void Window::restoreOriginal()
 {
+    if (configurationReserved()) return;
     if (live_.applyInFlight || !live_.pendingApplies.isEmpty())
     {
         QMessageBox::warning(this, "personalAPO", u"설정 적용이 끝난 뒤 다시 복원하세요."_s);

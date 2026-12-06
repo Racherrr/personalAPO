@@ -1,4 +1,9 @@
 #include "MainWindow.h"
+#include "AuditionJournal.h"
+#include "ApoConfig.h"
+#ifdef Q_OS_WIN
+#include "../Manager/DevLifecycleLock.h"
+#endif
 #include "IntegratedCaption.h"
 #include "SettingsStore.h"
 #include "EditorLabels.h"
@@ -46,6 +51,20 @@ Window::Window(const QString& directory, const QString& snapshot)
     writable_ = !ui::hasMigrationJournal(directory) &&
         (!QFile::exists(documentPath_) || (initial.isObject() && initial.object().value("version").toInt() == 1));
     data_ = initial.object();
+    QString auditionRecoveryError;
+    const auto auditionRecord = directory + "/eq-audition.json";
+    if (AuditionJournal::exists(auditionRecord))
+    {
+#ifdef Q_OS_WIN
+        manager::DevLifecycleLock operation;
+        if (!operation) auditionRecoveryError = u"다른 작업이 진행 중이라 이전 EQ 비교를 복원하지 못했습니다."_s;
+        else
+#endif
+        if (writable_) auditionRecoveryError = AuditionJournal::recover(auditionRecord, installedConfigPath(), backupDirectory(), data_);
+        else auditionRecoveryError = u"초안 또는 장치 이전 기록을 확인할 수 없어 이전 EQ 비교 복원을 중단했습니다."_s;
+        configurationRecoveryBlocked_ = AuditionJournal::exists(auditionRecord);
+        writable_ &= !configurationRecoveryBlocked_;
+    }
     if (writable_ && ui::migrateLegacyVst(data_)) save();
     const bool seedDeviceDefaults = writable_ && !QFile::exists(documentPath_);
     if (writable_ && !data_.value("bundlePresetsAdded").toBool())
@@ -170,7 +189,8 @@ Window::Window(const QString& directory, const QString& snapshot)
     });
     refreshDevices();
     rebuildPresets();
-    if (!writable_ && !ui::hasMigrationJournal(directory)) QMessageBox::warning(this, "personalAPO", u"초안 저장 파일을 읽을 수 없어 덮어쓰기를 차단했습니다."_s);
+    if (!auditionRecoveryError.isEmpty()) QMessageBox::warning(this, u"EQ 비교 복원"_s, auditionRecoveryError);
+    else if (!writable_ && !ui::hasMigrationJournal(directory)) QMessageBox::warning(this, "personalAPO", u"초안 저장 파일을 읽을 수 없어 덮어쓰기를 차단했습니다."_s);
 }
 
 void Window::onManagerChanged()

@@ -29,7 +29,7 @@ public:
     {
         setProperty("comparisonWheel", true);
         setRange(0, 1000);
-        setFixedSize(42, 42);
+        setFixedSize(32, 32);
     }
     std::function<void(int, bool)> delta;
     std::function<void()> reset, finished, selected;
@@ -96,11 +96,13 @@ public:
     ComparisonParameter()
     {
         auto* layout = new QHBoxLayout(this);
-        layout->setContentsMargins(2, 0, 2, 0);
-        layout->setSpacing(4);
+        layout->setContentsMargins(1, 0, 1, 0);
+        layout->setSpacing(3);
         layout->addWidget(&dial_);
         layout->addWidget(&value_, 1);
-        value_.setMinimumWidth(36);
+        value_.setMinimumWidth(33);
+        value_.setMaximumWidth(72);
+        value_.setStyleSheet(QStringLiteral("QLineEdit { padding: 2px 4px; }"));
         dial_.delta = [this](int steps, bool gesture) {
             const auto increment = static_cast<double>(steps) / 1000.;
             const auto candidate = logarithmic_ ? exact_ * std::pow(maximum_ / minimum_, increment) :

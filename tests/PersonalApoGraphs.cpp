@@ -78,6 +78,20 @@ int main(int argc, char** argv)
     QApplication::sendEvent(&plot, &remove);
     require(deleted == 0);
 
+    plot.setResponseEnabled(false);
+    plot.grab();
+    const int beforeDisabled = dragUpdates;
+    QApplication::sendEvent(&plot, &select);
+    const QPointF raised = handle - QPointF(0, 1);
+    QMouseEvent disabledMove(QEvent::MouseMove, raised, raised, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    plot.pointMoved = [&](int row, double hz, double db) {
+        require(row == 0 && std::abs(hz - 1000) < 1e-8 && db > 8);
+        ++dragUpdates;
+    };
+    QApplication::sendEvent(&plot, &disabledMove);
+    require(dragUpdates == beforeDisabled + 1);
+    QMouseEvent disabledRelease(QEvent::MouseButtonRelease, raised, raised, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&plot, &disabledRelease);
     ResponsePlot comparison({}, nullptr);
     comparison.resize(460, 240);
     comparison.show();

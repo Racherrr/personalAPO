@@ -227,7 +227,7 @@ void Window::rebuildNodes()
             updated["enabled"] = checked;
             next.replace(i, updated);
             change(next, false);
-
+            if (i < renderedNodes_.size()) renderedNodes_.replace(i, updated);
         });
         menu->addAction(ui::glyph(ui::Glyph::edit), u"이름 변경"_s, this, [this, i, node, title] {
             bool ok = false;
