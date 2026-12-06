@@ -45,6 +45,14 @@ A valid managed block describes configured EQ. APO registration, configuration, 
 The [module map](MODULE_MAP.md) provides test and edit entry points. The [Windows app guide](docs/WINDOWS-INTEGRATED-APP.md) covers regression checks.
 
 
+## EQ comparison workspace
+
+The Editor owns one independent comparison window. Its four nonmodal tools operate on a shared session with stable slot IDs and separate working histories. Slot edits and predicted matching gains remain in memory. Display and warning preferences use the existing Editor JSON store. Only explicit preset saves go through the existing TXT export and file hash checks. The supported editable scope is one Preamp and a sequence of BiQuad filters. Scoped and unsupported commands remain in the general editor.
+
+The graph reuses the existing response calculator and pointer controls. Adaptive frequency samples display curves and estimate maximum response. A shared 1/24-octave grid and 0.25 dB bins estimate relative comparison gain. This gain is separate from the permanent Preamp. The graph and estimate assume 48 kHz over 20 Hz–20 kHz. Spectrum and level monitoring are unavailable pending live measurement verification.
+
+Final application checks the active Endpoint ID and GUID, known power state, current Editor draft and live configuration hash. It uses the existing synchronous final operation through `writeConfig` and its atomic configuration replacement, then persists the Editor state with the existing compare-before-restore fallback. A same-device draft or external change after the session opened prevents the operation. The existing configuration and Editor document are two separate files. Temporary audition and Dry stay disabled until a durable audition journal and startup restoration policy can be verified.
+
 ## Registration intent and privilege
 
 Manager persists bounded UTF-16 v4 targets with atomic replacement. Opening a registration transaction records a token before elevation. A confirmed result commits intent only after direction, active endpoint, GUID, identity and slot readback agree. Cancellation can clear its own token. Interrupted or partially failed batches stay ineligible until explicitly reconciled. Preferences cannot grant unattended access. Existing endpoint keys still index EQ settings. Registration and migration IPC require the Editor window in the Manager account and logon session. These ordinary-user messages provide no elevated authority.

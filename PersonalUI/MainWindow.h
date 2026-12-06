@@ -5,6 +5,7 @@
 #include <QFileSystemWatcher>
 #include <QJsonObject>
 #include <QMainWindow>
+#include <QPointer>
 #include <functional>
 
 #ifdef Q_OS_WIN
@@ -26,6 +27,7 @@ namespace ui
 {
 class NodePanel;
 class Programs;
+class ComparisonWindow;
 
 class Window : public QMainWindow
 {
@@ -55,6 +57,9 @@ private:
     void loadAliases();
     bool save();
     void createDevicesPage();
+    void openComparison();
+    bool closeComparison();
+    void themeComparison();
     void syncRecoveryMode();
     void applyBundleDefaults();
     void recoverManagedState();
@@ -72,7 +77,7 @@ private:
     void applyLive(bool enabled, const QString& id, bool automatic = false);
     void finishApply(const QString& path, const QJsonObject& live, QJsonObject applied, bool enabled,
         const QString& id, const QJsonObject& entry, const QByteArray& before, const QByteArray& after,
-        const std::function<void(const QString&)>& fail);
+        const std::function<void(const QString&)>& fail, bool forceSave = false);
     void finishComment();
     void select(const QString& key);
     QJsonObject draft() const;
@@ -119,6 +124,7 @@ private:
     QStackedWidget* pages_{};
     QListWidget *outputs_{}, *inputs_{};
     ui::Programs* programs_{};
+    QPointer<ComparisonWindow> comparison_;
     QLabel *title_{}, *registration_{};
     QWidget* detailControls_{};
     QLabel* liveStatus_{};

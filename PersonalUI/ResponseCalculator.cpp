@@ -8,7 +8,7 @@ namespace ui
 {
 namespace
 {
-constexpr double sampleRate = 48000;
+constexpr double sampleRate = ResponseCalculator::sampleRate;
 
 double sectionGain(BiQuad& section, double hz)
 {
@@ -26,6 +26,8 @@ double sectionGain(BiQuad& section, double hz)
 void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool graphic)
 {
     std::vector<FilterNode> points;
+    valid_ = true;
+    columns = std::max(1, columns);
     sections_.clear();
     enabled_.clear();
     frequencies_.clear();
@@ -81,7 +83,11 @@ void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool gr
             const auto adjustment = std::pow(10.0, std::abs(gain) / 80.0 / slope);
             frequency = type == BiQuad::LOW_SHELF ? frequency * adjustment : frequency / adjustment;
         }
-        if (frequency <= 0 || frequency >= sampleRate / 2 || width <= 0) continue;
+        if (!std::isfinite(frequency) || !std::isfinite(width) || frequency <= 0 || frequency >= sampleRate / 2 || width <= 0)
+        {
+            valid_ &= !filter.value("enabled").toBool(true);
+            continue;
+        }
         addFrequency(frequency);
         // Sample around each resonance as well as across the visible pixel grid.
         const double span = isBandwidthOrSlope && !shelf ? width * std::log(2.0) :
@@ -101,7 +107,7 @@ void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool gr
     GainIterator graphicCurve(points);
     combined_.reserve(frequencies_.size());
     for (const auto hz : frequencies_)
-        combined_.emplace_back(hz, graphic ? graphicCurve.gainAt(hz) : combinedGain(hz));
+        combined_.emplace_back(hz, graphic ? graphicCurve.gainAt(hz) : gainAt(hz));
 
     handles_.reserve(static_cast<size_t>(filters.size()));
     for (const auto& entry : filters)
@@ -110,11 +116,11 @@ void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool gr
         const auto hz = filter.value("hz").toDouble(1000);
         const bool active = !graphic && filter.value("enabled").toBool(true);
         const double ownGain = filter.value("type").toInt(5) >= 5 ? filter.value("gain").toDouble() : 0;
-        handles_.emplace_back(hz, active ? combinedGain(hz) : ownGain);
+        handles_.emplace_back(hz, active ? gainAt(hz) : ownGain);
     }
 }
 
-double ResponseCalculator::combinedGain(double frequency)
+double ResponseCalculator::gainAt(double frequency)
 {
     double gain = 0;
     for (size_t index = 0; index < sections_.size(); ++index)

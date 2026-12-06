@@ -24,6 +24,113 @@ ResponsePlot::ResponsePlot(QJsonArray filters, QWidget* parent, bool graphic)
     setAccessibleName(graphic ? QStringLiteral("그래픽 EQ 목표 응답") : QStringLiteral("노드 주파수 응답, 48 kHz 기준"));
 }
 
+namespace
+{
+double curveGain(const std::vector<QPointF>& points, double hz)
+{
+    const auto it = std::lower_bound(points.begin(), points.end(), hz,
+        [](const QPointF& point, double frequency) { return point.x() < frequency; });
+    if (it == points.begin()) return it->y();
+    if (it == points.end()) return points.back().y();
+    const auto& previous = *(it - 1);
+    const auto fraction = std::log(hz / previous.x()) / std::log(it->x() / previous.x());
+    return previous.y() + fraction * (it->y() - previous.y());
+}
+}
+
+void ResponsePlot::setComparison(QList<Curve> curves, double offset, int range, bool difference, bool clipping)
+{
+    curves_ = std::move(curves);
+    offset_ = offset;
+    range_ = range;
+    difference_ = difference;
+    clipping_ = clipping;
+    comparison_ = true;
+    plottedArea_ = {};
+    update();
+}
+
+void ResponsePlot::paintComparison(QPainter& painter, const QRectF& plot) const
+{
+    painter.setClipRect(plot);
+    if (showComparisonRegions(curves_.size()) && (difference_ || clipping_))
+    {
+        const auto& a = curves_[0];
+        const auto& b = curves_[1];
+        std::vector<double> frequencies;
+        for (const auto& curve : curves_)
+            for (const auto& point : curve.points) frequencies.push_back(point.x());
+        std::sort(frequencies.begin(), frequencies.end());
+        QPainterPath areas[2], clipping;
+        const auto addRegion = [](QPainterPath& path, double x0, double x1, double a0, double a1, double b0, double b1) {
+            path.addPolygon(QPolygonF{QPointF(x0, a0), QPointF(x1, a1), QPointF(x1, b1), QPointF(x0, b0)});
+            path.closeSubpath();
+        };
+        const auto addBetween = [&](QPainterPath& path, double x0, double x1, double a0, double a1, double b0, double b1) {
+            if (x1 > x0) addRegion(path, x0, x1, a0, a1, b0, b1);
+        };
+        for (size_t i = 1; i < frequencies.size(); ++i)
+        {
+            const auto f0 = frequencies[i - 1], f1 = frequencies[i];
+            if (f0 == f1) continue;
+            const auto x0 = location(f0, 0).x(), x1 = location(f1, 0).x();
+            const auto a0 = location(f0, curveGain(a.points, f0)).y(), a1 = location(f1, curveGain(a.points, f1)).y();
+            const auto b0 = location(f0, curveGain(b.points, f0)).y(), b1 = location(f1, curveGain(b.points, f1)).y();
+            const auto crossing = [&](double p0, double p1, double q0, double q1) {
+                return (q0 - p0) / ((p1 - p0) - (q1 - q0));
+            };
+            const auto lerp = [](double l, double r, double t) { return l + (r - l) * t; };
+            if (difference_)
+            {
+                if ((a0 <= b0) == (a1 <= b1))
+                    addBetween(areas[a0 <= b0 ? 0 : 1], x0, x1, a0, a1, b0, b1);
+                else
+                {
+                    const auto t = crossing(a0, a1, b0, b1);
+                    const auto mid = lerp(a0, a1, t), x = lerp(x0, x1, t);
+                    addBetween(areas[a0 <= b0 ? 0 : 1], x0, x, a0, mid, b0, mid);
+                    addBetween(areas[a1 <= b1 ? 0 : 1], x, x1, mid, a1, mid, b1);
+                }
+            }
+            const auto zero = plot.center().y();
+            if (clipping_)
+            {
+                const auto top0 = std::min(a0, b0), top1 = std::min(a1, b1);
+                const auto clip = [&](double left, double right, double y0, double y1) {
+                    if (y0 >= zero && y1 >= zero) return;
+                    if (y0 > zero) left = lerp(left, right, crossing(y0, y1, zero, zero));
+                    else if (y1 > zero) right = lerp(left, right, crossing(y0, y1, zero, zero));
+                    addBetween(clipping, left, right, std::min(y0, zero), std::min(y1, zero), zero, zero);
+                };
+                if ((a0 <= b0) != (a1 <= b1))
+                {
+                    const auto t = crossing(a0, a1, b0, b1);
+                    const auto mid = lerp(a0, a1, t), x = lerp(x0, x1, t);
+                    clip(x0, x, top0, mid);
+                    clip(x, x1, mid, top1);
+                }
+                else clip(x0, x1, top0, top1);
+            }
+        }
+        for (int i = 0; i < 2; ++i)
+        {
+            auto color = curves_[i].color;
+            color.setAlpha(35);
+            painter.fillPath(areas[i], color);
+        }
+        painter.fillPath(clipping, QColor(214, 74, 55, 65));
+    }
+    for (bool selected : {false, true})
+        for (const auto& curve : curves_)
+        {
+            if (curve.selected != selected || curve.points.empty()) continue;
+            QPainterPath path(location(curve.points.front().x(), curve.points.front().y()));
+            for (size_t i = 1; i < curve.points.size(); ++i) path.lineTo(location(curve.points[i].x(), curve.points[i].y()));
+            painter.setPen(QPen(curve.color, selected ? 2.6 : 1.45));
+            painter.drawPath(path);
+        }
+}
+
 void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
 {
     const bool dataChanged = plottedColumns_ != columns || plottedFilters_ != filters_;
@@ -50,7 +157,7 @@ void ResponsePlot::rebuildCurves(const QRectF& plot, int columns)
         responseCurve_ = project(calculator_.combined());
         handles_.clear();
         for (const auto& handle : calculator_.handles())
-            handles_.append(location(handle.x(), std::clamp(handle.y(), -range_, range_)));
+            handles_.append(location(handle.x(), std::clamp((handle.y() + offset_), -range_, range_)));
         plottedArea_ = plot;
     }
     if (dataChanged || selected_ != plottedSelection_)
@@ -75,7 +182,8 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
     painter.setBrush(palette().color(QPalette::AlternateBase));
-    painter.drawRoundedRect(plot, 6, 6);
+    if (comparison_) painter.drawRect(plot);
+    else painter.drawRoundedRect(plot, 6, 6);
     painter.setBrush(Qt::NoBrush);
     const auto grid = palette().color(QPalette::Mid);
     const auto axisLabel = palette().color(QPalette::Disabled, QPalette::Text);
@@ -89,7 +197,7 @@ void ResponsePlot::paintEvent(QPaintEvent*)
         painter.drawText(QPointF(x(hz) - 13, plot.bottom() + 18),
             hz >= 1000 ? QString::number(hz / 1000) + "k" : QString::number(hz));
     }
-    for (int db = -24; db <= 24; db += 6)
+    for (int db = -static_cast<int>(range_); db <= range_; db += range_ > 48 ? 12 : 6)
     {
         painter.setPen(QPen(palette().color(db == 0 ? QPalette::Text : QPalette::Mid), 1,
             db % 12 ? Qt::DotLine : Qt::SolidLine));
@@ -101,8 +209,9 @@ void ResponsePlot::paintEvent(QPaintEvent*)
     painter.save();
     painter.setClipRect(plot);
     painter.setPen(QPen(palette().color(QPalette::Accent), 2.25));
-    painter.drawPath(responseCurve_);
-    if (!selectedCurve_.isEmpty())
+    if (comparison_) paintComparison(painter, plot);
+    else painter.drawPath(responseCurve_);
+    if (!comparison_ && !selectedCurve_.isEmpty())
     {
         painter.setPen(QPen(palette().color(QPalette::Text), 1.2, Qt::DashLine));
         painter.drawPath(selectedCurve_);
@@ -176,6 +285,21 @@ void ResponsePlot::mouseMoveEvent(QMouseEvent* event)
     {
         const int row = hit(event->position());
         const auto point = row < 0 ? QJsonObject{} : filters_.at(row).toObject();
+        if (comparison_)
+        {
+            QStringList lines;
+            if (axes().contains(event->position()))
+            {
+                const double hz = values(event->position()).x();
+                lines.append(QStringLiteral("%1 Hz").arg(hz, 0, 'f', 2));
+                for (const auto& curve : curves_)
+                    if (!curve.points.empty()) lines.append(QStringLiteral("%1 · %2 dB").arg(curve.name).arg(curveGain(curve.points, hz), 0, 'f', 2));
+                if (curves_.size() == 2 && !curves_[0].points.empty() && !curves_[1].points.empty())
+                    lines.append(QStringLiteral("Δ %1 dB").arg(curveGain(curves_[0].points, hz) - curveGain(curves_[1].points, hz), 0, 'f', 2));
+            }
+            setToolTip(lines.join(u'\n'));
+            return;
+        }
         const auto text = row < 0 ? QString{} :
             QStringLiteral("%1 Hz · %2 dB").arg(point.value("hz").toDouble(), 0, 'f', 2)
                 .arg(point.value("gain").toDouble(), 0, 'f', 2);
@@ -217,11 +341,13 @@ void ResponsePlot::mouseReleaseEvent(QMouseEvent* event)
     if (moving_ < 0 || event->button() != Qt::LeftButton || !pointMoved) return;
     if (event->position() != dragLast_) mouseMoveEvent(event);
     moving_ = -1;
+    if (gestureFinished) gestureFinished();
     update();
 }
 
 void ResponsePlot::keyPressEvent(QKeyEvent* event)
 {
+    if (keyAction && keyAction(event)) return;
     if (event->key() == Qt::Key_Delete && !event->isAutoRepeat() && event->modifiers() == Qt::NoModifier && selected_ >= 0 && pointDeleted) pointDeleted(selected_);
     else QWidget::keyPressEvent(event);
 }

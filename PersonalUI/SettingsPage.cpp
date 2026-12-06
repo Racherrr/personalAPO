@@ -40,6 +40,7 @@ void Window::syncRecoveryMode()
 void Window::applyEditorTheme()
 {
     ui::applyTheme(*this, dark_);
+    themeComparison();
     // A one-byte preference also works while the editor is closed.
     const auto path = dataDirectory() + "/tray-theme";
     const QByteArray mode = dark_ ? "D" : "L";

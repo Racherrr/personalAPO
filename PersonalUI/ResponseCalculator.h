@@ -14,9 +14,12 @@ public:
     const std::vector<QPointF>& combined() const { return combined_; }
     const std::vector<QPointF>& handles() const { return handles_; }
     std::vector<QPointF> selected(int row);
+    double gainAt(double frequency);
+    bool valid() const { return valid_; }
+    static constexpr double sampleRate = 48000;
 
 private:
-    double combinedGain(double frequency);
+    bool valid_{true};
     std::vector<BiQuad> sections_;
     std::vector<bool> enabled_;
     std::vector<int> sectionByRow_;

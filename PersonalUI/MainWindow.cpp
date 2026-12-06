@@ -329,6 +329,8 @@ void Window::activate(const QString& request)
 
 bool Window::eventFilter(QObject* watched, QEvent* event)
 {
+    const auto* widget = qobject_cast<QWidget*>(watched);
+    if (!widget || widget->window() != this) return QMainWindow::eventFilter(watched, event);
     if (event->type() == QEvent::KeyPress && pages_ && pages_->currentIndex() == 0 &&
         !key_.isEmpty() && !QApplication::activeModalWidget())
     {
@@ -376,6 +378,7 @@ void Window::closeEvent(QCloseEvent* event)
             event->ignore();
             return;
         }
+        if (!closeComparison()) { live_.closeAfterApply = false; event->ignore(); return; }
         data_["geometry"] = QString::fromLatin1(saveGeometry().toBase64());
         if (writable_) save();
         event->accept();

@@ -2,6 +2,7 @@
 #include "ApoConfig.h"
 #include "ConfigImport.h"
 #include "LiveConfigTransaction.h"
+#include "SettingsStore.h"
 #include <QApplication>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -269,7 +270,7 @@ void Window::applyLive(bool enabled, const QString& id, bool automatic)
 
 void Window::finishApply(const QString& path, const QJsonObject& live, QJsonObject applied, bool enabled,
     const QString& id, const QJsonObject& entry, const QByteArray& before, const QByteArray& after,
-    const std::function<void(const QString&)>& fail)
+    const std::function<void(const QString&)>& fail, bool forceSave)
 {
     if (enabled) applied[id] = entry.value("preset").toString();
     auto devices = data_.value("devices").toObject();
@@ -282,13 +283,14 @@ void Window::finishApply(const QString& path, const QJsonObject& live, QJsonObje
         devices[id] = draftEntry;
         data_["devices"] = devices;
     }
-    auto nextLive = QJsonObject{{"path", path}, {"hash", QString::fromLatin1(ui::configHash(after))},
-        {"devices", applied}, {"originalHash", live.isEmpty()
-            ? QString::fromLatin1(ui::configHash(before)) : live.value("originalHash").toString()}};
-    if (live.contains("unmappedGuids")) nextLive["unmappedGuids"] = live.value("unmappedGuids");
+    auto nextLive = live;
+    nextLive["path"] = path;
+    nextLive["hash"] = QString::fromLatin1(ui::configHash(after));
+    nextLive["devices"] = applied;
+    if (live.isEmpty()) nextLive["originalHash"] = QString::fromLatin1(ui::configHash(before));
     data_["liveConfig"] = nextLive;
     data_["lastBackupOriginal"] = data_.value("liveConfig").toObject().value("originalHash");
-    if (data_.value("liveConfig").toObject() != live && !save())
+    if ((forceSave || data_.value("liveConfig").toObject() != live) && !(forceSave ? writeJson(documentPath_, data_) : save()))
     {
         const auto rollback = after == before ? QString{} : ui::replaceConfig(path, backupDirectory(), after, before, false);
         if (live.isEmpty()) data_.remove("liveConfig");

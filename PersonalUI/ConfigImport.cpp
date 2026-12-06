@@ -144,6 +144,77 @@ QJsonArray ui::importNodes(const QByteArray& bytes)
     return nodes;
 }
 
+ui::ComparisonImport ui::importComparisonText(const QString& text)
+{
+    ComparisonImport result;
+    if (text.size() > 256 * 1024)
+    {
+        result.errors.append(QStringLiteral("입력 텍스트가 너무 큽니다."));
+        return result;
+    }
+    bool hasPreamp = false;
+    const auto lines = text.split(u'\n');
+    for (qsizetype i = 0; i < lines.size(); ++i)
+    {
+        auto line = lines[i].simplified();
+        static const QRegularExpression alias(R"(\A((?:#\s*)?Filter(?: [0-9]+)?: (?:ON|OFF) )(?:PEQ|Modal)(?= ))");
+        line.replace(alias, QStringLiteral("\\1PK"));
+        if (line.isEmpty()) continue;
+        const auto label = QStringLiteral("%1행 · ").arg(i + 1);
+        const auto nodes = importNodes(line.toUtf8());
+        if (nodes.size() != 1)
+        {
+            result.errors.append(label + QStringLiteral("APO 명령을 읽을 수 없습니다."));
+            continue;
+        }
+        auto node = nodes.first().toObject();
+        const int kind = node.value("kind").toInt(-1);
+        if (kind != 0 && kind != 1)
+        {
+            const bool knownEq = line.startsWith("Filter") || line.startsWith("# Filter") ||
+                line.startsWith("Preamp") || line.startsWith("# Preamp");
+            result.errors.append(label + (knownEq ? QStringLiteral("Filter 또는 Preamp 구문을 확인하세요.") :
+                QStringLiteral("이 비교 창에서 지원하지 않는 명령입니다. 일반 편집기에서 원문을 보존하세요.")));
+            continue;
+        }
+        if (kind == 0 && hasPreamp)
+        {
+            result.errors.append(label + QStringLiteral("Preamp는 한 개만 편집할 수 있습니다."));
+            continue;
+        }
+        auto check = node;
+        check["enabled"] = true;
+        if (kind == 1)
+        {
+            auto filter = node.value("filters").toArray().first().toObject();
+            const int type = filter.value("type").toInt();
+            const auto params = filter.value("editorParameters").toString();
+            if (filter.value("hz").toDouble() >= 24000)
+            {
+                result.errors.append(label + QStringLiteral("48 kHz 가정의 분석 범위를 넘는 필터입니다."));
+                continue;
+            }
+            if ((type >= 5 && !params.contains(" Gain ")) ||
+                ((type == 4 || type == 5) && !params.contains(" Q ") && !params.contains(" BW Oct ")))
+            {
+                result.errors.append(label + QStringLiteral("필수 Gain 또는 Q/BW가 누락되었습니다."));
+                continue;
+            }
+            filter["enabled"] = true;
+            check["filters"] = QJsonArray{filter};
+        }
+        const auto verified = prepareConfig({}, {}, "{00000000-0000-0000-0000-000000000001}", {check}, true);
+        if (!verified.error.isEmpty())
+        {
+            result.errors.append(label + verified.error);
+            continue;
+        }
+        hasPreamp |= kind == 0;
+        result.nodes.append(node);
+    }
+    return result;
+}
+
 namespace
 {
 QJsonArray readIncludes(const QString& path, const QDir& root, qsizetype& remaining, QSet<QString>& stack, int depth)

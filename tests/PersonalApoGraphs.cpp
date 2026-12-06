@@ -70,6 +70,26 @@ int main(int argc, char** argv)
     QApplication::sendEvent(&plot, &remove);
     require(deleted == 0);
 
+    ResponsePlot comparison({}, nullptr);
+    comparison.resize(460, 240);
+    comparison.show();
+    const ResponsePlot::Curve upper{"upper", QColor("#ee4411"), {{20, 12}, {20000, 12}}, true};
+    const ResponsePlot::Curve lower{"lower", QColor("#1155cc"), {{20, -12}, {20000, -12}}, false};
+    const ResponsePlot::Curve third{"third", QColor("#880088"), {{20, -18}, {20000, -18}}, false};
+    comparison.setComparison({upper, lower}, 0, 24, false, false);
+    const auto base = comparison.grab().toImage();
+    comparison.setComparison({upper, lower}, 0, 24, false, true);
+    const auto clip = comparison.grab().toImage();
+    require(clip.pixelColor(220, 90) != base.pixelColor(220, 90));
+    require(clip.pixelColor(220, 42) == base.pixelColor(220, 42));
+    require(clip.pixelColor(220, 140) == base.pixelColor(220, 140));
+    comparison.setComparison({upper, lower}, 0, 24, true, false);
+    require(comparison.grab().toImage().pixelColor(220, 140) != base.pixelColor(220, 140));
+    comparison.setComparison({upper, lower, third}, 0, 24, true, true);
+    const auto overlay = comparison.grab().toImage();
+    require(overlay.pixelColor(220, 90) == base.pixelColor(220, 90));
+    require(overlay.pixelColor(220, 140) == base.pixelColor(220, 140));
+
     ui::ResponseCalculator response;
     const QJsonObject active{{"type", BiQuad::PEAKING}, {"hz", 1000}, {"gain", 7}, {"q", 12}};
     auto bypassed = active;

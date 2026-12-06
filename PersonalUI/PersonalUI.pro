@@ -21,3 +21,6 @@ win32 {
     FORMS += ../Editor/guis/VSTPluginFilterGUI.ui ../Editor/guis/VSTPluginFilterGUIDialog.ui
     LIBS += -ldbghelp -lole32 -lshlwapi -lauthz -lcrypt32 -lversion
 }
+
+SOURCES += ComparisonEntry.cpp ComparisonWindow.cpp ComparisonPanels.cpp ComparisonSession.cpp
+HEADERS += ComparisonWindow.h ComparisonSession.h

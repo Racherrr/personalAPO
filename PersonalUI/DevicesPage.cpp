@@ -174,6 +174,9 @@ void Window::createDevicesPage()
     presetRow->addWidget(saveButton);
     devicePresets_->setMinimumHeight(32);
     presetRow->setSpacing(4);
+    auto* compare = new QPushButton(u"EQ 비교"_s);
+    connect(compare, &QPushButton::clicked, this, [this] { openComparison(); });
+    presetRow->addWidget(compare);
     details_->addLayout(presetRow);
 
     auto* general = new QWidget;
