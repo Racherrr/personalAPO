@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include "ResponsePlot.h"
+#include <QGraphicsView>
 #include "EditorLabels.h"
 #include "EditorWidgets.h"
 #include "ConfigImport.h"
@@ -165,6 +167,7 @@ void Window::rebuildNodes()
         auto* enabled = new ui::ToggleSwitch;
         enabled->setProperty("nodeControl", true);
         enabled->setChecked(node.value("enabled").toBool(true));
+        card->setProperty("personalApoResponseEnabled", enabled->isChecked());
         enabled->setAccessibleName(u"노드 활성 상태"_s);
         header->addWidget(enabled);
         const auto title = node.value("name").toString(kinds.value(kind, kinds.last()));
@@ -209,7 +212,16 @@ void Window::rebuildNodes()
             updateDraft("nodes", nodes_);
             rebuildNodes();
         });
-        connect(enabled, &QCheckBox::toggled, this, [this, i](bool checked) {
+        connect(enabled, &QCheckBox::toggled, this, [this, i, card, kind](bool checked) {
+            card->setProperty("personalApoResponseEnabled", checked);
+            if (kind == 1 || kind == 2)
+            {
+                for (auto* child : card->findChildren<QWidget*>())
+                {
+                    if (auto* plot = dynamic_cast<ResponsePlot*>(child)) plot->setResponseEnabled(checked);
+                    else if (auto* view = qobject_cast<QGraphicsView*>(child)) view->viewport()->update();
+                }
+            }
             auto next = nodes_;
             auto updated = next.at(i).toObject();
             updated["enabled"] = checked;

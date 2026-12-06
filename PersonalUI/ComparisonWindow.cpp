@@ -1,13 +1,19 @@
 #include "ComparisonWindow.h"
+#include "ComparisonControls.h"
+#include "IntegratedCaption.h"
 #include "EditorLabels.h"
 #include "InlineEditor.h"
 #include "ResponsePlot.h"
 #include "Theme.h"
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QCloseEvent>
 #include <QDialogButtonBox>
 #include <QDropEvent>
 #include <QHeaderView>
+#include <QScreen>
+#include <QSplitter>
+#include <QGroupBox>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -64,7 +70,8 @@ public:
 protected:
     void keyPressEvent(QKeyEvent* event) override
     {
-        if (state() != EditingState && shortcut && shortcut(event)) return;
+        const auto* focus = QApplication::focusWidget();
+        if (!qobject_cast<const QLineEdit*>(focus) && state() != EditingState && shortcut && shortcut(event)) return;
         QTableWidget::keyPressEvent(event);
     }
     void startDrag(Qt::DropActions supported) override
@@ -84,12 +91,18 @@ protected:
 };
 }
 
-ComparisonWindow::ComparisonWindow(QWidget* parent, const QJsonArray& nodes, const QJsonObject& settings, Actions actions)
-    : QMainWindow(parent, Qt::Window), actions_(std::move(actions)), options_(settings)
+ComparisonWindow::ComparisonWindow(QWidget* parent, const QJsonArray& nodes, const QJsonObject& settings, Actions actions, bool powered, const QString& renderEndpoint)
+    : QMainWindow(parent, Qt::Window), actions_(std::move(actions)), options_(settings), renderEndpoint_(renderEndpoint)
 {
     setWindowTitle(u"EQ 비교"_s);
+    options_.remove("range");
+    responseTimer_.setSingleShot(true);
+    responseTimer_.setInterval(16);
+    connect(&responseTimer_, &QTimer::timeout, this, [this] { refreshAnalysis(); });
+    outputTimer_.setInterval(34);
+    connect(&outputTimer_, &QTimer::timeout, this, [this] { pollAnalysis(); });
     setAttribute(Qt::WA_DeleteOnClose);
-    setMinimumSize(640, 470);
+    setMinimumSize(510, 450);
     auto* surface = new QWidget;
     surface->setObjectName("comparisonSurface");
     setCentralWidget(surface);
@@ -106,16 +119,38 @@ ComparisonWindow::ComparisonWindow(QWidget* parent, const QJsonArray& nodes, con
         connect(button, &QToolButton::clicked, this, handler);
         return button;
     };
-    auto* top = new QHBoxLayout;
+    caption_ = new QWidget;
+    caption_->setFixedHeight(36);
+    auto* top = new QHBoxLayout(caption_);
+    top->setContentsMargins(2, 2, 2, 2);
+    top->addWidget(heading(u"EQ 비교"_s));
     top->addStretch();
     tool(top, Glyph::folder, u"프리셋 관리"_s, [this] { openPanel(Panel::presets); });
     tool(top, Glyph::devices, u"응답 분석"_s, [this] { openPanel(Panel::analysis); });
     tool(top, Glyph::settings, u"비교 설정"_s, [this] { openPanel(Panel::settings); });
-    layout->addLayout(top);
+    tool(top, Glyph::close, u"EQ 비교 닫기"_s, [this] { close(); });
+    layout->addWidget(caption_);
+#ifdef Q_OS_WIN
+    SetWindowPos(reinterpret_cast<HWND>(winId()), nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+#endif
 
-    graph_ = new ResponsePlot({}, surface);
+    auto* splitter = new QSplitter(Qt::Vertical);
+    splitter->setChildrenCollapsible(false);
+    layout->addWidget(splitter, 1);
+    auto* upper = new QWidget;
+    auto* upperLayout = new QVBoxLayout(upper);
+    upperLayout->setContentsMargins(0, 0, 0, 0);
+    splitter->addWidget(upper);
+    auto* lower = new QWidget;
+    auto* lowerLayout = new QHBoxLayout(lower);
+    lowerLayout->setContentsMargins(0, 0, 0, 0);
+    splitter->addWidget(lower);
+    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(1, 2);
+    graph_ = new ResponsePlot({}, upper);
     graph_->setAccessibleName(u"EQ 비교 응답, 48 kHz 가정"_s);
-    layout->addWidget(graph_, 5);
+    upperLayout->addWidget(graph_, 1);
     auto* tabRow = new QHBoxLayout;
     tabs_ = new QTabBar;
     tabs_->setExpanding(false);
@@ -124,56 +159,86 @@ ComparisonWindow::ComparisonWindow(QWidget* parent, const QJsonArray& nodes, con
     tabRow->addWidget(tabs_, 1);
     tool(tabRow, Glyph::add, u"비교 프리셋 추가"_s, [this] {
         if (session_.entries.size() >= 16) return;
-        session_.add(u"새 EQ"_s, {});
+        int suffix = 1;
+        const auto label = [&] { return u"새 EQ %1"_s.arg(suffix); };
+        while (std::any_of(session_.entries.cbegin(), session_.entries.cend(),
+            [&](const auto& entry) { return entry.name == label(); })) ++suffix;
+        session_.add(label(), {});
         updateTabs();
     });
-    layout->addLayout(tabRow);
+    tool(tabRow, Glyph::edit, u"APO 텍스트 편집"_s, [this] { openPanel(Panel::text); });
+    upperLayout->addLayout(tabRow);
+    tabs_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(tabs_, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        const auto index = tabs_->tabAt(at);
+        if (index <= 0) return;
+        const auto id = tabs_->tabData(index).toString();
+        QMenu menu(this);
+        menu.addAction(u"이름 변경"_s, this, [this, id] { renamePreset(id); });
+        menu.addAction(u"복제"_s, this, [this, id] { duplicatePreset(id); })->setEnabled(session_.entries.size() < 16);
+        menu.addAction(u"비교에서 제거"_s, this, [this, id] { removePreset(id); })->setEnabled(session_.entries.size() > 1);
+        menu.exec(tabs_->mapToGlobal(at));
+    });
     connect(tabs_, &QTabBar::currentChanged, this, [this](int index) {
         if (index < 0) return;
         current().history.endGesture();
-        session_.selected = tabs_->tabData(index).toString();
+        session_.original = index == 0;
+        if (index) session_.selected = tabs_->tabData(index).toString();
+        graph_->setSelectedHandle(-1);
         updateTable();
         refreshAnalysis();
     });
 
-    auto* preampRow = new QHBoxLayout;
-    preampPower_ = new QCheckBox(u"Preamp"_s);
-    preampRow->addWidget(preampPower_);
+    auto* sidebar = new QWidget;
+    sidebar->setFixedWidth(104);
+    auto* sidebarLayout = new QVBoxLayout(sidebar);
+    sidebarLayout->setContentsMargins(0, 0, 3, 0);
+    sidebarLayout->addWidget(new QLabel(u"Preamp · dB"_s));
+    auto* scale = new QHBoxLayout;
+    preampSlider_ = new QSlider(Qt::Vertical);
+    preampSlider_->setProperty("comparisonWheel", true);
+    preampSlider_->setAccessibleName(u"Preamp (dB)"_s);
+    preampSlider_->setRange(-1000, 1000);
+    preampSlider_->setSingleStep(1);
+    preampSlider_->setPageStep(10);
+    auto* reference = new QLabel(u"0"_s);
+    reference->setAlignment(Qt::AlignVCenter);
+    scale->addWidget(preampSlider_);
+    scale->addWidget(reference);
+    outputMeter_ = new OutputMeterWidget;
+    scale->addWidget(outputMeter_, 1);
+    sidebarLayout->addLayout(scale, 1);
     preamp_ = new QLineEdit;
-    preamp_->setAccessibleName(u"Preamp (dB)"_s);
-    preamp_->setMaximumWidth(115);
-    preampRow->addWidget(preamp_);
-    preampRow->addWidget(new QLabel("dB"));
-    preampRow->addStretch();
-    auto* dry = tool(preampRow, Glyph::power, u"Dry 청음은 임시 설정 복원 검증 후 제공됩니다"_s, [] {});
-    dry->setEnabled(false);
-    // Disabled controls do not consistently show tooltips across Windows styles.
-    preampRow->addWidget(new QLabel(u"청음 준비 중"_s));
-    tool(preampRow, Glyph::edit, u"APO 텍스트 편집"_s, [this] { openPanel(Panel::text); });
-    tool(preampRow, Glyph::add, u"필터 추가"_s, [this] { addFilter(); });
-    layout->addLayout(preampRow);
-    const auto updatePreamp = [this](bool textEdited) {
-        if (textEdited && !preamp_->isModified()) return;
-        auto eq = comparisonEq(current().nodes);
-        if (eq.preamp.isEmpty() && !textEdited && !preampPower_->isChecked()) return;
-        const auto value = preamp_->text().trimmed();
+    preamp_->setAccessibleName(u"Preamp 직접 입력"_s);
+    sidebarLayout->addWidget(preamp_);
+    auto* reset = new QPushButton(u"0 dB"_s);
+    sidebarLayout->addWidget(reset);
+    connect(reset, &QPushButton::clicked, this, [this] { setPreamp(0, false); });
+    connect(preampSlider_, &QSlider::valueChanged, this, [this](int value) {
+        if (!updating_) setPreamp(value / 10., preampSlider_->isSliderDown());
+    });
+    connect(preampSlider_, &QSlider::sliderReleased, this, [this] { current().history.endGesture(); });
+    connect(preamp_, &QLineEdit::editingFinished, this, [this] {
+        if (!preamp_->isModified()) return;
         bool ok{};
-        const double gain = value.toDouble(&ok);
-        if (!ok || !std::isfinite(gain)) { updateTable(selectedRows()); return; }
-        eq.preamp = QJsonObject{{"kind", 0}, {"enabled", preampPower_->isChecked() || (eq.preamp.isEmpty() && textEdited)},
-            {"editorParameters", QString::number(gain, 'g', 17) + " dB"}};
-        setNodes(eq.nodes(), false, selectedRows());
-    };
-    connect(preamp_, &QLineEdit::editingFinished, this, [updatePreamp] { updatePreamp(true); });
-    connect(preampPower_, &QCheckBox::clicked, this, [updatePreamp] { updatePreamp(false); });
+        const auto value = preamp_->text().trimmed().toDouble(&ok);
+        preamp_->setModified(false);
+        if (ok && std::isfinite(value)) setPreamp(value, false);
+        else updateTable(selectedRows());
+    });
+    lowerLayout->addWidget(sidebar);
+    auto* filters = new QWidget;
+    auto* filtersLayout = new QVBoxLayout(filters);
+    filtersLayout->setContentsMargins(0, 0, 0, 0);
+    lowerLayout->addWidget(filters, 1);
 
     auto* table = new FilterTable(0, 7);
     table_ = table;
     table->setAlternatingRowColors(true);
     table->setHorizontalHeaderLabels({{}, {}, "#", u"필터 유형"_s, u"Frequency · Hz"_s, u"Gain · dB"_s, u"Q / BW / Slope"_s});
     table->verticalHeader()->hide();
-    table->verticalHeader()->setDefaultSectionSize(28);
-    table->verticalHeader()->setMinimumSectionSize(24);
+    table->verticalHeader()->setDefaultSectionSize(60);
+    table->verticalHeader()->setMinimumSectionSize(52);
     for (const auto column : {Grip, Power, Number})
         table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
     for (const auto column : {Type, Frequency, Gain, Width})
@@ -186,7 +251,14 @@ ComparisonWindow::ComparisonWindow(QWidget* parent, const QJsonArray& nodes, con
     table->setShowGrid(false);
     table->setContextMenuPolicy(Qt::CustomContextMenu);
     table->setMinimumHeight(116);
-    layout->addWidget(table, 3);
+    filtersLayout->addWidget(table, 1);
+    addFilterButton_ = new QPushButton(glyph(Glyph::add), u"필터 추가"_s);
+    filtersLayout->addWidget(addFilterButton_, 0, Qt::AlignLeft);
+    filtersLayout->addStretch(1);
+    connect(addFilterButton_, &QPushButton::clicked, this, [this] { addFilter(); });
+    connect(table_, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
+        if (!updating_) graph_->setSelectedHandle(row);
+    });
     table->dropRows = [this](int position) { reorder(selectedRows(), position); };
     const auto shortcut = [this](QKeyEvent* event) {
         const auto mod = event->modifiers();
@@ -224,24 +296,10 @@ ComparisonWindow::ComparisonWindow(QWidget* parent, const QJsonArray& nodes, con
     });
     connect(table_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
         if (updating_ || item->column() < Frequency) return;
-        const auto field = QStringList{"hz", "gain", "q"}[item->column() - Frequency];
-        auto eq = comparisonEq(current().nodes);
-        const auto mode = item->data(Qt::UserRole).toString();
-        auto rows = selectedRows();
-        if (!rows.contains(item->row())) rows = {item->row()};
-        for (const auto row : rows)
-        {
-            const auto* cell = table_->item(row, item->column());
-            if (!(cell->flags() & Qt::ItemIsEditable) || cell->data(Qt::UserRole).toString() != mode) continue;
-            const auto next = editComparisonFilter(eq.filters.at(row).toObject(), field, item->text().trimmed());
-            if (next.isEmpty())
-            {
-                updateTable(rows);
-                return;
-            }
-            eq.filters.replace(row, next);
-        }
-        setNodes(eq.nodes(), false, rows);
+        bool ok{};
+        const auto value = item->text().trimmed().toDouble(&ok);
+        if (ok) editParameter(item->row(), item->column(), value, false);
+        else updateTable(selectedRows());
     });
     connect(table_, &QWidget::customContextMenuRequested, this, [this](QPoint at) {
         QMenu menu(this);
@@ -271,21 +329,23 @@ ComparisonWindow::ComparisonWindow(QWidget* parent, const QJsonArray& nodes, con
         setNodes(eq.nodes(), true, {row});
     };
     graph_->gestureFinished = [this] { current().history.endGesture(); };
+    graph_->handleSelected = [this](int row) { selectFilter(row); };
     graph_->pointEdited = [this](int row) { advanced(row); };
     graph_->pointDeleted = [this](int row) { table_->selectRow(row); tableAction(TableAction::remove); };
     graph_->setFocusPolicy(Qt::StrongFocus);
 
     auto* footer = new QHBoxLayout;
     footer->addStretch();
-    auto* commit = new QPushButton(ui::glyph(Glyph::save), u"최종 적용"_s);
+    auto* commit = commit_ = new QPushButton(ui::glyph(Glyph::save), u"최종 적용"_s);
     commit->setObjectName("vstSettings");
     footer->addWidget(commit);
     layout->addLayout(footer);
     connect(commit, &QPushButton::clicked, this, [this] { apply(); });
 
     session_.add(u"현재 EQ"_s, nodes);
-    session_.add(u"비교 EQ"_s, nodes);
+    if (!nodes.isEmpty()) session_.add(u"새 EQ 1"_s, nodes);
     session_.selected = session_.entries.first().id;
+    session_.selectInitial(powered, nodes);
     updateTabs();
 }
 
@@ -315,6 +375,8 @@ bool ComparisonWindow::canClose()
 void ComparisonWindow::closeEvent(QCloseEvent* event)
 {
     if (!canClose()) { event->ignore(); return; }
+    outputTimer_.stop();
+    output_.stop();
     for (auto* panel : panels_) panel->hide();
     event->accept();
 }
@@ -323,14 +385,17 @@ void ComparisonWindow::updateTabs()
 {
     const QSignalBlocker blocker(tabs_);
     while (tabs_->count()) tabs_->removeTab(0);
+    tabs_->addTab(u"원본 오디오"_s);
+    tabs_->setTabToolTip(0, u"비교용 원본 선택 · 실제 청음 전환 미지원"_s);
     for (const auto& slot : session_.entries)
     {
-        const int index = tabs_->addTab(slot.name + (slot.modified() ? " *" : ""));
+        const int index = tabs_->addTab(slot.name);
         tabs_->setTabData(index, slot.id);
         tabs_->setTabToolTip(index, slot.name);
         tabs_->setTabTextColor(index, dark_ ? slot.color.lighter(160) : slot.color);
-        if (slot.id == session_.selected) tabs_->setCurrentIndex(index);
+        if (!session_.original && slot.id == session_.selected) tabs_->setCurrentIndex(index);
     }
+    if (session_.original) tabs_->setCurrentIndex(0);
     updateTable();
     refreshAnalysis();
 }
@@ -343,52 +408,123 @@ QList<int> ComparisonWindow::selectedRows() const
     return rows;
 }
 
+void ComparisonWindow::showAtInitialGeometry()
+{
+    const auto* display = parentWidget() ? parentWidget()->screen() : screen();
+    const auto area = display->availableGeometry();
+    const QSize desired(qRound(area.width() * .54), qRound(area.height() * .95));
+    setMinimumSize(minimumSize().boundedTo(area.size()));
+    resize(desired.expandedTo(minimumSize()).boundedTo(area.size()));
+    move(area.center() - QPoint(width() / 2, height() / 2));
+    showNormal();
+    configureAnalysis();
+}
+
+#ifdef Q_OS_WIN
+bool ComparisonWindow::nativeEvent(const QByteArray& type, void* message, qintptr* result)
+{
+    if (integratedCaptionEvent(*this, caption_, nullptr, *static_cast<const MSG*>(message), result)) return true;
+    return QMainWindow::nativeEvent(type, message, result);
+}
+#endif
+
+void ComparisonWindow::selectFilter(int row)
+{
+    if (row < 0 || row >= table_->rowCount()) return;
+    table_->selectRow(row);
+    table_->scrollToItem(table_->item(row, 0), QAbstractItemView::EnsureVisible);
+}
+
+void ComparisonWindow::setPreamp(double gain, bool gesture)
+{
+    if (session_.original) return;
+    auto eq = comparisonEq(current().nodes);
+    if (gain == eq.preampGain() && (gain != 0 || eq.preamp.isEmpty())) return;
+    eq.preamp = QJsonObject{{"kind", 0}, {"enabled", true}, {"editorParameters", parameterText(gain) + " dB"}};
+    setNodes(eq.nodes(), gesture, selectedRows());
+}
+
 void ComparisonWindow::updateTable(QList<int> selection)
 {
-    const QSignalBlocker blocker(table_);
+    const QSignalBlocker blocker(table_), sliderBlock(preampSlider_);
     updating_ = true;
     const auto eq = comparisonEq(current().nodes);
     const auto pos = table_->currentIndex();
     table_->setRowCount(eq.filters.size());
-    const auto number = [](double value) { return QString::number(value, 'g', 16); };
+    table_->setMaximumHeight(qMax(90, 30 + 60 * static_cast<int>(eq.filters.size())));
+    table_->setEnabled(!session_.original);
+    preampSlider_->setEnabled(!session_.original);
+    preamp_->setEnabled(!session_.original);
+    addFilterButton_->setEnabled(!session_.original);
+    commit_->setEnabled(!session_.original);
     for (int row = 0; row < eq.filters.size(); ++row)
     {
         const auto entry = eq.filters.at(row).toObject();
         const auto type = entry.value("type").toInt(5);
         const auto params = entry.value("editorParameters").toString();
+        const bool active = entry.value("enabled").toBool(true);
         const bool gain = type >= 5 && (params.isEmpty() || params.contains(" Gain "));
         const auto width = params.contains(" BW Oct ") ? u"BW Oct"_s : params.contains(" Q ") || params.isEmpty() ?
             u"Q"_s : params.section(" Fc ", 0, 0).endsWith(" dB") ? u"Slope"_s : QString{};
         const QStringList cells{QString{}, QString{}, QString::number(row + 1), filterNames.value(type),
-            number(entry.value("hz").toDouble()), gain ? number(entry.value("gain").toDouble()) : u"—"_s,
-            width.isEmpty() ? u"—"_s : number(entry.value("q").toDouble())};
+            parameterText(entry.value("hz").toDouble()), gain ? parameterText(entry.value("gain").toDouble()) : u"—"_s,
+            width.isEmpty() ? u"—"_s : parameterText(entry.value("q").toDouble())};
         for (int column = 0; column < cells.size(); ++column)
         {
-            auto* cell = new QTableWidgetItem(cells[column]);
+            auto* cell = table_->item(row, column);
+            const bool created = !cell;
+            if (!cell) cell = new QTableWidgetItem;
+            cell->setText(cells[column]);
+            cell->setForeground(active ? palette().color(QPalette::Text) : palette().color(QPalette::Disabled, QPalette::Text));
             auto flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
             if (column == Grip) { cell->setIcon(glyph(Glyph::grip)); flags |= Qt::ItemIsDragEnabled; }
             if (column == Power)
             {
-                const bool active = entry.value("enabled").toBool(true);
                 cell->setIcon(glyph(Glyph::power));
-                cell->setText(active ? u"켜짐"_s : u"꺼짐"_s);
+                cell->setText(active ? u"켬"_s : u"끔"_s);
                 cell->setToolTip(active ? u"필터 끄기"_s : u"필터 켜기"_s);
-                if (!active) cell->setForeground(palette().color(QPalette::Disabled, QPalette::Text));
             }
             if (column == Type)
             {
-                cell->setIcon(shapeIcon(type, palette().color(QPalette::Text)));
+                cell->setIcon(shapeIcon(type, cell->foreground().color()));
                 cell->setToolTip(params);
             }
-            if (column == Frequency || (column == Gain && gain) || (column == Width && !width.isEmpty()))
-                flags |= Qt::ItemIsEditable;
-            if (column == Width)
-            {
-                cell->setData(Qt::UserRole, width);
-                cell->setToolTip(width);
-            }
+            if (column == Width) cell->setData(Qt::UserRole, width);
             cell->setFlags(flags);
-            table_->setItem(row, column, cell);
+            if (created) table_->setItem(row, column, cell);
+            const bool applicable = column == Frequency || (column == Gain && gain) || (column == Width && !width.isEmpty());
+            auto* control = static_cast<ComparisonParameter*>(table_->cellWidget(row, column));
+            if (!applicable)
+            {
+                if (control) table_->removeCellWidget(row, column);
+                continue;
+            }
+            if (!control)
+            {
+                control = new ComparisonParameter;
+                table_->setCellWidget(row, column, control);
+                control->changed = [this, row, column](double value, bool gesture) { editParameter(row, column, value, gesture); };
+                control->dial_.finished = [this] { current().history.endGesture(); };
+                control->dial_.selected = [this, row] {
+                    if (!selectedRows().contains(row)) selectFilter(row);
+                    graph_->setSelectedHandle(row);
+                };
+            }
+            if (column == Frequency)
+                control->configure(u"Frequency (Hz)"_s, entry.value("hz").toDouble(), 20, 20000, true, 1000);
+            else if (column == Gain)
+                control->configure(u"Gain (dB)"_s, entry.value("gain").toDouble(), -24, 24, false, 0);
+            else
+            {
+                const auto reset = width == "Slope" ? 12. : width == "BW Oct" ? 1. :
+                    type == 3 ? 30. : type <= 2 ? std::sqrt(.5) : 1.;
+                control->configure(width, entry.value("q").toDouble(), .01, width == "Slope" ? 24. : 60., true, reset);
+            }
+            if (control->property("inactiveFilter").toBool() != !active)
+            {
+                control->setProperty("inactiveFilter", !active);
+                control->setStyleSheet(active ? QString{} : QStringLiteral("QLineEdit { color: palette(mid); }"));
+            }
         }
     }
     table_->clearSelection();
@@ -397,15 +533,34 @@ void ComparisonWindow::updateTable(QList<int> selection)
     for (const auto row : selection)
         if (row >= 0 && row < table_->rowCount())
             table_->selectionModel()->select(table_->model()->index(row, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
-    const auto preampText = eq.preamp.contains("editorParameters") ? eq.preamp.value("editorParameters").toString().section(u' ', 0, 0) :
-        number(eq.preamp.value("gain").toDouble());
-    preamp_->setText(preampText);
-    preampPower_->setChecked(!eq.preamp.isEmpty() && eq.preamp.value("enabled").toBool(true));
+    preamp_->setText(parameterText(eq.preampGain()));
+    preampSlider_->setValue(qRound(eq.preampGain() * 10));
     updating_ = false;
+}
+
+void ComparisonWindow::editParameter(int row, int column, double value, bool gesture)
+{
+    if (session_.original || !std::isfinite(value) || row < 0 || row >= table_->rowCount()) return;
+    const auto field = QStringList{"hz", "gain", "q"}.value(column - Frequency);
+    if (field.isEmpty() || !table_->cellWidget(row, column)) return;
+    const auto mode = table_->item(row, column)->data(Qt::UserRole);
+    auto eq = comparisonEq(current().nodes);
+    auto rows = selectedRows();
+    if (!rows.contains(row)) rows = {row};
+    for (const auto selected : rows)
+    {
+        const auto* cell = table_->item(selected, column);
+        if (!table_->cellWidget(selected, column) || !cell || cell->data(Qt::UserRole) != mode) continue;
+        const auto next = editComparisonFilter(eq.filters.at(selected).toObject(), field, parameterText(value));
+        if (next.isEmpty()) { updateTable(rows); return; }
+        eq.filters.replace(selected, next);
+    }
+    setNodes(eq.nodes(), gesture, rows);
 }
 
 void ComparisonWindow::setNodes(const QJsonArray& nodes, bool gesture, QList<int> selection)
 {
+    if (session_.original) return;
     const auto error = validateComparison(nodes);
     if (!error.isEmpty())
     {
@@ -419,10 +574,14 @@ void ComparisonWindow::setNodes(const QJsonArray& nodes, bool gesture, QList<int
     {
         slot.history.record(slot.nodes, gesture);
         slot.nodes = nodes;
-        tabs_->setTabText(tabs_->currentIndex(), slot.name + (slot.modified() ? " *" : ""));
+        tabs_->setTabText(tabs_->currentIndex(), slot.name);
     }
     updateTable(selection);
-    refreshAnalysis();
+    if (gesture)
+    {
+        if (!responseTimer_.isActive()) responseTimer_.start();
+    }
+    else refreshAnalysis();
 }
 
 void ComparisonWindow::addFilter()
@@ -499,6 +658,7 @@ void ComparisonWindow::reorder(const QList<int>& rows, int insertion)
 
 void ComparisonWindow::tableAction(TableAction action)
 {
+    if (session_.original) return;
     auto& slot = current();
     if (action == TableAction::undo || action == TableAction::redo)
     {
@@ -544,16 +704,22 @@ void ComparisonWindow::refreshAnalysis()
         result = {};
         result.nodes = slot.nodes;
         const auto eq = comparisonEq(slot.nodes);
+        result.filters = eq.filters;
+        result.preamp = eq.preampGain();
+        for (const auto& filter : eq.filters)
+            if (filter.toObject().value("type").toInt() >= 5)
+                result.maxGain = std::max(result.maxGain, std::abs(filter.toObject().value("gain").toDouble()));
         ResponseCalculator calculator;
-        calculator.rebuild(eq.filters, 600, false);
+        calculator.rebuild(eq.filters, 600, false, analysisRate_);
         result.points = calculator.combined();
-        result.peak = calculator.valid() ? maximumResponse(result.points, eq.preampGain()) : ResponsePeak{};
-        for (auto& point : result.points) point.ry() += eq.preampGain();
+        result.peak = calculator.valid() ? maximumResponse(result.points, result.preamp) : ResponsePeak{};
+        for (auto& point : result.points) point.ry() += result.preamp;
         const auto sample = [&](double hz) {
-            result.samples.push_back(calculator.valid() ? calculator.gainAt(hz) + eq.preampGain() : qQNaN());
+            result.samples.push_back(calculator.valid() ? calculator.gainAt(hz) + result.preamp : qQNaN());
         };
-        for (int i = 0; i <= 239; ++i) sample(20 * std::pow(2.0, i / 24.0));
-        sample(20000);
+        const auto upper = std::min(20000., analysisRate_ * .49999);
+        for (int i = 0; 20 * std::pow(2.0, i / 24.0) < upper; ++i) sample(20 * std::pow(2.0, i / 24.0));
+        sample(upper);
     }
     const auto mode = options_.value("matching").toInt();
     const auto& measurements = std::as_const(analysis_);
@@ -564,27 +730,34 @@ void ComparisonWindow::refreshAnalysis()
         matches_[slot.id] = match;
         return mode == 1 ? match.gain : mode == 2 ? slot.manualGain : 0.0;
     };
-    double selectedOffset = 0;
+    double editableGain = 0, preampRange = 0;
     for (const auto& slot : session_.entries)
     {
         const auto correction = offset(slot);
-        if (!slot.visible || !analysis_[slot.id].peak.valid) continue;
-        auto points = analysis_[slot.id].points;
-        for (auto& point : points) point.ry() += correction;
+        const auto& data = *measurements.find(slot.id);
+        if (!slot.visible || !data.peak.valid) continue;
+        auto points = data.points;
+        if (options_.value("matchedResponse").toBool())
+            for (auto& point : points) point.ry() += correction;
         const auto color = dark_ ? slot.color.lighter(160) : slot.color;
-        curves.append({slot.name, color, std::move(points), slot.id == session_.selected});
-        if (slot.id == session_.selected) selectedOffset = correction + comparisonEq(slot.nodes).preampGain();
+        curves.append({slot.name, color, std::move(points), !session_.original && slot.id == session_.selected});
+        preampRange = std::max(preampRange, std::abs(data.preamp +
+            (options_.value("matchedResponse").toBool() ? correction : 0)));
+        editableGain = std::max(editableGain, data.maxGain);
     }
-    graph_->setFilters(current().visible && analysis_[current().id].peak.valid ? comparisonEq(current().nodes).filters : QJsonArray{});
-    graph_->setComparison(std::move(curves), selectedOffset, qBound(12, options_.value("range").toInt(24), 96),
+    const auto& selected = *measurements.find(session_.selected);
+    graph_->setFilters(!session_.original && current().visible && selected.peak.valid ? selected.filters : QJsonArray{});
+    graph_->setComparison(std::move(curves), editableGain, preampRange,
         options_.value("difference").toBool(true), options_.value("clippingFill").toBool(true));
     refreshPanels();
 }
 
 void ComparisonWindow::apply()
 {
+    if (session_.original) return;
+    refreshAnalysis();
     const auto id = current().id;
-    const auto nodes = current().nodes;
+    const auto nodes = comparisonForCommit(current().nodes);
     const auto peak = analysis_.value(id).peak;
     if (!peak.valid)
     {
@@ -598,9 +771,81 @@ void ComparisonWindow::apply()
     const auto error = actions_.apply(nodes);
     if (!error.isEmpty()) { QMessageBox::warning(this, u"최종 적용"_s, error); return; }
     auto* slot = session_.find(id);
-    slot->cleanNodes = nodes;
+    slot->nodes = slot->cleanNodes = nodes;
     slot->cleanName = slot->name;
     updateTabs();
     QMessageBox::information(this, u"최종 적용"_s, u"장치 설정을 저장했습니다. 실제 음향 처리는 별도로 확인하세요."_s);
 }
+void ComparisonWindow::configureAnalysis()
+{
+    const auto mode = qBound(0, options_.value("spectrumMode").toInt(), 2);
+    const bool meter = options_.value("outputMeter").toBool();
+    outputTimer_.stop();
+    output_.stop();
+    outputSequence_ = 0;
+    rateMeasured_ = false;
+    if (analysisRate_ != 48000)
+    {
+        analysisRate_ = 48000;
+        analysis_.clear();
+        graph_->setSampleRate(analysisRate_);
+    }
+    graph_->setAccessibleName(u"EQ 비교 응답, 48 kHz 가정"_s);
+    refreshAnalysis();
+    graph_->setSpectrum(0, {});
+    outputMeter_->showMeasurement({});
+    if ((mode || meter) && !renderEndpoint_.isEmpty())
+    {
+        output_.start(renderEndpoint_, mode, options_.value("fftSize").toInt(4096));
+        if (captureStatus_) captureStatus_->setText(u"선택한 출력 장치를 여는 중"_s);
+        outputTimer_.start();
+    }
+    else if (captureStatus_)
+        captureStatus_->setText(renderEndpoint_.isEmpty() ? u"출력 장치를 선택하면 루프백을 사용할 수 있습니다."_s : u"출력 분석 꺼짐"_s);
+}
+
+void ComparisonWindow::pollAnalysis()
+{
+    auto reading = output_.latest();
+    if (!reading.error.isEmpty())
+    {
+        if (captureStatus_) captureStatus_->setText(reading.error);
+        graph_->setSpectrum(0, {});
+        outputMeter_->showMeasurement({});
+        outputTimer_.stop();
+        output_.stop();
+        rateMeasured_ = false;
+        graph_->setAccessibleName(u"EQ 비교 응답, 48 kHz 가정"_s);
+        if (analysisRate_ != 48000)
+        {
+            analysisRate_ = 48000;
+            analysis_.clear();
+            graph_->setSampleRate(analysisRate_);
+            refreshAnalysis();
+        }
+        return;
+    }
+    if (!reading.active || reading.sequence == outputSequence_) return;
+    outputSequence_ = reading.sequence;
+    if (!rateMeasured_ || reading.rate != analysisRate_)
+    {
+        rateMeasured_ = true;
+        analysisRate_ = reading.rate;
+        analysis_.clear();
+        graph_->setSampleRate(reading.rate);
+        graph_->setAccessibleName(u"EQ 비교 응답, %1 Hz 출력 믹스 기준"_s.arg(reading.rate));
+        refreshAnalysis();
+    }
+    if (captureStatus_)
+    {
+        QStringList levels;
+        for (int i = 0; i < reading.meterChannels; ++i)
+            levels.append(QString::number(20 * std::log10(std::max(1e-5f, reading.peaks[i])), 'f', 1));
+        const auto label = reading.meterChannels == 2 ? u"L / R"_s : u"채널 최대"_s;
+        captureStatus_->setText(u"WASAPI 루프백 · %1 Hz · %2 %3 dBFS"_s.arg(reading.rate).arg(label, levels.join(" / ")));
+    }
+    graph_->setSpectrum(reading.rate, std::move(reading.spectrum));
+    if (options_.value("outputMeter").toBool()) outputMeter_->showMeasurement(std::move(reading));
+}
+
 }

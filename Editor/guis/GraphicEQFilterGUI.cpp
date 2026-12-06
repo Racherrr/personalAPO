@@ -31,6 +31,7 @@
 
 #ifdef PERSONAL_APO_INLINE_EDITOR
 #include <QTimer>
+#include "PersonalUI/GraphRange.h"
 #endif
 
 #include <QFileDialog>
@@ -105,7 +106,11 @@ GraphicEQFilterGUI::GraphicEQFilterGUI(const std::vector<FilterNode>& nodes, QSt
 	ui->tableWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	ui->graphicsView->viewport()->installEventFilter(this);
 	installEventFilter(this);
-	connect(this, &GraphicEQFilterGUI::updateModel, this, &GraphicEQFilterGUI::fitInlinePlot);
+	inlineRangeDelay = new QTimer(this);
+	inlineRangeDelay->setInterval(220);
+	inlineRangeDelay->setSingleShot(true);
+	connect(inlineRangeDelay, &QTimer::timeout, this, [this] { fitInlinePlot(true); });
+	connect(this, &GraphicEQFilterGUI::updateModel, this, [this] { fitInlinePlot(); });
 #endif
 
 	ui->toolBar->addAction(ui->actionImport);
@@ -151,10 +156,20 @@ bool GraphicEQFilterGUI::eventFilter(QObject* watched, QEvent* event)
 	return IFilterGUI::eventFilter(watched, event);
 }
 
-void GraphicEQFilterGUI::fitInlinePlot()
+void GraphicEQFilterGUI::fitInlinePlot(bool allowShrink)
 {
 	if (scene->mouseGrabberItem()) return;
-	scene->fitRange(20, 20000, 24, ui->graphicsView->viewport()->size());
+	double maxGain = 0;
+	for (const auto& node : scene->getNodes())
+		if (std::isfinite(node.dbGain)) maxGain = std::max(maxGain, std::abs(node.dbGain));
+	const auto required = ::ui::responseGainRange(maxGain);
+	if (required >= inlineRange || allowShrink)
+	{
+		inlineRangeDelay->stop();
+		inlineRange = required;
+	}
+	else if (!inlineRangeDelay->isActive()) inlineRangeDelay->start();
+	scene->fitRange(20, 20000, inlineRange, ui->graphicsView->viewport()->size());
 }
 #endif
 

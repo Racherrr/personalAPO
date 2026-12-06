@@ -40,6 +40,11 @@ int main(int argc, char** argv)
     plot.resize(420, 190);
     plot.show();
     app.processEvents();
+    require(plot.gainRange() == 6);
+    require(ResponsePlot::automaticRange(2.5, 0, 0) == 6);
+    require(ResponsePlot::automaticRange(5.3, 0, 0) == 8);
+    require(ResponsePlot::automaticRange(9, 0, 0) == 11);
+    require(ResponsePlot::automaticRange(15, 0, 0) == 17);
     const QPointF start(42 + (420 - 42 - 24) * std::log10(50.0) / 3, (14 + (190 - 23)) / 2.0);
     int dragUpdates = 0;
     plot.pointMoved = [&](int row, double hz, double db) {
@@ -53,6 +58,8 @@ int main(int argc, char** argv)
         const auto point = start + QPointF(offset, -offset);
         QMouseEvent move(QEvent::MouseMove, point, point, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&plot, &move);
+        plot.grab();
+        require(plot.gainRange() == 6);
     }
     require(dragUpdates == 2);
     const auto end = start + QPointF(20, -20);
@@ -61,7 +68,8 @@ int main(int argc, char** argv)
 
     plot.setFilters(QJsonArray{QJsonObject{{"type", 5}, {"hz", 1000}, {"gain", 8}, {"q", 1}, {"enabled", false}}});
     plot.grab();
-    const auto handle = start - QPointF(0, 8 * (190 - 14 - 23) / 48.0);
+    require(plot.gainRange() == 10);
+    const auto handle = start - QPointF(0, 8 * (190 - 14 - 23) / 20.0);
     QMouseEvent select(QEvent::MouseButtonPress, handle, handle, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(&plot, &select);
     int deleted = -1;
@@ -76,16 +84,16 @@ int main(int argc, char** argv)
     const ResponsePlot::Curve upper{"upper", QColor("#ee4411"), {{20, 12}, {20000, 12}}, true};
     const ResponsePlot::Curve lower{"lower", QColor("#1155cc"), {{20, -12}, {20000, -12}}, false};
     const ResponsePlot::Curve third{"third", QColor("#880088"), {{20, -18}, {20000, -18}}, false};
-    comparison.setComparison({upper, lower}, 0, 24, false, false);
+    comparison.setComparison({upper, lower}, 0, 0, false, false);
     const auto base = comparison.grab().toImage();
-    comparison.setComparison({upper, lower}, 0, 24, false, true);
+    comparison.setComparison({upper, lower}, 0, 0, false, true);
     const auto clip = comparison.grab().toImage();
     require(clip.pixelColor(220, 90) != base.pixelColor(220, 90));
-    require(clip.pixelColor(220, 42) == base.pixelColor(220, 42));
+    require(clip.pixelColor(220, 20) == base.pixelColor(220, 20));
     require(clip.pixelColor(220, 140) == base.pixelColor(220, 140));
-    comparison.setComparison({upper, lower}, 0, 24, true, false);
+    comparison.setComparison({upper, lower}, 0, 0, true, false);
     require(comparison.grab().toImage().pixelColor(220, 140) != base.pixelColor(220, 140));
-    comparison.setComparison({upper, lower, third}, 0, 24, true, true);
+    comparison.setComparison({upper, lower, third}, 0, 0, true, true);
     const auto overlay = comparison.grab().toImage();
     require(overlay.pixelColor(220, 90) == base.pixelColor(220, 90));
     require(overlay.pixelColor(220, 140) == base.pixelColor(220, 140));
@@ -95,7 +103,9 @@ int main(int argc, char** argv)
     auto bypassed = active;
     bypassed["gain"] = -4;
     bypassed["enabled"] = false;
-    response.rebuild(QJsonArray{active, bypassed}, 200, false);
+    auto overlapping = active;
+    overlapping["gain"] = 5;
+    response.rebuild(QJsonArray{active, bypassed, overlapping}, 200, false);
     const auto combined = response.combined();
     const auto selected = response.selected(1);
     require(!combined.empty() && selected.size() == combined.size());
@@ -105,10 +115,16 @@ int main(int argc, char** argv)
         require(combined[i].x() == selected[i].x());
         if (std::abs(combined[i].x() - 1000) < 1e-9)
         {
-            require(std::abs(combined[i].y() - 7) < 1e-8);
+            require(std::abs(combined[i].y() - 12) < 1e-8);
             require(std::abs(selected[i].y() + 4) < 1e-8);
         }
     }
     require(std::abs(response.handles().at(0).y() - 7) < 1e-8);
     require(response.handles().at(1) == QPointF(1000, -4));
+    require(response.handles().at(2) == QPointF(1000, 5));
+    response.rebuild(QJsonArray{QJsonObject{{"type", BiQuad::LOW_PASS}, {"hz", 1000}, {"gain", 20}, {"q", 1}}}, 200, false);
+    require(response.handles().front() == QPointF(1000, 0));
+    require(response.combined().back().y() < -30);
+    response.rebuild(QJsonArray{QJsonObject{{"hz", 1000}, {"gain", 20}}}, 200, true);
+    require(response.handles().front() == QPointF(1000, 20));
 }

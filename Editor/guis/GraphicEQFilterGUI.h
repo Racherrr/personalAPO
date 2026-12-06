@@ -19,6 +19,8 @@
 
 #pragma once
 
+class QTimer;
+
 #include <QRegularExpression>
 
 #include "Editor/IFilterGUI.h"
@@ -54,7 +56,9 @@ public:
 protected:
 	bool eventFilter(QObject* watched, QEvent* event) override;
 private:
-	void fitInlinePlot();
+	void fitInlinePlot(bool allowShrink = false);
+	QTimer* inlineRangeDelay{};
+	double inlineRange{6};
 #endif
 
 private slots:

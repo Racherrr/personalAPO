@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "IntegratedCaption.h"
 #include "SettingsStore.h"
 #include "EditorLabels.h"
 #include "Theme.h"
@@ -212,62 +213,10 @@ void Window::changeEvent(QEvent* event)
 #endif
 
 #ifdef Q_OS_WIN
-int Window::captionHit(const MSG& event) const
-{
-    if (!caption_ || isFullScreen()) return HTCLIENT;
-    POINT point{static_cast<short>(LOWORD(event.lParam)), static_cast<short>(HIWORD(event.lParam))};
-    RECT bounds{};
-    GetWindowRect(event.hwnd, &bounds);
-    if (!IsZoomed(event.hwnd))
-    {
-        const auto dpi = GetDpiForWindow(event.hwnd);
-        const int padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-        const int x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padding;
-        const int y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padding;
-        const bool left = point.x < bounds.left + x, right = point.x >= bounds.right - x;
-        if (point.y < bounds.top + y) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
-        if (point.y >= bounds.bottom - y) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
-        if (left) return HTLEFT;
-        if (right) return HTRIGHT;
-    }
-    ScreenToClient(event.hwnd, &point);
-    const auto dpr = devicePixelRatioF();
-    const QPoint local(qFloor(point.x / dpr), qFloor(point.y / dpr));
-    if (maximize_ && maximize_->rect().contains(maximize_->mapFrom(this, local))) return HTMAXBUTTON;
-    const auto at = caption_->mapFrom(this, local);
-    if (!caption_->rect().contains(at)) return HTCLIENT;
-    for (auto* child = caption_->childAt(at); child && child != caption_; child = child->parentWidget())
-        if (qobject_cast<QTabBar*>(child) || qobject_cast<QAbstractButton*>(child)) return HTCLIENT;
-    return HTCAPTION;
-}
-#endif
-
-#ifdef Q_OS_WIN
 bool Window::nativeEvent(const QByteArray& eventType, void* message, qintptr* result)
 {
     const auto* event = static_cast<const MSG*>(message);
-    if (caption_ && event->message == WM_NCCALCSIZE && event->wParam)
-    {
-        auto& area = reinterpret_cast<NCCALCSIZE_PARAMS*>(event->lParam)->rgrc[0];
-        if (IsZoomed(event->hwnd))
-        {
-            MONITORINFO info{sizeof(MONITORINFO)};
-            if (GetMonitorInfoW(MonitorFromWindow(event->hwnd, MONITOR_DEFAULTTONEAREST), &info))
-                area = info.rcWork;
-        }
-        *result = 0;
-        return true;
-    }
-    if (caption_ && event->message == WM_NCACTIVATE)
-    {
-        *result = DefWindowProcW(event->hwnd, event->message, event->wParam, -1);
-        return true;
-    }
-    if (caption_ && event->message == WM_NCHITTEST)
-    {
-        *result = captionHit(*event);
-        return true;
-    }
+    if (integratedCaptionEvent(*this, caption_, maximize_, *event, result)) return true;
     if (caption_ && event->message == WM_NCLBUTTONDOWN && event->wParam == HTMAXBUTTON)
     {
         // Leave non-client hover to Windows for Snap Layouts.

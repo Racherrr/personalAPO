@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ComparisonSession.h"
+#include "OutputAnalysis.h"
+#include <QTimer>
 #include <QMainWindow>
 #include <QHash>
 #include <functional>
@@ -14,6 +16,8 @@ class QListWidget;
 class QPlainTextEdit;
 class QTabBar;
 class QTableWidget;
+class QSlider;
+class QPushButton;
 class QVBoxLayout;
 class ResponsePlot;
 
@@ -30,19 +34,24 @@ public:
         std::function<bool(const QJsonObject&)> saveSettings;
     };
 
-    ComparisonWindow(QWidget* parent, const QJsonArray& nodes, const QJsonObject& settings, Actions actions);
+    ComparisonWindow(QWidget* parent, const QJsonArray& nodes, const QJsonObject& settings, Actions actions, bool powered = true, const QString& renderEndpoint = {});
     void setDark(bool dark);
     bool canClose();
+    void showAtInitialGeometry();
 
 protected:
     void closeEvent(QCloseEvent*) override;
+#ifdef Q_OS_WIN
+    bool nativeEvent(const QByteArray&, void*, qintptr*) override;
+#endif
 
 private:
     enum class Panel { presets, text, analysis, settings };
     enum class TableAction { undo, redo, remove, copy, paste, duplicate, up, down };
     struct Analysis
     {
-        QJsonArray nodes;
+        QJsonArray nodes, filters;
+        double preamp{}, maxGain{};
         std::vector<QPointF> points;
         std::vector<double> samples;
         ResponsePeak peak;
@@ -66,7 +75,14 @@ private:
     void createSettingsPanel(QVBoxLayout* layout);
     void usePreset(bool add);
     void savePreset(bool saveAs);
-    void renamePreset();
+    void renamePreset(const QString& id);
+    void duplicatePreset(const QString& id);
+    void removePreset(const QString& id);
+    void setPreamp(double gain, bool gesture);
+    void configureAnalysis();
+    void pollAnalysis();
+    void selectFilter(int row);
+    void editParameter(int row, int column, double value, bool gesture);
     bool confirmDiscard(const ComparisonSlot& slot);
     bool persistOptions();
     void apply();
@@ -82,11 +98,22 @@ private:
     QTableWidget* table_{};
     ResponsePlot* graph_{};
     QLineEdit *preamp_{}, *search_{};
-    QCheckBox* preampPower_{};
+    QSlider* preampSlider_{};
+    QWidget* caption_{};
+    QPushButton *commit_{}, *addFilterButton_{};
+    QLabel* captureStatus_{};
+    class OutputMeterWidget* outputMeter_{};
+    QString renderEndpoint_;
+    OutputAnalysis output_;
+    QTimer outputTimer_;
+    QTimer responseTimer_;
     QListWidget *presetList_{}, *curveList_{};
     QPlainTextEdit *input_{}, *analysisText_{};
     QLabel *textStatus_{}, *textTarget_{};
     QComboBox* reference_{};
+    int analysisRate_{48000};
+    std::uint64_t outputSequence_{};
+    bool rateMeasured_{};
     bool dark_{}, updating_{};
 };
 }

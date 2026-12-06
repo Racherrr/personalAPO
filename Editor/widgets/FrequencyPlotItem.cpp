@@ -35,7 +35,11 @@ void FrequencyPlotItem::updatePos()
 {
 	setFlag(ItemSendsScenePositionChanges, false);
 	FrequencyPlotScene* s = qobject_cast<FrequencyPlotScene*>(scene());
+	#ifdef PERSONAL_APO_INLINE_EDITOR
+	setPos(s->hzToX(hz), s->dbToY(db));
+#else
 	setPos(floor(s->hzToX(hz)) + 0.5, floor(s->dbToY(db)) + 0.5);
+#endif
 	setFlag(ItemSendsScenePositionChanges, true);
 }
 

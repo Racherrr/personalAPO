@@ -43,17 +43,24 @@ void GraphicEQFilterGUIView::drawBackground(QPainter* painter, const QRectF& rec
 	bool first = true;
 #ifdef PERSONAL_APO_INLINE_EDITOR
 	painter->setClipRect(s->sceneRect(), Qt::IntersectClip);
+	bool active = true;
+	for (auto* widget = parentWidget(); widget; widget = widget->parentWidget())
+	{
+		const auto state = widget->property("personalApoResponseEnabled");
+		if (state.isValid()) { active = state.toBool(); break; }
+	}
 #else
 	double lastDb = -1000;
 #endif
 	for (int x = rect.left() - 1; x <= rect.right() + 1; x++)
 	{
 		double hz = s->xToHz(x);
-		double db = gainIterator.gainAt(hz);
 #ifdef PERSONAL_APO_INLINE_EDITOR
+		const double db = active ? gainIterator.gainAt(hz) : 0;
 		// Project the true response outside the visible range and clip only the painting.
 		const double y = s->dbToY(0) + db * (s->dbToY(12) - s->dbToY(0)) / 12;
 #else
+		double db = gainIterator.gainAt(hz);
 		double y = s->dbToY(db);
 #endif
 		#ifndef PERSONAL_APO_INLINE_EDITOR

@@ -3,7 +3,9 @@
 #include <QJsonArray>
 #include <QWidget>
 #include <QPainterPath>
+#include <QPicture>
 #include <QColor>
+#include <QTimer>
 #include <functional>
 
 class ResponsePlot : public QWidget
@@ -18,7 +20,14 @@ public:
         std::vector<QPointF> points;
         bool selected{};
     };
-    void setComparison(QList<Curve> curves, double offset, int range, bool difference, bool clipping);
+    void setComparison(QList<Curve> curves, double editableGain, double preamp, bool difference, bool clipping);
+    void setResponseEnabled(bool enabled);
+    void setSampleRate(int rate);
+    void setSelectedHandle(int row);
+    void setSpectrum(int sampleRate, std::vector<float> bins);
+    double gainRange() const { return range_; }
+    static double automaticRange(double maxGain, double positivePeak, double baseline);
+    std::function<void(int)> handleSelected;
     static bool showComparisonRegions(qsizetype visibleCurves) { return visibleCurves == 2; }
     std::function<bool(QKeyEvent*)> keyAction;
     std::function<void()> gestureFinished;
@@ -35,6 +44,8 @@ protected:
     void contextMenuEvent(QContextMenuEvent*) override;
     void paintEvent(QPaintEvent*) override;
 private:
+    void setAutomaticRange(double required);
+    void paintSpectrum(QPainter& painter, const QRectF& plot) const;
     void paintComparison(QPainter& painter, const QRectF& plot) const;
     void rebuildCurves(const QRectF& plot, int columns);
     int hit(QPointF) const;
@@ -46,17 +57,24 @@ private:
     ui::ResponseCalculator calculator_;
     std::vector<QPointF> selectedResponse_;
     QRectF plottedArea_;
+    QPicture comparisonLayer_;
+    QRectF comparisonArea_;
+    double comparisonLayerRange_{};
     int plottedColumns_{};
     int plottedSelection_{-2};
     QList<QPointF> handles_;
     QPainterPath responseCurve_;
     QPainterPath selectedCurve_;
-    QPointF dragStart_;
-    QPointF dragLast_;
+    QPointF dragLast_, dragTravel_;
     QPointF original_;
     QList<Curve> curves_;
-    double range_{24}, offset_{};
-    bool comparison_{}, difference_{}, clipping_{};
+    QTimer shrink_;
+    QRectF dragAxes_;
+    double range_{6}, pendingRange_{6}, comparisonGain_{}, comparisonPreamp_{};
+    int spectrumRate_{}, responseRate_{48000};
+    std::vector<float> spectrum_;
+    bool responseEnabled_{true};
+    bool comparison_{}, difference_{}, clipping_{}, comparisonDirty_{};
     int selected_{-1};
     int moving_{-1};
     bool graphic_{};

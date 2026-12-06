@@ -1,10 +1,12 @@
 #include "../PersonalUI/ComparisonWindow.h"
 #include "../PersonalUI/InlineEditor.h"
+#include "../PersonalUI/ComparisonControls.h"
 #include "../PersonalUI/ResponsePlot.h"
 #include <QApplication>
 #include <QDialog>
 #include <QKeyEvent>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QTabBar>
 #include <QTableWidget>
 #include <QToolButton>
@@ -97,6 +99,17 @@ int main(int argc, char* argv[])
     assert(estimateMatch(flat, localized).uncertain);
     assert(estimateMatch(flat, {1}).uncertain);
     assert(eq.preampGain() == -3.5);
+    const auto disabledPreamp = importNodes("# Preamp: -3.5 dB");
+    assert(comparisonEq(disabledPreamp).preamp.value("editorParameters").toString() == "-3.5 dB");
+    assert(comparisonForCommit(disabledPreamp).isEmpty());
+    assert(comparisonForCommit(importNodes("Preamp: -0.0 dB")).isEmpty());
+    assert(!comparisonForCommit(importNodes("Preamp: 1e-12 dB")).isEmpty());
+    session.selectInitial(false, parsed.nodes);
+    assert(session.original && session.find(session.selected));
+    session.selectInitial(true, {});
+    assert(session.original);
+    session.selectInitial(true, parsed.nodes);
+    assert(!session.original);
 
     const QString firstGuid = "{00000000-0000-0000-0000-000000000001}";
     const QString otherGuid = "{00000000-0000-0000-0000-000000000002}";
@@ -133,12 +146,18 @@ int main(int argc, char* argv[])
     assert(window.findChildren<QDialog*>(QString{}, Qt::FindDirectChildrenOnly).size() == 4);
     auto* table = window.findChild<QTableWidget*>();
     auto* tabs = window.findChild<QTabBar*>();
-    assert(table->rowCount() == 5 && tabs->count() == 2);
+    assert(table->rowCount() == 5 && tabs->count() == 3 && tabs->currentIndex() == 1);
+    assert(table->cellWidget(1, 4)->findChild<QDial*>());
+    tabs->setCurrentIndex(0);
+    assert(!table->isEnabled() && table->rowCount() == 5);
+    for (auto* button : window.findChildren<QPushButton*>())
+        if (button->text() == u"최종 적용"_s) assert(!button->isEnabled());
+    tabs->setCurrentIndex(1);
     table->item(1, 4)->setText("71.25");
     assert(table->item(1, 4)->text() == "71.25");
-    for (int i = 0; i < 12; ++i) tabs->setCurrentIndex(i % 2);
+    for (int i = 0; i < 12; ++i) tabs->setCurrentIndex(1 + i % 2);
     assert(table->item(1, 4)->text() == "63");
-    tabs->setCurrentIndex(0);
+    tabs->setCurrentIndex(1);
     assert(table->item(1, 4)->text() == "71.25");
     const auto key = [&](Qt::Key code, Qt::KeyboardModifiers modifiers) {
         QKeyEvent event(QEvent::KeyPress, code, modifiers);
@@ -146,7 +165,7 @@ int main(int argc, char* argv[])
     };
     table->selectRow(1);
     key(Qt::Key_C, Qt::ControlModifier);
-    tabs->setCurrentIndex(1);
+    tabs->setCurrentIndex(2);
     table->clearSelection();
     key(Qt::Key_V, Qt::ControlModifier);
     assert(table->rowCount() == 6 && table->item(5, 4)->text() == "71.25");

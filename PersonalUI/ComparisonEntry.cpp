@@ -15,7 +15,7 @@ void Window::openComparison()
 {
     if (comparison_)
     {
-        if (comparison_->isMinimized()) comparison_->showMaximized();
+        if (comparison_->isMinimized()) comparison_->showNormal();
         comparison_->raise();
         comparison_->activateWindow();
         return;
@@ -23,6 +23,11 @@ void Window::openComparison()
     if (key_.isEmpty()) return;
     finishComment();
     const auto device = key_;
+    const auto endpointSnapshot = readManager(snapshotPath_);
+    QString renderId;
+    if (device.startsWith("O:"))
+        for (const auto& endpoint : endpointSnapshot.devices)
+            if (endpoint.key == device) { renderId = device.mid(2); break; }
     const auto path = installedConfigPath();
     const auto baseline = data_.value("liveConfig").toObject();
     const auto expected = baseline.value("hash").toString().toLatin1();
@@ -115,9 +120,9 @@ void Window::openComparison()
         return QString{};
     };
     comparison_ = new ComparisonWindow(this, reason.isEmpty() ? nodes_ : QJsonArray{},
-        data_.value("comparison").toObject(), std::move(actions));
+        data_.value("comparison").toObject(), std::move(actions), powered(device), renderId);
     comparison_->setDark(dark_);
-    comparison_->showMaximized();
+    comparison_->showAtInitialGeometry();
 }
 
 bool Window::closeComparison()

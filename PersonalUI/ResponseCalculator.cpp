@@ -8,25 +8,25 @@ namespace ui
 {
 namespace
 {
-constexpr double sampleRate = ResponseCalculator::sampleRate;
-
-double sectionGain(BiQuad& section, double hz)
+double sectionGain(BiQuad& section, double hz, double rate)
 {
-    auto db = section.gainAt(hz, sampleRate);
+    auto db = section.gainAt(hz, rate);
     if (!std::isfinite(db))
     {
         // At an exact transfer-function zero the dB response has no finite value.
-        db = section.gainAt(hz * (1 + 1e-5), sampleRate);
+        db = section.gainAt(std::min(hz * (1 + 1e-5), rate * .49999), rate);
         if (!std::isfinite(db)) db = -160;
     }
     return db;
 }
 }
 
-void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool graphic)
+void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool graphic, double rate)
 {
     std::vector<FilterNode> points;
     valid_ = true;
+    rate_ = rate;
+    const auto upper = graphic ? 20000. : std::min(20000., rate_ * .49999);
     columns = std::max(1, columns);
     sections_.clear();
     enabled_.clear();
@@ -35,7 +35,7 @@ void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool gr
     combined_.clear();
     handles_.clear();
     const auto addFrequency = [&](double hz) {
-        if (std::isfinite(hz) && hz >= 20 && hz <= 20000) frequencies_.push_back(hz);
+        if (std::isfinite(hz) && hz >= 20 && hz <= upper) frequencies_.push_back(hz);
     };
     for (int row = 0; row < filters.size(); ++row)
     {
@@ -83,7 +83,7 @@ void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool gr
             const auto adjustment = std::pow(10.0, std::abs(gain) / 80.0 / slope);
             frequency = type == BiQuad::LOW_SHELF ? frequency * adjustment : frequency / adjustment;
         }
-        if (!std::isfinite(frequency) || !std::isfinite(width) || frequency <= 0 || frequency >= sampleRate / 2 || width <= 0)
+        if (!std::isfinite(frequency) || !std::isfinite(width) || frequency <= 0 || frequency >= rate_ / 2 || width <= 0)
         {
             valid_ &= !filter.value("enabled").toBool(true);
             continue;
@@ -97,11 +97,11 @@ void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool gr
         sectionByRow_[row] = static_cast<int>(sections_.size());
         enabled_.push_back(filter.value("enabled").toBool(true));
         sections_.emplace_back(static_cast<BiQuad::Type>(type),
-            gain, frequency, sampleRate, width, isBandwidthOrSlope);
+            gain, frequency, rate_, width, isBandwidthOrSlope);
     }
 
     for (int i = 0; i <= columns; ++i)
-        frequencies_.push_back(20 * std::pow(1000.0, static_cast<double>(i) / columns));
+        frequencies_.push_back(20 * std::pow(upper / 20, static_cast<double>(i) / columns));
     std::sort(frequencies_.begin(), frequencies_.end());
     frequencies_.erase(std::unique(frequencies_.begin(), frequencies_.end()), frequencies_.end());
     GainIterator graphicCurve(points);
@@ -114,9 +114,8 @@ void ResponseCalculator::rebuild(const QJsonArray& filters, int columns, bool gr
     {
         const auto filter = entry.toObject();
         const auto hz = filter.value("hz").toDouble(1000);
-        const bool active = !graphic && filter.value("enabled").toBool(true);
-        const double ownGain = filter.value("type").toInt(5) >= 5 ? filter.value("gain").toDouble() : 0;
-        handles_.emplace_back(hz, active ? gainAt(hz) : ownGain);
+        const double ownGain = graphic || filter.value("type").toInt(5) >= 5 ? filter.value("gain").toDouble() : 0;
+        handles_.emplace_back(hz, ownGain);
     }
 }
 
@@ -124,7 +123,7 @@ double ResponseCalculator::gainAt(double frequency)
 {
     double gain = 0;
     for (size_t index = 0; index < sections_.size(); ++index)
-        if (enabled_[index]) gain += sectionGain(sections_[index], frequency);
+        if (enabled_[index]) gain += sectionGain(sections_[index], frequency, rate_);
     return gain;
 }
 
@@ -135,7 +134,7 @@ std::vector<QPointF> ResponseCalculator::selected(int row)
     auto& section = sections_[sectionByRow_[row]];
     std::vector<QPointF> result;
     result.reserve(frequencies_.size());
-    for (const auto hz : frequencies_) result.emplace_back(hz, sectionGain(section, hz));
+    for (const auto hz : frequencies_) result.emplace_back(hz, sectionGain(section, hz, rate_));
     return result;
 }
 }

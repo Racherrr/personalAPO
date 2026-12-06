@@ -26,6 +26,8 @@ struct ComparisonSession
 {
     QList<ComparisonSlot> entries;
     QString selected, reference;
+    bool original{};
+    void selectInitial(bool powered, const QJsonArray& storedNodes) { original = !powered || storedNodes.isEmpty(); }
     ComparisonSlot& add(const QString& name, QJsonArray nodes, const QString& savedName = {});
     ComparisonSlot* find(const QString& id);
     bool remove(const QString& id);
@@ -43,6 +45,7 @@ struct ComparisonEq
 
 ComparisonEq comparisonEq(const QJsonArray& nodes);
 QString validateComparison(const QJsonArray& nodes);
+QJsonArray comparisonForCommit(QJsonArray nodes);
 QList<int> moveComparisonFilters(QJsonArray& filters, const QList<int>& rows, int insertion);
 QJsonObject editComparisonFilter(QJsonObject filter, const QString& field, const QString& value);
 

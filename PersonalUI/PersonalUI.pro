@@ -24,3 +24,6 @@ win32 {
 
 SOURCES += ComparisonEntry.cpp ComparisonWindow.cpp ComparisonPanels.cpp ComparisonSession.cpp
 HEADERS += ComparisonWindow.h ComparisonSession.h
+
+SOURCES += OutputAnalysis.cpp
+HEADERS += OutputAnalysis.h ComparisonControls.h IntegratedCaption.h GraphRange.h

@@ -49,7 +49,6 @@ private:
     void toggleMaximize();
     void updateMaximizeButton();
     void changeEvent(QEvent* event) override;
-    int captionHit(const tagMSG& event) const;
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
 #endif
     QString deviceName(const Endpoint& device) const;

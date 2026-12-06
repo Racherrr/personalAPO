@@ -26,6 +26,7 @@ ComparisonSlot& ComparisonSession::add(const QString& name, QJsonArray nodes, co
     if (!color.isValid()) color = palette[0];
     entries.append(ComparisonSlot{id, name, savedName, nodes, nodes, name, {}, color, {}});
     selected = id;
+    original = false;
     if (reference.isEmpty()) reference = id;
     return entries.last();
 }
@@ -150,6 +151,19 @@ QString validateComparison(const QJsonArray& nodes)
         verified.filters.replace(i, filter);
     }
     return prepareConfig({}, {}, "{00000000-0000-0000-0000-000000000001}", verified.nodes(), true).error;
+}
+
+QJsonArray comparisonForCommit(QJsonArray nodes)
+{
+    const auto eq = comparisonEq(nodes);
+    if (!eq.preamp.isEmpty() && eq.preampGain() == 0)
+        for (qsizetype i = 0; i < nodes.size(); ++i)
+            if (nodes.at(i).toObject().value("kind").toInt(-1) == 0)
+            {
+                nodes.removeAt(i);
+                break;
+            }
+    return nodes;
 }
 
 QList<int> moveComparisonFilters(QJsonArray& filters, const QList<int>& rows, int insertion)

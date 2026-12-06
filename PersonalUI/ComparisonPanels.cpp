@@ -77,24 +77,11 @@ void ComparisonWindow::createPresetPanel(QVBoxLayout* layout)
     button(browse, this, u"새 비교 탭에 불러오기"_s, [this] { usePreset(true); });
     layout->addLayout(browse);
     auto* actions = new QHBoxLayout;
-    button(actions, this, u"탭 복제"_s, [this] {
-        if (session_.entries.size() >= 16) return;
-        session_.add(current().name + u" 복사본"_s, current().nodes);
-        updateTabs();
-    });
-    button(actions, this, u"탭 이름 변경"_s, [this] { renamePreset(); });
+    button(actions, this, u"탭 복제"_s, [this] { duplicatePreset(current().id); });
+    button(actions, this, u"탭 이름 변경"_s, [this] { renamePreset(current().id); });
     button(actions, this, u"저장"_s, [this] { savePreset(false); });
     button(actions, this, u"다른 이름으로 저장"_s, [this] { savePreset(true); });
-    button(actions, this, u"비교 탭 제거"_s, [this] {
-        const auto id = current().id;
-        if (session_.entries.size() < 2 || !confirmDiscard(current())) return;
-        if (session_.remove(id))
-        {
-            analysis_.remove(id);
-            matches_.remove(id);
-            updateTabs();
-        }
-    });
+    button(actions, this, u"비교 탭 제거"_s, [this] { removePreset(current().id); });
     layout->addLayout(actions);
 }
 
@@ -116,12 +103,18 @@ void ComparisonWindow::usePreset(bool add)
         slot.nodes = slot.cleanNodes = nodes;
         slot.name = slot.cleanName = slot.savedName = name;
         slot.savedPreset = object;
+        session_.original = false;
     }
     updateTabs();
 }
 
 void ComparisonWindow::savePreset(bool saveAs)
 {
+    if (session_.original)
+    {
+        QMessageBox::information(this, u"프리셋 저장"_s, u"저장할 편집 탭을 선택하세요."_s);
+        return;
+    }
     auto& slot = current();
     QString name = saveAs || slot.savedName.isEmpty() ? slot.name : slot.savedName;
     saveAs |= slot.savedName.isEmpty();
@@ -136,20 +129,42 @@ void ComparisonWindow::savePreset(bool saveAs)
             return;
         }
     }
-    const auto error = actions_.savePreset(name, slot.nodes, slot.savedPreset, saveAs);
+    const auto nodes = comparisonForCommit(slot.nodes);
+    const auto error = actions_.savePreset(name, nodes, slot.savedPreset, saveAs);
     if (!error.isEmpty()) { QMessageBox::warning(this, u"프리셋 저장"_s, error); return; }
     slot.savedName = name;
     slot.savedPreset = actions_.presets().value(name).toObject();
     slot.name = slot.cleanName = name;
-    slot.cleanNodes = slot.nodes;
+    slot.nodes = slot.cleanNodes = nodes;
     updateTabs();
 }
 
-void ComparisonWindow::renamePreset()
+void ComparisonWindow::renamePreset(const QString& id)
 {
+    auto* slot = session_.find(id);
+    if (!slot) return;
     bool ok{};
-    auto name = clipName(QInputDialog::getText(this, u"비교 탭 이름"_s, u"이름"_s, QLineEdit::Normal, current().name, &ok).trimmed());
-    if (ok && !name.isEmpty()) { current().name = std::move(name); updateTabs(); }
+    auto name = clipName(QInputDialog::getText(this, u"비교 탭 이름"_s, u"이름"_s, QLineEdit::Normal, slot->name, &ok).trimmed());
+    if (ok && !name.isEmpty()) { slot->name = std::move(name); updateTabs(); }
+}
+
+void ComparisonWindow::duplicatePreset(const QString& id)
+{
+    auto* slot = session_.find(id);
+    if (!slot || session_.entries.size() >= 16) return;
+    auto& duplicate = session_.add(slot->name + u" 복사본"_s, slot->nodes);
+    duplicate.cleanName.clear();
+    updateTabs();
+}
+
+void ComparisonWindow::removePreset(const QString& id)
+{
+    auto* slot = session_.find(id);
+    if (!slot || session_.entries.size() < 2 || !confirmDiscard(*slot)) return;
+    if (!session_.remove(id)) return;
+    analysis_.remove(id);
+    matches_.remove(id);
+    updateTabs();
 }
 
 void ComparisonWindow::createTextPanel(QVBoxLayout* layout)
@@ -244,30 +259,49 @@ void ComparisonWindow::createAnalysisPanel(QVBoxLayout* layout)
     analysisText_->setReadOnly(true);
     analysisText_->setAccessibleName(u"계산 응답과 음량 일치 추정"_s);
     layout->addWidget(analysisText_, 1);
-    auto* message = new QLabel(u"실시간 출력 스펙트럼과 레벨 측정은 사용할 수 없습니다. WASAPI 측정 지점의 검증이 필요합니다."_s);
-    message->setWordWrap(true);
-    layout->addWidget(message);
-    auto* spectrum = new QCheckBox(u"출력 스펙트럼"_s);
-    auto* levels = new QCheckBox(u"출력 레벨"_s);
-    for (auto* control : {spectrum, levels}) { control->setEnabled(false); layout->addWidget(control); }
+    auto* note = new QLabel(u"루프백에는 같은 출력 장치의 다른 앱 소리도 포함될 수 있습니다. APO 전후 측정 지점은 미확인입니다."_s);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    captureStatus_ = new QLabel;
+    captureStatus_->setWordWrap(true);
+    layout->addWidget(captureStatus_);
+    if (!outputTimer_.isActive()) captureStatus_->setText(renderEndpoint_.isEmpty() ?
+        u"출력 장치를 선택하면 루프백을 사용할 수 있습니다."_s : u"출력 분석 꺼짐"_s);
 }
 
 void ComparisonWindow::createSettingsPanel(QVBoxLayout* layout)
 {
     auto* form = new QFormLayout;
     layout->addLayout(form);
-    auto* range = new QComboBox;
-    for (int value : {12, 24, 36, 48, 72, 96}) range->addItem(u"±%1 dB"_s.arg(value), value);
-    range->setCurrentIndex(range->findData(options_.value("range").toInt(24)));
-    form->addRow(u"그래프 범위"_s, range);
-    connect(range, &QComboBox::activated, this, [this, range](int row) {
-        options_["range"] = range->itemData(row).toInt();
+    auto* spectrum = new QComboBox;
+    spectrum->addItems({u"꺼짐"_s, u"실시간"_s, u"평균"_s});
+    spectrum->setCurrentIndex(qBound(0, options_.value("spectrumMode").toInt(), 2));
+    form->addRow(u"출력 스펙트럼"_s, spectrum);
+    connect(spectrum, &QComboBox::activated, this, [this](int mode) {
+        options_["spectrumMode"] = mode;
         persistOptions();
-        refreshAnalysis();
+        configureAnalysis();
     });
-    const auto check = [this, form](const QString& key, const QString& title) {
+    auto* resolution = new QComboBox;
+    resolution->addItems({"4096", "8192"});
+    resolution->setCurrentIndex(options_.value("fftSize").toInt() == 8192 ? 1 : 0);
+    form->addRow(u"FFT 크기"_s, resolution);
+    connect(resolution, &QComboBox::activated, this, [this](int row) {
+        options_["fftSize"] = row ? 8192 : 4096;
+        persistOptions();
+        configureAnalysis();
+    });
+    auto* meter = new QCheckBox(u"출력 레벨 미터"_s);
+    meter->setChecked(options_.value("outputMeter").toBool());
+    form->addRow(meter);
+    connect(meter, &QCheckBox::clicked, this, [this](bool enabled) {
+        options_["outputMeter"] = enabled;
+        persistOptions();
+        configureAnalysis();
+    });
+    const auto check = [this, form](const QString& key, const QString& title, bool defaultOn = true) {
         auto* field = new QCheckBox(title);
-        field->setChecked(options_.value(key).toBool(true));
+        field->setChecked(options_.value(key).toBool(defaultOn));
         form->addRow(field);
         connect(field, &QCheckBox::clicked, this, [this, key](bool on) {
             options_[key] = on;
@@ -278,6 +312,7 @@ void ComparisonWindow::createSettingsPanel(QVBoxLayout* layout)
     check("difference", u"두 곡선 사이의 차이 영역"_s);
     check("clippingFill", u"두 곡선의 0 dB 초과 영역"_s);
     check("warning", u"최종 적용 시 클리핑 가능성 확인"_s);
+    check("matchedResponse", u"비교 Gain을 반영한 응답 표시"_s, false);
     auto* mode = new QComboBox;
     mode->addItems({u"사용 안 함"_s, u"자동 추정"_s, u"수동 조절"_s});
     mode->setCurrentIndex(options_.value("matching").toInt());
@@ -326,7 +361,8 @@ bool ComparisonWindow::persistOptions()
 
 void ComparisonWindow::refreshPanels()
 {
-    if (textTarget_) textTarget_->setText(u"대상 · %1"_s.arg(current().name));
+    if (textTarget_) textTarget_->setText(session_.original ? u"가져오기를 적용할 편집 탭을 선택하세요."_s :
+        u"대상 · %1"_s.arg(current().name));
     if (presetList_ && panels_.value(static_cast<int>(Panel::presets))->isVisible())
     {
         const auto previous = presetList_->currentItem() ? presetList_->currentItem()->text() : QString{};
@@ -339,10 +375,12 @@ void ComparisonWindow::refreshPanels()
                 if (name == previous) presetList_->setCurrentRow(presetList_->count() - 1);
             }
     }
-    if (analysisText_)
+    if (analysisText_ && panels_.value(static_cast<int>(Panel::analysis))->isVisible())
     {
         const auto n = [](double value) { return QString::number(value, 'f', 3); };
-        QString text = u"계산 주파수 응답 · 48 kHz 가정 · 20 Hz–20 kHz\n표시 Gain은 영구 Preamp와 별개입니다.\n"_s;
+        QString text = u"계산 주파수 응답 · %1 · 20 Hz–%2 Hz\n표시 Gain은 영구 Preamp와 별개입니다.\n"_s
+            .arg(rateMeasured_ ? u"%1 Hz 출력 믹스"_s.arg(analysisRate_) : u"48 kHz 가정"_s)
+            .arg(static_cast<int>(std::min(20000., analysisRate_ * .49999)));
         for (const auto& slot : session_.entries)
         {
             const auto peak = analysis_.value(slot.id).peak;

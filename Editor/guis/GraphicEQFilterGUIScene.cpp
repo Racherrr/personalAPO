@@ -189,16 +189,25 @@ void GraphicEQFilterGUIScene::itemMoved(int index)
 	else
 	{
 		hz = xToHz(item->scenePos().x());
+#ifndef PERSONAL_APO_INLINE_EDITOR
 		if (hz >= 10000)
 			hz = round(hz);
 		else
 			hz = round(hz * 10) / 10;
+#else
+		hz = std::clamp(hz, .000001, 1000000.);
+		if (std::abs(hz - oldHz) <= oldHz * 1e-12) hz = oldHz;
+#endif
 		item->setHz(hz);
 	}
+#ifndef PERSONAL_APO_INLINE_EDITOR
 	if (getZoomY() < 4)
 		db = round(db * 10) / 10;
 	else
 		db = round(db * 100) / 100;
+#else
+	if (std::abs(db - item->getDb()) <= 1e-12) db = item->getDb();
+#endif
 	item->setDb(db);
 
 	int newIndex = index;

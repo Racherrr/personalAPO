@@ -229,6 +229,7 @@ void Window::nodeDetails(QVBoxLayout* layout, int index, int kind, const QJsonOb
         if (kind == 1)
         {
             plot = new ResponsePlot(filters, layout->parentWidget());
+            plot->setResponseEnabled(node.value("enabled").toBool(true));
             plot->pointDeleted = [editList](int row) {
                 editList([&](QJsonArray& next) { if (row >= 0 && row < next.size()) next.removeAt(row); });
             };

@@ -129,6 +129,7 @@ public:
         {
             for (auto* widget = qobject_cast<QWidget*>(watched); widget; widget = widget->parentWidget())
             {
+                if (widget->property("comparisonWheel").toBool()) return false;
                 if (qobject_cast<QAbstractItemView*>(widget)) break;
                 if (qobject_cast<QAbstractSpinBox*>(widget) || qobject_cast<QComboBox*>(widget) ||
                     (qobject_cast<QAbstractSlider*>(widget) && !qobject_cast<QScrollBar*>(widget)) ||
