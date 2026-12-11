@@ -5,7 +5,7 @@ Equalizer APO 1.4.2 Release x64 빌드를 준비한다. 저장소 루트에서 6
 ## 설치 계획, 승인 및 빌드
 
 1. 기존 Windows SDK **10.0.26100.0**을 재사용한다. 다른 SDK 10.0 버전을 사용하려면 설치·점검·빌드 명령에 같은 -SdkVersion 값을 지정한다. Git for Windows는 고정 커밋을 받아올 때 필요하다.
-2. 먼저 설치 계획을 확인한다. 계획 모드에서는 의존성을 탐지하고 작업 목록만 표시한다. Benchmark가 필요하면 두 설치 명령에 -IncludeBenchmark를, 원본 NSIS 패키징까지 필요하면 -IncludeInstaller를 추가한다. -IncludeInstaller는 Benchmark를 포함한다.
+2. 먼저 설치 계획을 확인한다. 계획 모드에서는 의존성을 탐지하고 작업 목록만 표시한다. 특정 대상만 준비하려면 설치·점검·빌드 명령에 같은 -Target 값을 지정한다. Installer에는 Benchmark 의존성이 포함된다. 기존 -IncludeBenchmark와 -IncludeInstaller 옵션도 사용할 수 있다.
 
    ~~~powershell
    .\scripts\windows\Install-BuildDependencies.ps1 -WhatIf
@@ -14,7 +14,7 @@ Equalizer APO 1.4.2 Release x64 빌드를 준비한다. 저장소 루트에서 6
 
    -Approved와 확인 프롬프트에 동의하면 설치가 시작된다. VS 2022 Build Tools가 필요할 때 Windows UAC 승인도 필요하다. 자동 재부팅은 하지 않는다. VS 설치가 재부팅 필요 코드 3010 또는 1641을 반환하면 스크립트는 부팅 시각을 기록하고 3010으로 종료한다. Windows를 재시작한 뒤 같은 승인 명령을 다시 실행한다. 재개 시 현재 설치 상태를 다시 탐지하고 완성된 항목을 재사용한다.
 
-3. 설치 마지막에 환경 점검이 실행된다. 별도로 점검할 때는 아래 첫 명령을 사용한다. 설치 프로그램이나 Benchmark를 점검하려면 -Target Installer 또는 -Target Benchmark를 지정한다.
+3. 의존성을 새로 준비하면 마지막에 환경 점검이 실행된다. 별도로 점검할 때는 아래 첫 명령을 사용한다. 설치 프로그램이나 Benchmark를 점검하려면 -Target Installer 또는 -Target Benchmark를 지정한다.
 
    ~~~powershell
    .\scripts\windows\Test-BuildEnvironment.ps1 -SdkVersion 10.0.26100.0
@@ -23,9 +23,9 @@ Equalizer APO 1.4.2 Release x64 빌드를 준비한다. 저장소 루트에서 6
    .\scripts\windows\Build-OriginalX64.ps1 -Target Installer -SdkVersion 10.0.26100.0
    ~~~
 
-   기본 빌드는 APO DLL, DeviceSelector, VoicemeeterClient, UpdateChecker와 Editor를 만든다. Benchmark는 Common과 Benchmark만 빌드한다. Installer는 원본 Setup64.nsi로 **개발 검증용** 설치 파일을 생성한다. 원본 패키지에는 Benchmark가 포함되고, 일반 배포에서는 개발 규정에 따라 제외한다.
+   기본 빌드는 APO DLL, DeviceSelector, VoicemeeterClient를 만든다. Benchmark는 Common과 Benchmark만 빌드한다. Installer는 Setup64.nsi로 **개발 검증용** 설치 파일을 생성한다. 원본 패키지에는 Benchmark가 포함되고, 일반 배포에서는 개발 규정에 따라 제외한다.
 
-MSBuild 산출물은 x64\Release, Editor는 build-Editor-Desktop_Qt_6_7_2_MSVC2022_64bit\release, 원본 설치 프로그램은 Setup\EqualizerAPO-x64-1.4.2.exe에 생성된다. 패키징은 설치 프로그램 파일을 생성하는 단계이며, APO 등록과 오디오 서비스 조작은 포함하지 않는다.
+MSBuild 산출물은 x64\Release, UI는 build-PersonalApoEditor\release, NSIS 설치 프로그램은 Setup\EqualizerAPO-x64-1.4.2.exe에 생성된다. 패키징은 설치 프로그램 파일을 생성하는 단계이며, APO 등록과 오디오 서비스 조작은 포함하지 않는다.
 
 ### Manager, RecoveryHelper 및 UI
 
@@ -47,8 +47,8 @@ Start-Process .\x64\Release\personalAPO-app\personalAPO.exe
 | --- | --- |
 | VS 2022 Build Tools | 이미 충분한 VS 2022 설치가 있으면 재사용한다. 필요 시 Microsoft의 서명된 17.x 부트스트래퍼로 MSBuild, C++ Core Build Tools, MSVC v143 x64/x86, ATL을 추가한다. 기존 Build Tools는 필요한 구성 요소만 추가하며 Windows SDK 설치 옵션은 전달하지 않는다. 17.x 서비스 채널의 서명과 실행 파일 SHA-256을 로그에 남긴다. [Microsoft Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) |
 | Qt 6.7.2 MSVC x64 | 6.7.2의 공식 x64 QtBase 패키지 이름은 win64_msvc2019_64다. 기존 조회는 win64_msvc2022_64만 찾았으므로 이 패키지를 선택할 수 없었다. 공식 6.7.2 아카이브 URL과 게시된 SHA-256을 고정하고, Windows tar.exe로 푼 뒤 qmake 버전과 아키텍처를 확인한다. personalAPO는 VS 2022의 v143으로 빌드하며 MSVC v142와 v143의 바이너리 호환성을 활용한다. [QtBase 파일 및 SHA-256](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtbase-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) · [Microsoft 바이너리 호환성](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017?view=msvc-170) |
-| Qt Linguist 6.7.2 | 같은 키트의 Qt Tools 아카이브에서 lrelease.exe와 lupdate.exe를 준비한다. 누락된 QML DLL이 실행 파일의 의존성으로 확인될 때만 Qt Declarative를 받는다. 두 아카이브는 공식 SHA-256으로 확인한다. [Qt Tools](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qttools-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) · [Qt Declarative](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtdeclarative-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) |
-| Qt/MSBuild 3.3.1, jom 1.1.3 | 공식 ZIP의 URL과 게시된 SHA-256을 고정해 검증한 뒤 저장소 안에 푼다. [Qt/MSBuild 파일 및 SHA-256](https://download.qt.io/official_releases/vsaddin/3.3.1/qt-vsaddin-msbuild-3.3.1.zip.mirrorlist) · [jom 파일 및 SHA-256](https://download.qt.io/official_releases/jom/jom_1_1_3.zip.mirrorlist) |
+| Qt Linguist 6.7.2 | 같은 키트의 Qt Tools 아카이브에서 Device Selector 빌드에 필요한 lrelease.exe를 준비한다. 누락된 QML DLL이 실행 파일의 의존성으로 확인될 때만 Qt Declarative를 받는다. 두 아카이브는 공식 SHA-256으로 확인한다. [Qt Tools](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qttools-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) · [Qt Declarative](https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_672/qt.qt6.672.win64_msvc2019_64/6.7.2-0-202406110335qtdeclarative-Windows-Windows_10_22H2-MSVC2019-Windows-Windows_10_22H2-X86_64.7z.mirrorlist) |
+| Qt/MSBuild 3.3.1, jom 1.1.3 | Qt/MSBuild는 Device Selector, jom은 UI에 필요하다. 공식 ZIP의 URL과 게시된 SHA-256을 고정해 검증한 뒤 저장소 안에 푼다. [Qt/MSBuild 파일 및 SHA-256](https://download.qt.io/official_releases/vsaddin/3.3.1/qt-vsaddin-msbuild-3.3.1.zip.mirrorlist) · [jom 파일 및 SHA-256](https://download.qt.io/official_releases/jom/jom_1_1_3.zip.mirrorlist) |
 | libsndfile 1.2.2 | 공식 소스의 고정 커밋에서 sndfile.h와 sndfile.hh를 받는다. [libsndfile](https://github.com/libsndfile/libsndfile/tree/72f6af15e8f85157bd622ed45b979025828b7001) |
 | FFTW 3.3.10 헤더 | 공식 소스의 고정 커밋에서 단정밀도 API를 선언한 fftw3.h를 받는다. 번들 FFTW DLL의 내부 버전 문자열은 3.3.9-sse2-avx다. 아래 시험 링크로 사용하는 심볼을 확인한다. [FFTW](https://github.com/FFTW/fftw3/tree/7184fc796279cfa70e4ba62519ac2938054584e6) |
 | muParserX 3.0.1 | upstream 커밋의 버전 정의를 확인하고, 샘플과 테스트를 제외한 파서 소스를 v143 x64 Release, C++17, Unicode, /MD로 빌드해 정적 muparserx.lib를 준비한다. 원본 소스의 문장 구분자 동작을 유지하기 위해 3.0.1을 사용한다. [muParserX](https://github.com/beltoforion/muparserx/tree/06b928eedaaf0306b8dc010573436d4e62fa4875) |
@@ -86,15 +86,11 @@ cmd의 환경 변수 출력은 /u로 UTF-16LE를 사용한다. 그 외 출력은
 
 ## Qt 번역 도구
 
-QtBase만 설치하면 lrelease와 lupdate가 빠져 있다. DeviceSelector와 UpdateChecker는 프로젝트의 QtTranslation 설정으로 lrelease를 호출하고, 생성된 .qm을 RCC에 전달한다. Qt/MSBuild 3.3.1의 QtWorkPrepare는 QtTranslation을 Qt 리소스 작업보다 먼저 호출한다. DeviceSelector에서는 lrelease가 없어 이 단계가 건너뛰어졌고, 그 결과 RCC가 DeviceSelector_de.qm을 열지 못했다. MSB4181은 RCC 작업 실패에 따른 후속 오류다.
-
-기존 Qt 6.7.2가 있는 저장소에서는 동일한 Install-BuildDependencies.ps1 -Approved 명령을 실행한다. QtBase는 재사용하며, 선택된 Qt 경로의 bin에서 두 도구를 찾아 -version의 종료 코드와 6.7.2 버전을 확인한다. 빠진 경우 Qt Tools에서 실행 파일을 준비하고, dumpbin으로 DLL 의존성을 확인한 뒤 기존 파일과 겹치지 않는 항목만 추가한다. 추가 전 임시 폴더와 설치 후 환경 점검에서 실행을 확인한다. 다른 버전의 파일과 충돌하는 경우 자동으로 덮어쓰지 않는다. 외부 Qt를 사용한다면 해당 Qt의 bin에 파일을 추가할 쓰기 권한이 필요하다.
-
-Editor는 qmake 프로젝트이며 현재 Editor.qrc가 참조하는 .qm을 저장소에 포함하고 있다. 향후 번역 변경에는 같은 lupdate·lrelease를 사용할 수 있다. 현재 Editor, DeviceSelector 및 UpdateChecker 소스에서 QML·Qt Quick 모듈 링크 요구는 확인되지 않았다. Qt Declarative는 lupdate의 바이너리 의존성이 필요할 때만 사용한다. Common, EqualizerAPO.dll 및 Benchmark에는 Qt 번역 도구가 필요하지 않다. [Qt Linguist lrelease](https://doc.qt.io/qt-6/linguist-lrelease.html) · [Qt Linguist lupdate](https://doc.qt.io/qt-6/linguist-lupdate.html)
+Device Selector의 QtTranslation은 lrelease로 .qm 파일을 만들고 RCC로 전달한다. QtBase에 도구가 없으면 의존성 준비 스크립트가 Qt Tools에서 가져온다. 필요한 DLL은 dumpbin으로 확인하고 기존 Qt 파일은 재사용한다. 번역 원문을 갱신하는 작업에서 lupdate를 따로 사용할 수 있다. [Qt Linguist](https://doc.qt.io/qt-6/linguist-lrelease.html)
 
 ## Windows 원본 빌드 기준점
 
-사용자 Windows PC에서 Equalizer APO 1.4.2 **Original / Release / x64** 빌드가 성공했다. 검증 기준 소스는 Phase 2-4 번역 도구 수정 커밋 26825868e0d25f51bd56c87a9aa0f0792513c3fe다. 보고된 실행은 기존 빌드 캐시를 일부 사용했다. MSBuild는 오류 0개, 경고 1개, 15.48초였다. Common, EqualizerAPO, DeviceSelector, VoicemeeterClient, UpdateChecker와 Editor(qmake·jom) 빌드, Qt Linguist 번역 파일 생성이 성공했고 모든 빌드 명령은 종료 코드 0을 반환했다. 경고는 VoicemeeterRemote.h의 C4819 인코딩 경고였다. [기준 소스 커밋](https://github.com/Racherrr/personalAPO/commit/26825868e0d25f51bd56c87a9aa0f0792513c3fe)
+Phase 5-R 이전 기준점에서 Equalizer APO 1.4.2 **Original / Release / x64** 빌드가 성공했다. 검증 기준 소스는 Phase 2-4 번역 도구 수정 커밋 26825868e0d25f51bd56c87a9aa0f0792513c3fe다. 보고된 실행은 기존 빌드 캐시를 일부 사용했다. MSBuild는 오류 0개, 경고 1개, 15.48초였다. Common, EqualizerAPO, DeviceSelector, VoicemeeterClient, UpdateChecker와 Editor(qmake·jom) 빌드, Qt Linguist 번역 파일 생성이 성공했고 모든 빌드 명령은 종료 코드 0을 반환했다. 경고는 VoicemeeterRemote.h의 C4819 인코딩 경고였다. [기준 소스 커밋](https://github.com/Racherrr/personalAPO/commit/26825868e0d25f51bd56c87a9aa0f0792513c3fe)
 
 | 항목 | 빌드 기준 |
 | --- | --- |

@@ -27,6 +27,12 @@ Core Audio and registry notifications share a 250 ms one-shot window. Later even
 
 ## Editor and persistence
 
+PersonalUI owns widgets, navigation, document lifetime and worker coordination. It uses Core for configuration, presets, settings, device IPC and undo/redo. Core uses Qt Core, the Manager message contract and narrow Win32 helpers for registry and locking. Core imports no PersonalUI or Qt Widgets headers. The Window owns its live document, and Manager owns its published device snapshot.
+
+Core/Config owns managed APO text, import/export and VST validation. Core/Presets uses configuration import/export and the legacy JSON reader from Core/Settings. Settings, presets and configuration backups share an atomic file writer. Live replacement retains its external-change check immediately before commit. Core/Devices reads Manager snapshots and revalidates endpoints. Core/Editing owns undo history. These sources build into the editor executable.
+
+PersonalUI/Components/InlineControls contains the reused upstream widgets. The inline qmake manifest and resource file register their controls and assets. The native x64 installer cleans up the upstream update task during upgrade and uninstall. The local development packager stages the application and protected tools.
+
 The application entry point creates the instance lock and activation server. `Window` composes the pages and owns the live Qt widget tree, the in-memory settings document, and selected device context. Page and editor methods are grouped in separate translation units. Widget coordination stays on the main thread so modal flows, callbacks, and close ordering share the same lifetime.
 
 `SettingsStore` handles the existing bounded, atomically written `ui-drafts.json` under LocalAppData. `ProgramSettings` narrows program records and device mapping access. `NodeHistory` owns history stacks and gesture grouping. `PresetStore` reads the existing JSON and TXT formats and atomically saves TXT files, protecting previously saved files with an expected hash. The editor document still stores preset associations and source metadata. Unknown fields and the original APO command formats remain compatible.

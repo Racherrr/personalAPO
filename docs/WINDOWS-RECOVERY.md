@@ -17,8 +17,6 @@
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-git pull --ff-only origin main
-if ($LASTEXITCODE) { throw 'Git update failed' }
 foreach ($target in 'UI','DeviceSelector','RecoveryHelper') {
     .\scripts\windows\Build-OriginalX64.ps1 -Target $target
 }

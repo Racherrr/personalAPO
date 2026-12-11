@@ -21,7 +21,7 @@ Manager와 UI의 빌드 및 실행 명령은 공통 절차를 따른다. [Window
 
 ## 원본 설정 및 Editor 재사용
 
-UI 그래프는 원본 `filters/BiQuad.cpp`의 `BiQuad::gainAt()`을 직접 사용한다. 기존 Editor의 `PreampFilterGUI::store()`, `BiQuadFilterGUI::store()`, `FilterTable`은 명령 표현·순서 편집 검토에 참고했다. `Editor/AnalysisThread.cpp`는 장치 조건의 `FilterEngine`을 초기화해 테스트 버퍼를 처리한다. 초기 UI는 개별 파라메트릭 노드 응답만 계산하므로 전체 엔진·VST·FFT 분석 경로를 가져올 필요가 없다.
+UI 그래프는 원본 `filters/BiQuad.cpp`의 `BiQuad::gainAt()`을 직접 사용한다. 이전 독립 Editor의 `PreampFilterGUI::store()`, `BiQuadFilterGUI::store()`, `FilterTable`은 명령 표현·순서 편집 검토에 참고했다. `Editor/AnalysisThread.cpp`는 기준 커밋 0c4dffe에서 장치 조건의 `FilterEngine`을 초기화해 테스트 버퍼를 처리한다. 초기 UI는 개별 파라메트릭 노드 응답만 계산하므로 전체 엔진·VST·FFT 분석 경로를 가져올 필요가 없다.
 
 `FilterEngine::loadConfigFile()`과 개별 팩터리는 파일 순서, Device/Channel 범위, Include, If 및 표현식을 해석한다. 상대 경로의 기준은 참조하는 설정 파일 위치로 유지해야 한다. 순차 노드로 편집할 때 범위 명령을 옮기거나 여러 줄을 개별적으로 끄면 뒤따르는 명령의 의미가 달라질 수 있다. 따라서 초기 가져오기는 명령을 분할하거나 평가하지 않고 전체 파일을 하나의 사용자 명령 초안으로 복사한다. 원본 바이트와 출처 경로는 별도 필드로 보관한다. 텍스트 표시는 UTF-8이며 다른 인코딩은 표시 품질을 별도 검증해야 한다. 상대 참조의 파일은 자동 복사하지 않으므로 다른 PC에서는 프리셋과 함께 자산을 옮겨야 한다.
 

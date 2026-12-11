@@ -2,6 +2,31 @@
 
 프로젝트 작업 규정, 구현 위치 및 검증 상태는 각각 [AGENTS.md](AGENTS.md), [MODULE_MAP.md](MODULE_MAP.md), [ROADMAP.md](ROADMAP.md)에 정리한다.
 
+## Windows build and regression
+
+Use the current checkout and installed VS 2022 v143, Windows SDK and Qt. Prepare missing dependencies only for the selected target.
+
+~~~powershell
+.\scripts\windows\Install-BuildDependencies.ps1 -Target UI -WhatIf
+.\scripts\windows\Test-BuildEnvironment.ps1 -Target UI
+.\scripts\windows\Build-OriginalX64.ps1 -Target UI -CompileOnly
+.\scripts\windows\Test-LocalRegression.ps1 -Test PersonalApoConfig,PersonalApoDefaults
+.\scripts\windows\Test-LocalRegression.ps1 -Test PersonalApoGraphs,PersonalApoComparison,PersonalApoAudition
+.\scripts\windows\Test-LocalRegression.ps1 -Test PersonalApoMigrationTransaction,ManagerEndpointMigration,ManagerSlotRepair
+~~~
+
+| x64 target | Output and requirements |
+| --- | --- |
+| UI | PersonalApoUI and Manager. Qt 6.7.2 Core/Gui/Widgets/Network and jom. Use CompileOnly to skip runtime deployment. Default builds stage both programs with windeployqt. |
+| Manager, RecoveryHelper | Separate native processes. VS and Windows SDK. |
+| Original, DeviceSelector | Original builds the APO DLL, Device Selector and Voicemeeter Client. DeviceSelector builds the selector and its Common dependency. Both use native audio libraries, Qt/MSBuild and lrelease. |
+| Benchmark | Native DSP dependencies and TCLAP. |
+| Installer | Native x64 development installer with Benchmark. Adds NSIS and three ANSI plug-ins. |
+
+Build UI before running a Qt fixture after a source change. The regression script links to the existing UI build and runs Qt offscreen. Native logic fixtures use VS/SDK only. DevApoRegistration.ps1 and RecoveryPackage.ps1 verify packaging contracts with mocks. Hardware and privileged validation use the dedicated procedures.
+
+Keep build-windows-deps for dependency installs and verified downloads. The installer removes GUID-named staging directories under its exclusive lock. Retain useful incremental outputs in x64 and build-PersonalApoEditor. Regression binaries and logs are generated in build-windows-tests and build-windows-logs. Close an application running from a staged directory before cleaning that directory. [Detailed dependency and build instructions](docs/WINDOWS-X64-BUILD.md)
+
 ## EQ 비교 작업 공간
 
 장치 편집기에서 **EQ 비교**를 연다. 저장된 장치 EQ를 불러오며, EQ 전원이 꺼져 있거나 저장한 EQ가 없으면 **원본 오디오** 탭을 먼저 선택한다. 이 탭은 대상 EQ를 임시로 우회한다. 편집 탭을 선택하면 저장된 장치 전원이 꺼져 있어도 청음 중에는 해당 EQ를 적용한다. 최대 16개의 편집 탭과 독립 보조 창 네 개를 사용할 수 있다. 프리셋 관리의 **저장**과 **다른 이름으로 저장**은 기존 TXT 저장 방식을 사용한다. 비교 탭 제거는 저장 파일에 영향을 주지 않는다.
@@ -24,8 +49,6 @@ Fletcher의 그래프 중심 화면과 CAGEq의 비교 흐름을 참고했다. �
 # 실행 정책이 스크립트를 막는 경우 현재 프로세스에만 적용
 # Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 $ErrorActionPreference = 'Stop'
-git pull --ff-only origin main
-if ($LASTEXITCODE) { throw 'Git update failed' }
 .\scripts\windows\Build-OriginalX64.ps1 -Target UI
 Start-Process .\x64\Release\personalAPO-app\personalAPO.exe
 ```

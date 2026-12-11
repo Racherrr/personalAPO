@@ -20,9 +20,8 @@
 
 ## 설치된 Device Selector만 갱신
 
-트레이에서 앱을 종료하고 Device Selector 창을 닫는다. 일반 PowerShell에서 저장소를 갱신하고 Device Selector를 빌드한다. 편집기의 새 결과 메시지를 사용하려면 UI도 빌드한다.
+트레이에서 앱을 종료하고 Device Selector 창을 닫는다. 일반 PowerShell에서 현재 로컬 소스로 Device Selector를 빌드한다. 편집기의 새 결과 메시지를 사용하려면 UI도 빌드한다.
 
-    git pull --ff-only
     .\scripts\windows\Build-OriginalX64.ps1 -Target DeviceSelector
     .\scripts\windows\Build-OriginalX64.ps1 -Target UI
     .\scripts\windows\New-DevApoPackage.ps1 -DeviceSelectorOnly -PackageDirectory .\build-dev-selector
