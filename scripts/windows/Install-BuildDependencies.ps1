@@ -2,6 +2,7 @@
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
 param(
     [switch]$Approved,
+    [ValidateSet('Original','Benchmark','Installer','Manager','RecoveryHelper','UI','DeviceSelector')][string]$Target = 'Original',
     [switch]$IncludeBenchmark,
     [switch]$IncludeInstaller,
     [string]$NsisPluginPins,
@@ -9,17 +10,26 @@ param(
     [ValidatePattern('^10\.0\.\d+\.\d+$')][string]$SdkVersion = '10.0.26100.0'
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 uses the .NET Framework legacy path handling by default.
+[AppContext]::SetSwitch('Switch.System.IO.UseLegacyPathHandling', $false)
+[AppContext]::SetSwitch('Switch.System.IO.BlockLongPaths', $false)
 . "$PSScriptRoot\BuildEnvironment.ps1"
 . "$PSScriptRoot\DependencyInstall.ps1"
 Assert-Windows
-if (($NsisInstallerPath -or $NsisPluginPins) -and !$IncludeInstaller) {
+if ($IncludeInstaller) {
+    if ($Target -notin 'Original','Installer') { throw '-IncludeInstaller requires the Original or Installer target.' }
+    $Target = 'Installer'
+}
+if ($IncludeBenchmark -and $Target -notin 'Original','Benchmark','Installer') {
+    throw '-IncludeBenchmark requires the Original, Benchmark or Installer target.'
+}
+if (($NsisInstallerPath -or $NsisPluginPins) -and $Target -ne 'Installer') {
     throw '-NsisInstallerPath와 -NsisPluginPins는 -IncludeInstaller와 함께 사용하십시오.'
 }
 $manifest = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'DependencySources.psd1')
-$target = if ($IncludeInstaller) { 'Installer' } else { 'Original' }
 $config = Get-BuildEnvironment $target '' '' $SdkVersion
 $checks = $config.Checks
-if ($IncludeBenchmark -and !$IncludeInstaller) {
+if ($IncludeBenchmark -and $Target -eq 'Original') {
     $checks += [pscustomobject]@{Id='tclap'; Name='TCLAP 1.2.4'; Path=(Get-TclapHeader); Mode='승인 후 자동'}
 }
 $missing = @($checks | Where-Object { !$_.Path } | ForEach-Object { $_.Id })
@@ -32,19 +42,24 @@ if ($git) { Write-Host "[재사용] Git for Windows: $($git.Source)" }
 elseif ($missing | Where-Object { $_ -in 'sndfile','fftw','muparserx','tclap' }) {
     Write-Host '[준비 필요] Git for Windows — 수동'
 }
-Write-Host 'libsndfile 및 FFTW는 기존 라이브러리도 원본 배포 DLL과 시험 링크합니다.'
+if ($config.NativePaths.Count -gt 0) {
+    Write-Host '의존성을 준비할 때 libsndfile 및 FFTW를 원본 배포 DLL과 시험 링크합니다.'
+}
 Write-Host 'VS Build Tools 및 선택 NSIS 설치에는 UAC 승인이 필요합니다.'
 if ($WhatIfPreference -or !$Approved) {
     Write-Host '설치 계획입니다. 동의하면 같은 옵션에 -Approved를 추가하십시오.'
     return
 }
 if (!$PSCmdlet.ShouldProcess($DependencyRoot, '개발 의존성 설치 및 링크 확인')) { return }
-if (!$config.Sdk) { throw "APO 라이브러리가 포함된 Windows SDK $SdkVersion 을 먼저 준비하십시오." }
+if (!$config.Sdk) { throw "Windows SDK $SdkVersion ($Target) 을 먼저 준비하십시오." }
 if (!$git -and ($missing | Where-Object { $_ -in 'sndfile','fftw','muparserx','tclap' })) {
     throw 'Git for Windows가 필요합니다. https://git-scm.com/download/win'
 }
 
 $null = New-Item -ItemType Directory -Force -Path $DependencyRoot
+if ([IO.File]::GetAttributes($DependencyRoot) -band [IO.FileAttributes]::ReparsePoint) {
+    throw "The dependency directory must be a regular directory: $DependencyRoot"
+}
 $lock = [IO.File]::Open((Join-Path $DependencyRoot 'install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 $stage = Join-Path $DependencyRoot ("stage-" + [guid]::NewGuid())
 $before = [Environment]::GetEnvironmentVariables('Process')
@@ -60,6 +75,16 @@ try {
             }
             Remove-Item -LiteralPath $rebootMarker
         }
+    }
+
+    foreach ($abandoned in Get-ChildItem -LiteralPath $DependencyRoot -Directory -Force -Filter 'stage-*') {
+        if ($abandoned.Name -notmatch '^stage-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { continue }
+        try { Remove-DependencyStage $DependencyRoot $abandoned.FullName }
+        catch { Write-Warning "Could not remove abandoned stage $($abandoned.FullName): $_" }
+    }
+    if (!$missing) {
+        Write-BuildLog $log "Existing dependencies are ready: $Target"
+        return
     }
 
     $null = New-Item -ItemType Directory -Path $stage
@@ -81,6 +106,7 @@ try {
     Import-VisualStudioEnvironment $config $log
     foreach ($name in 'CL','_CL_','LINK','_LINK_') { [Environment]::SetEnvironmentVariable($name,$null,'Process') }
     foreach ($dependency in $NativeDependencies) {
+        if (!$config.NativePaths -or !$config.NativePaths.ContainsKey($dependency.Id)) { continue }
         if ($dependency.Id -eq 'muparserx') {
             if ($dependency.Id -in $missing) { Install-MuParserX $dependency }
         } elseif ($dependency.Id -in $missing) {
@@ -114,7 +140,7 @@ try {
         if ($process.ExitCode -ne 0) { throw "NSIS 설치 실패 ($($process.ExitCode))." }
     }
 
-    if ($IncludeInstaller) {
+    if ($Target -eq 'Installer') {
         $installerConfig = Get-BuildEnvironment 'Installer' '' '' $SdkVersion
         $pins = if ($NsisPluginPins) { Get-Content -LiteralPath $NsisPluginPins -Raw | ConvertFrom-Json }
         $pinDirectory = if ($NsisPluginPins) { Split-Path -Parent (Resolve-Path -LiteralPath $NsisPluginPins).Path }
@@ -132,15 +158,11 @@ try {
     }
 
     $powershell = (Get-Process -Id $PID).Path
-    Invoke-BuildTool $powershell @('-NoProfile','-File',"$PSScriptRoot\Test-BuildEnvironment.ps1",
-        '-Target','Original','-SdkVersion',$SdkVersion) $log
-    if ($IncludeBenchmark -or $IncludeInstaller) {
+    $targets = @($Target)
+    if ($IncludeBenchmark -and $Target -eq 'Original') { $targets += 'Benchmark' }
+    foreach ($checkTarget in $targets) {
         Invoke-BuildTool $powershell @('-NoProfile','-File',"$PSScriptRoot\Test-BuildEnvironment.ps1",
-            '-Target','Benchmark','-SdkVersion',$SdkVersion) $log
-    }
-    if ($IncludeInstaller) {
-        Invoke-BuildTool $powershell @('-NoProfile','-File',"$PSScriptRoot\Test-BuildEnvironment.ps1",
-            '-Target','Installer','-SdkVersion',$SdkVersion) $log
+            '-Target',$checkTarget,'-SdkVersion',$SdkVersion) $log
     }
 } catch {
     Write-BuildLog $log "[실패] $($_.Exception.Message)"
@@ -151,6 +173,9 @@ try {
     }
     foreach ($key in $before.Keys) { [Environment]::SetEnvironmentVariable($key,$before[$key],'Process') }
     try {
-        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+        if (Test-Path -LiteralPath $stage) {
+            try { Remove-DependencyStage $DependencyRoot $stage }
+            catch { Write-Warning "Could not remove staging directory $stage : $_" }
+        }
     } finally { $lock.Dispose() }
 }

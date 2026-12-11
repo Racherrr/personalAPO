@@ -1,3 +1,5 @@
+# Enables the editor-only API in the shared VST helpers.
+win32: DEFINES += PERSONAL_APO_INLINE_EDITOR
 INLINE_CONTROLS_DIR = $$clean_path($$PWD/Components/InlineControls)
 INCLUDEPATH += $$INLINE_CONTROLS_DIR $$INLINE_CONTROLS_DIR/guis $$INLINE_CONTROLS_DIR/widgets
 sources = IFilterGUI helpers/GUIHelper guis/PreampFilterGUI guis/DelayFilterGUI guis/BiQuadFilterGUI \

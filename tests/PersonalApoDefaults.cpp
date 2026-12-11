@@ -1,16 +1,19 @@
 #include "../Core/Config/ApoConfig.h"
 #include "../Core/Config/ConfigImport.h"
 #include "../Core/Config/TrustedVst.h"
+#include "../Core/Presets/PresetStore.h"
+#include "../Core/Settings/SettingsStore.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <cstdio>
 #include <cstdlib>
 
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    const auto require = [](bool condition) { if (!condition) std::abort(); };
+#define require(condition) do { if (!(condition)) { std::fprintf(stderr, "Failed: %s (line %d)\n", #condition, __LINE__); std::abort(); } } while (false)
     for (int i = 1; i < argc; ++i) require(ui::isVst2X64File(QString::fromLocal8Bit(argv[i])));
     require(!ui::isVst2X64File(QStringLiteral("missing-test-plugin.dll")));
     const auto all = ui::builtinPresets();
@@ -66,11 +69,40 @@ int main(int argc, char** argv)
         ++plugin;
     }
     require(plugin == 6 && !ui::validPluginState("Library another.dll") && !ui::validPluginState("Gain 1\nInclude: x"));
-    require(!ui::prepareConfig({}, {}, guid, mic.value("nodes").toArray(), true).error.isEmpty());
+    // Use an invalid relative path regardless of which trusted plug-ins are installed.
+    auto invalidNodes = mic.value("nodes").toArray();
+    for (qsizetype i = 0; i < invalidNodes.size(); ++i)
+    {
+        auto node = invalidNodes.at(i).toObject();
+        if (node.value("kind").toInt() != 8 || !node.value("enabled").toBool()) continue;
+        node["pluginFile"] = "../untrusted.dll";
+        invalidNodes.replace(i, node);
+        break;
+    }
+    require(!ui::prepareConfig({}, {}, guid, invalidNodes, true).error.isEmpty());
     const auto micTxt = ui::exportPresetText(mic, "mic-export.txt");
     require(micTxt.error.isEmpty() && micTxt.bytes.count("VSTPlugin:") == 6 &&
         micTxt.bytes.count("# VSTPlugin:") == 2 && micTxt.bytes.count("ChunkData") == 2);
     QTemporaryDir files;
+    require(files.isValid());
+    const auto speaker = findPreset("speaker");
+    const auto saved = ui::savePresetText(files.path(), "speaker", speaker, false);
+    require(saved.error.isEmpty());
+    const auto savedPath = saved.preset.value("savePath").toString();
+    require(!savedPath.isEmpty());
+    const auto importedTxt = ui::readImportedPreset(savedPath);
+    require(!importedTxt.value("nodes").toArray().isEmpty());
+    {
+        QFile changed(savedPath);
+        require(changed.open(QIODevice::Append) && changed.write("# external edit\n") > 0);
+    }
+    require(!ui::savePresetText(files.path(), "speaker", saved.preset, false).error.isEmpty());
+    const auto copied = ui::savePresetText(files.path(), "speaker", saved.preset, true);
+    require(copied.error.isEmpty() && copied.preset.value("savePath").toString() != savedPath);
+
+    const auto legacyPath = files.filePath("speaker.json");
+    require(ui::writeJson(legacyPath, QJsonObject{{"version", 1}, {"preset", speaker}}));
+    require(ui::readImportedPreset(legacyPath).value("nodes") == speaker.value("nodes"));
     for (const auto name : {"root.txt", "child.txt"})
     {
         QFile file(files.filePath(name));

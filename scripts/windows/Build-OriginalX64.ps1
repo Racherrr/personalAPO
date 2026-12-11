@@ -1,6 +1,7 @@
 ﻿#Requires -Version 5.1
 param(
     [ValidateSet('Original','Benchmark','Installer','Manager','RecoveryHelper','UI','DeviceSelector')][string]$Target = 'Original',
+    [switch]$CompileOnly,
     [string]$QtRoot,
     [string]$QtMsBuild,
     [ValidatePattern('^10\.0\.\d+\.\d+$')][string]$SdkVersion
@@ -8,10 +9,11 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\BuildEnvironment.ps1"
 Assert-Windows
+if ($CompileOnly -and $Target -ne 'UI') { throw '-CompileOnly is available for the UI target.' }
 $log = New-BuildLog "build-$Target"
 $config = Get-BuildEnvironment $Target $QtRoot $QtMsBuild $SdkVersion
 Write-EnvironmentReport $config $log
-if ($config.Checks | Where-Object { !$_.Path }) {
+if ($config.Checks | Where-Object { !$_.Path -and (!$CompileOnly -or $_.Id -ne 'deployqt') }) {
     if ($Target -eq 'Installer') { Write-InstallerDependencyHelp $config $log }
     throw "빌드 의존성이 누락되었습니다. Install-BuildDependencies.ps1 -Approved를 실행하십시오. 로그: $log"
 }
@@ -42,8 +44,22 @@ try {
                 (Join-Path $PersonalApoRoot 'PersonalUI\PersonalUI.pro'), 'CONFIG+=release') $log
             Invoke-BuildTool $config.Jom @() $log
             if (!(Test-Files 'release' @('PersonalApoUI.exe'))) { throw 'UI x64 산출물이 없습니다.' }
+            if ($CompileOnly) {
+                Write-BuildLog $log 'Build complete: UI / Release / x64 (compile only)'
+                return
+            }
             $destination = New-Item -ItemType Directory -Force (Join-Path $PersonalApoRoot 'x64\Release')
             $appDirectory = Join-Path $destination.FullName 'personalAPO-app'
+            foreach ($name in 'personalAPO.exe','PersonalApoUI.exe') {
+                $published = Join-Path $appDirectory $name
+                if (!(Test-Path -LiteralPath $published -PathType Leaf)) { continue }
+                try {
+                    $file = [IO.File]::Open($published, 'Open', 'ReadWrite', 'None')
+                    $file.Dispose()
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    throw "UI compiled. Close the staged application before deployment or use -CompileOnly. $published"
+                }
+            }
             $stage = New-Item -ItemType Directory -Path (Join-Path $destination.FullName ("personalAPO-stage-" + [guid]::NewGuid().ToString('N')))
             try {
                 $appFile = Join-Path $stage.FullName 'PersonalApoUI.exe'
@@ -61,7 +77,10 @@ try {
                     if (Test-Path -LiteralPath $previous) { Move-Item -LiteralPath $previous -Destination $appDirectory }
                     throw
                 }
-                if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+                if (Test-Path -LiteralPath $previous) {
+                    try { Remove-Item -LiteralPath $previous -Recurse -Force }
+                    catch { Write-Warning "Deployment succeeded. Could not fully remove $previous : $_" }
+                }
             } finally {
                 if (Test-Path -LiteralPath $stage.FullName) { Remove-Item -LiteralPath $stage.FullName -Recurse -Force }
             }

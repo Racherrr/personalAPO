@@ -252,9 +252,10 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
                 (Join-Path $DependencyRoot 'qt-6.7.2-msvc2022_64'), (Join-Path $DependencyRoot 'qt-6.7.2-msvc2019_64'),
                 $(if ($qmakeOnPath) { Split-Path (Split-Path $qmakeOnPath.Source) }))
         }
+        $qtFiles = @('bin\qmake.exe','mkspecs\qconfig.pri','lib\Qt6Core.lib','lib\Qt6Gui.lib','lib\Qt6Widgets.lib')
+        if ($Target -eq 'UI') { $qtFiles += 'lib\Qt6Network.lib' }
         foreach ($candidate in $qtRoots) {
-            if (!(Test-Files $candidate @('bin\qmake.exe','mkspecs\qconfig.pri',
-                'lib\Qt6Core.lib','lib\Qt6Gui.lib','lib\Qt6Widgets.lib','lib\Qt6Network.lib'))) { continue }
+            if (!(Test-Files $candidate $qtFiles)) { continue }
             $version = & (Join-Path $candidate 'bin\qmake.exe') -query QT_VERSION
             if ($LASTEXITCODE -eq 0 -and $version -eq '6.7.2' -and
                 (Select-String -LiteralPath (Join-Path $candidate 'mkspecs\qconfig.pri') -Pattern '^QT_ARCH\s*=\s*x86_64\s*$' -Quiet) -and
@@ -265,11 +266,9 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
         }
         $qtBin = if ($qt) { Join-Path $qt 'bin' }
         if ($Target -ne 'UI') {
-            foreach ($tool in 'lrelease','lupdate') {
-                $probe = Test-QtLinguistTool $qtBin $tool
-                $rows += [pscustomobject]@{ Id=$tool; Name="Qt Linguist $tool 6.7.2"; Path=$probe.Path
-                    Mode='승인 후 자동'; Expected=$probe.Detail }
-            }
+            $probe = Test-QtLinguistTool $qtBin 'lrelease'
+            $rows += [pscustomobject]@{ Id='lrelease'; Name='Qt Linguist lrelease 6.7.2'; Path=$probe.Path
+                Mode='승인 후 자동'; Expected=$probe.Detail }
             $integrationPaths = if ($QtMsBuild) { @($QtMsBuild) } else {
                 @($env:QtMsBuild, "$env:LOCALAPPDATA\QtMsBuild", (Join-Path $DependencyRoot 'qt-msbuild-3.3.1'),
                     (Join-Path $PersonalApoRoot 'DeviceSelector\QtMsBuild'))
@@ -282,14 +281,14 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
             }
         } else {
             $deploy = if ($qtBin) { Find-File @((Join-Path $qtBin 'windeployqt.exe')) }
-            $rows += [pscustomobject]@{ Id='deployqt'; Name='windeployqt 6.7.2'; Path=$deploy; Mode='Qt 기본 도구' }
+            $jom = Find-File @($env:JOM_EXE, 'C:\Qt\Tools\QtCreator\bin\jom\jom.exe', (Join-Path $DependencyRoot 'jom-1.1.3\jom.exe'),
+                (Get-Command jom.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)
+            $rows += @(
+                [pscustomobject]@{ Id='deployqt'; Name='windeployqt 6.7.2'; Path=$deploy; Mode='Qt 기본 도구' }
+                [pscustomobject]@{ Id='jom'; Name='jom (자동 준비 버전 1.1.3)'; Path=$jom; Mode='승인 후 자동' }
+            )
         }
-        $jom = Find-File @($env:JOM_EXE, 'C:\Qt\Tools\QtCreator\bin\jom\jom.exe', (Join-Path $DependencyRoot 'jom-1.1.3\jom.exe'),
-            (Get-Command jom.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)
-        $rows += @(
-            [pscustomobject]@{ Id='qt'; Name='Qt 6.7.2 MSVC x64 (Core / Gui / Widgets / Network)'; Path=$qt; Mode='승인 후 자동' }
-            [pscustomobject]@{ Id='jom'; Name='jom (자동 준비 버전 1.1.3)'; Path=$jom; Mode='승인 후 자동' }
-        )
+        $rows += [pscustomobject]@{ Id='qt'; Name='Qt 6.7.2 MSVC x64'; Path=$qt; Mode='승인 후 자동' }
         if ($Target -ne 'UI') {
             $rows += [pscustomobject]@{ Id='qtmsbuild'; Name='Qt/MSBuild (Qt VS Tools의 빌드 통합 파일)'; Path=$qtIntegration; Mode='승인 후 자동' }
         }

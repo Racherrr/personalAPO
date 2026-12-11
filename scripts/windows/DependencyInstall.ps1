@@ -1,4 +1,40 @@
-﻿function Receive-DependencyFile($Url, $Destination) {
+﻿# The caller holds install.lock throughout staging and cleanup.
+function Remove-DependencyStage($Root, $Path) {
+    $rootPath = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $stagePath = [IO.Path]::GetFullPath($Path)
+    if ([IO.Path]::GetDirectoryName($stagePath) -ne $rootPath -or
+        [IO.Path]::GetFileName($stagePath) -notmatch '^stage-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
+        throw "Invalid dependency staging path: $stagePath"
+    }
+    foreach ($directory in $rootPath,$stagePath) {
+        $attributes = [IO.File]::GetAttributes($directory)
+        if (!($attributes -band [IO.FileAttributes]::Directory) -or
+            ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Unexpected staging directory type: $directory"
+        }
+    }
+    $extendedPath = if ($stagePath.StartsWith('\\')) { '\\?\UNC\' + $stagePath.Substring(2) }
+                    else { '\\?\' + $stagePath }
+    Remove-StagedEntry $extendedPath
+}
+
+function Remove-StagedEntry([string]$Path) {
+    $attributes = [IO.File]::GetAttributes($Path)
+    $isLink = $attributes -band [IO.FileAttributes]::ReparsePoint
+    if ($attributes -band [IO.FileAttributes]::Directory) {
+        if (!$isLink) {
+            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($Path)) { Remove-StagedEntry $entry }
+        }
+        [IO.Directory]::Delete($Path)
+    } else {
+        if (!$isLink -and ($attributes -band [IO.FileAttributes]::ReadOnly)) {
+            [IO.File]::SetAttributes($Path, ($attributes -band (-bnot [IO.FileAttributes]::ReadOnly)))
+        }
+        [IO.File]::Delete($Path)
+    }
+}
+
+function Receive-DependencyFile($Url, $Destination) {
     Write-BuildLog $log "다운로드: $Url"
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -ErrorAction Stop
@@ -113,16 +149,15 @@ function Install-QtLinguistTools($QtRoot) {
     $stagingBin = (New-Item -ItemType Directory -Path (Join-Path $stage 'linguist-bin')).FullName
     $pending = [Collections.Generic.Queue[string]]::new()
     $newFiles = [Collections.Generic.List[string]]::new()
-    foreach ($name in 'lrelease.exe','lupdate.exe') {
-        $installed = Join-Path $qtBin $name
-        if (Test-Path -LiteralPath $installed -PathType Leaf) {
-            Copy-Item -LiteralPath $installed -Destination $stagingBin
-        } else {
-            Copy-Item -LiteralPath (Join-Path $toolsBin $name) -Destination $stagingBin
-            $newFiles.Add($name)
-        }
-        $pending.Enqueue((Join-Path $stagingBin $name))
+    $release = 'lrelease.exe'
+    $installed = Join-Path $qtBin $release
+    if (Test-Path -LiteralPath $installed -PathType Leaf) {
+        Copy-Item -LiteralPath $installed -Destination $stagingBin
+    } else {
+        Copy-Item -LiteralPath (Join-Path $toolsBin $release) -Destination $stagingBin
+        $newFiles.Add($release)
     }
+    $pending.Enqueue((Join-Path $stagingBin $release))
 
     $dumpbin = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\dumpbin.exe'
     $declarativeBin = $null
@@ -166,11 +201,9 @@ function Install-QtLinguistTools($QtRoot) {
     $oldPath = $env:PATH
     try {
         $env:PATH = "$qtBin;$oldPath"
-        foreach ($tool in 'lrelease','lupdate') {
-            $probe = Test-QtLinguistTool $stagingBin $tool
-            Write-BuildLog $log "Qt Linguist 실행 점검: $($probe.Detail)"
-            if (!$probe.Path) { throw "Qt Linguist 실행 실패: $tool. 기존 Qt 파일과 VC 런타임을 확인하십시오." }
-        }
+        $probe = Test-QtLinguistTool $stagingBin 'lrelease'
+        Write-BuildLog $log "Qt Linguist 실행 점검: $($probe.Detail)"
+        if (!$probe.Path) { throw 'lrelease 실행 실패. 기존 Qt 파일과 VC 런타임을 확인하십시오.' }
     } finally { $env:PATH = $oldPath }
 
     foreach ($name in $newFiles) {
@@ -194,7 +227,7 @@ function Install-QtBuildTools {
         Publish-Dependency $qt 'qt-6.7.2-msvc2019_64' @('bin\qmake.exe','lib\Qt6Core.lib','lib\Qt6Gui.lib','lib\Qt6Widgets.lib','lib\Qt6Network.lib')
         $qtRoot = Join-Path $DependencyRoot 'qt-6.7.2-msvc2019_64'
     }
-    if ('lrelease' -in $missing -or 'lupdate' -in $missing) {
+    if ('lrelease' -in $missing) {
         Install-QtLinguistTools $qtRoot
     }
     if ('qtmsbuild' -in $missing) {
