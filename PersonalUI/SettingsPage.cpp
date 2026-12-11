@@ -1,7 +1,7 @@
 #include "MainWindow.h"
-#include "SettingsStore.h"
+#include "Core/Settings/SettingsStore.h"
 #include "EditorLabels.h"
-#include "ApoConfig.h"
+#include "Core/Config/ApoConfig.h"
 #include "Theme.h"
 #include <QApplication>
 #include <QDir>

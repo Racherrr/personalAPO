@@ -1,10 +1,10 @@
 #include "MainWindow.h"
 #include "ComparisonWindow.h"
 #include "AuditionController.h"
-#include "ApoConfig.h"
-#include "LiveConfigTransaction.h"
-#include "PresetStore.h"
-#include "SettingsStore.h"
+#include "Core/Config/ApoConfig.h"
+#include "Core/Config/LiveConfigTransaction.h"
+#include "Core/Presets/PresetStore.h"
+#include "Core/Settings/SettingsStore.h"
 #include <QMessageBox>
 #include <QFileInfo>
 

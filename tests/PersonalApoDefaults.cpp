@@ -1,6 +1,6 @@
-#include "../PersonalUI/ApoConfig.h"
-#include "../PersonalUI/ConfigImport.h"
-#include "../PersonalUI/TrustedVst.h"
+#include "../Core/Config/ApoConfig.h"
+#include "../Core/Config/ConfigImport.h"
+#include "../Core/Config/TrustedVst.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>

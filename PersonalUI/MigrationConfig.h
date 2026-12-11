@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ManagerClient.h"
+#include "Core/Devices/ManagerClient.h"
 #include <QJsonObject>
 #include <QByteArray>
 

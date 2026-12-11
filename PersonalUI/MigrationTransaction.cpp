@@ -1,5 +1,5 @@
 #include "MigrationTransaction.h"
-#include "ApoConfig.h"
+#include "Core/Config/ApoConfig.h"
 #include "../Manager/TargetFormat.h"
 #include "../Manager/EndpointMigration.h"
 #include <QDir>

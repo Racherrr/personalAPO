@@ -1,5 +1,5 @@
 #include "MainWindow.h"
-#include "SettingsStore.h"
+#include "Core/Settings/SettingsStore.h"
 #include "InlineEditor.h"
 #include "Theme.h"
 

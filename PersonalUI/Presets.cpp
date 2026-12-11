@@ -1,8 +1,8 @@
 #include "MainWindow.h"
-#include "SettingsStore.h"
+#include "Core/Settings/SettingsStore.h"
 #include "EditorLabels.h"
-#include "ApoConfig.h"
-#include "PresetStore.h"
+#include "Core/Config/ApoConfig.h"
+#include "Core/Presets/PresetStore.h"
 #include "Programs.h"
 #include "Theme.h"
 #include <QPushButton>

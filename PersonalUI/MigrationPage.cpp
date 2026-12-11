@@ -1,6 +1,6 @@
 #include "MainWindow.h"
 #include "MigrationTransaction.h"
-#include "SettingsStore.h"
+#include "Core/Settings/SettingsStore.h"
 #include "Programs.h"
 
 #include <QFileInfo>

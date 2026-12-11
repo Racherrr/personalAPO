@@ -1,7 +1,7 @@
 #pragma once
 #include "LiveApplyState.h"
-#include "ManagerClient.h"
-#include "NodeHistory.h"
+#include "Core/Devices/ManagerClient.h"
+#include "Core/Editing/NodeHistory.h"
 #include <QFileSystemWatcher>
 #include <QJsonObject>
 #include <QMainWindow>

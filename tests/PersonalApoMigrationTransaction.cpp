@@ -1,7 +1,7 @@
 // Link MigrationTransaction.cpp using this test's IPC and config path. Build
 // ApoConfig.cpp separately with installedConfigPath renamed for this target.
 #include "../PersonalUI/MigrationTransaction.h"
-#include "../PersonalUI/ApoConfig.h"
+#include "../Core/Config/ApoConfig.h"
 #include "../Manager/EndpointMigration.h"
 #include "../Manager/TargetFormat.h"
 #include <QDir>

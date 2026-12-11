@@ -1,6 +1,6 @@
 #include "AuditionController.h"
-#include "ApoConfig.h"
-#include "ManagerClient.h"
+#include "Core/Config/ApoConfig.h"
+#include "Core/Devices/ManagerClient.h"
 #include <QMetaObject>
 #include <mutex>
 #include <optional>

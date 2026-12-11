@@ -1,9 +1,9 @@
 #include "LiveConfigTransaction.h"
 #include "ApoConfig.h"
 #ifdef Q_OS_WIN
-#include "../Manager/DevLifecycleLock.h"
+#include "Manager/DevLifecycleLock.h"
 #endif
-#include "ManagerClient.h"
+#include "Core/Devices/ManagerClient.h"
 
 using namespace Qt::StringLiterals;
 

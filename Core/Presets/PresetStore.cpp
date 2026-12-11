@@ -1,10 +1,10 @@
 #include "PresetStore.h"
-#include "SettingsStore.h"
-#include "ApoConfig.h"
-#include "ConfigImport.h"
+#include "Core/Settings/SettingsStore.h"
+#include "Core/Config/ApoConfig.h"
+#include "Core/Config/ConfigImport.h"
 #include <QDir>
 #include <QFileInfo>
-#include <QSaveFile>
+#include "Core/Config/AtomicFile.h"
 #include <QUuid>
 
 using namespace Qt::StringLiterals;
@@ -73,9 +73,7 @@ PresetWrite savePresetText(const QString& folder, const QString& name, QJsonObje
         return {{}, u"현재 적용 중인 config.txt와 다른 경로를 선택하세요."_s};
     }
     const auto result = ui::exportPresetText(preset, path);
-    QSaveFile file(path);
-    if (!result.error.isEmpty() || !file.open(QIODevice::WriteOnly) ||
-        file.write(result.bytes) != result.bytes.size() || !file.commit())
+    if (!result.error.isEmpty() || !writeAtomicFile(path, result.bytes))
     {
         return {{}, result.error.isEmpty() ? u"프리셋을 저장하지 못했습니다."_s : result.error};
     }

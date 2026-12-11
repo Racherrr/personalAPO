@@ -3,7 +3,7 @@
 #include <QGraphicsView>
 #include "EditorLabels.h"
 #include "EditorWidgets.h"
-#include "ConfigImport.h"
+#include "Core/Config/ConfigImport.h"
 #include "InlineEditor.h"
 #include "NodeHelp.h"
 #include "HelpButton.h"

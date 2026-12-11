@@ -1,6 +1,6 @@
 #pragma once
 
-#include "LiveConfigTransaction.h"
+#include "Core/Config/LiveConfigTransaction.h"
 #include <QJsonObject>
 
 namespace ui

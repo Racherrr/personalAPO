@@ -5,10 +5,10 @@ TARGET = PersonalApoUI
 QMAKE_CXXFLAGS += /utf-8
 INCLUDEPATH += $$PWD/..
 LIBS += -luser32 -ldwmapi -ladvapi32 -lshell32
-SOURCES += TrustedVst.cpp ConfigImport.cpp PersonalApoUiMain.cpp HelpButton.cpp InlineEditor.cpp Programs.cpp ApoConfig.cpp Theme.cpp ResponsePlot.cpp ../filters/BiQuad.cpp ../helpers/GainIterator.cpp
-HEADERS += TrustedVst.h ConfigImport.h HelpButton.h InlineEditor.h NodeHelp.h Programs.h ApoConfig.h Theme.h ResponsePlot.h
-SOURCES += PresetStore.cpp ResponseCalculator.cpp MainWindow.cpp DevicesPage.cpp LiveApply.cpp NodeEditor.cpp NodeDetails.cpp Presets.cpp SettingsPage.cpp EditorLabels.cpp ManagerClient.cpp SettingsStore.cpp LiveConfigTransaction.cpp MigrationConfig.cpp MigrationTransaction.cpp MigrationPage.cpp
-HEADERS += PresetStore.h ResponseCalculator.h MainWindow.h EditorWidgets.h EditorLabels.h ManagerClient.h SettingsStore.h LiveConfigTransaction.h LiveApplyState.h NodeHistory.h
+SOURCES += ../Core/Config/TrustedVst.cpp ../Core/Config/ConfigImport.cpp PersonalApoUiMain.cpp HelpButton.cpp InlineEditor.cpp Programs.cpp ../Core/Config/ApoConfig.cpp Theme.cpp ResponsePlot.cpp ../filters/BiQuad.cpp ../helpers/GainIterator.cpp
+HEADERS += ../Core/Config/TrustedVst.h ../Core/Config/ConfigImport.h HelpButton.h InlineEditor.h NodeHelp.h Programs.h ../Core/Config/ApoConfig.h ../Core/Config/AtomicFile.h Theme.h ResponsePlot.h
+SOURCES += ../Core/Presets/PresetStore.cpp ResponseCalculator.cpp MainWindow.cpp DevicesPage.cpp LiveApply.cpp NodeEditor.cpp NodeDetails.cpp Presets.cpp SettingsPage.cpp EditorLabels.cpp ../Core/Devices/ManagerClient.cpp ../Core/Settings/SettingsStore.cpp ../Core/Config/LiveConfigTransaction.cpp MigrationConfig.cpp MigrationTransaction.cpp MigrationPage.cpp
+HEADERS += ../Core/Presets/PresetStore.h ResponseCalculator.h MainWindow.h EditorWidgets.h EditorLabels.h ../Core/Devices/ManagerClient.h ../Core/Settings/SettingsStore.h ../Core/Config/LiveConfigTransaction.h LiveApplyState.h ../Core/Editing/NodeHistory.h
 RESOURCES += theme.qrc defaults.qrc
 RC_ICONS = $$PWD/../assets/icons/personalapo.ico
 include(InlineEditor.pri)

@@ -1,4 +1,4 @@
-#include "../PersonalUI/ApoConfig.h"
+#include "../Core/Config/ApoConfig.h"
 
 #include <QDir>
 #include <QFile>

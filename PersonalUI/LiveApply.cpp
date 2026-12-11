@@ -1,8 +1,8 @@
 #include "MainWindow.h"
-#include "ApoConfig.h"
-#include "ConfigImport.h"
-#include "LiveConfigTransaction.h"
-#include "SettingsStore.h"
+#include "Core/Config/ApoConfig.h"
+#include "Core/Config/ConfigImport.h"
+#include "Core/Config/LiveConfigTransaction.h"
+#include "Core/Settings/SettingsStore.h"
 #include <QApplication>
 #include <QFileInfo>
 #include <QFutureWatcher>

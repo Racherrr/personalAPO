@@ -1,5 +1,5 @@
 #include "AuditionJournal.h"
-#include "ApoConfig.h"
+#include "Core/Config/ApoConfig.h"
 #include "ComparisonSession.h"
 #include <QFile>
 #include <QFileInfo>

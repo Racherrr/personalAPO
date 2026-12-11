@@ -1,7 +1,7 @@
 #include "../PersonalUI/AuditionController.h"
-#include "../PersonalUI/ApoConfig.h"
-#include "../PersonalUI/ConfigImport.h"
-#include "../PersonalUI/SettingsStore.h"
+#include "../Core/Config/ApoConfig.h"
+#include "../Core/Config/ConfigImport.h"
+#include "../Core/Settings/SettingsStore.h"
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QFile>

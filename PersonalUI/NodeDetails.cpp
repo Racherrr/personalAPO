@@ -1,9 +1,9 @@
 #include "MainWindow.h"
-#include "ApoConfig.h"
+#include "Core/Config/ApoConfig.h"
 #include "EditorWidgets.h"
 #include "InlineEditor.h"
 #include "ResponsePlot.h"
-#include "TrustedVst.h"
+#include "Core/Config/TrustedVst.h"
 #include "Theme.h"
 #include <QApplication>
 #include <QComboBox>

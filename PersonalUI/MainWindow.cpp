@@ -1,15 +1,15 @@
 #include "MainWindow.h"
 #include "AuditionJournal.h"
-#include "ApoConfig.h"
+#include "Core/Config/ApoConfig.h"
 #ifdef Q_OS_WIN
 #include "../Manager/DevLifecycleLock.h"
 #endif
 #include "IntegratedCaption.h"
-#include "SettingsStore.h"
+#include "Core/Settings/SettingsStore.h"
 #include "EditorLabels.h"
 #include "Theme.h"
 #include "Programs.h"
-#include "ConfigImport.h"
+#include "Core/Config/ConfigImport.h"
 #include "MigrationTransaction.h"
 #include <QApplication>
 #include <QMimeData>

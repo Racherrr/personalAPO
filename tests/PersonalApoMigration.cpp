@@ -1,5 +1,5 @@
 #include "../PersonalUI/MigrationConfig.h"
-#include "../PersonalUI/ApoConfig.h"
+#include "../Core/Config/ApoConfig.h"
 
 #include <QStringConverter>
 #include <cassert>

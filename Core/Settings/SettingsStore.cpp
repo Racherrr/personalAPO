@@ -1,6 +1,6 @@
 #include "SettingsStore.h"
 #include <QFile>
-#include <QSaveFile>
+#include "Core/Config/AtomicFile.h"
 
 using namespace Qt::StringLiterals;
 
@@ -13,9 +13,8 @@ QString dataDirectory()
 
 bool writeJson(const QString& path, const QJsonObject& data)
 {
-    QSaveFile file(path);
     const auto bytes = QJsonDocument(data).toJson();
-    return bytes.size() <= 16 * 1024 * 1024 && file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+    return bytes.size() <= 16 * 1024 * 1024 && writeAtomicFile(path, bytes);
 }
 
 QJsonDocument readJson(const QString& path)

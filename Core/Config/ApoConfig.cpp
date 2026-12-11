@@ -1,6 +1,7 @@
 #include "ApoConfig.h"
+#include "AtomicFile.h"
 #ifdef Q_OS_WIN
-#include "../Manager/DevLifecycleLock.h"
+#include "Manager/DevLifecycleLock.h"
 #endif
 #include "TrustedVst.h"
 
@@ -478,8 +479,7 @@ QString ui::replaceConfig(const QString& path, const QString& backupDirectory,
         }
         else
         {
-            QSaveFile backup(backupPath);
-            if (!backup.open(QIODevice::WriteOnly) || backup.write(contents) != contents.size() || !backup.commit())
+            if (!writeAtomicFile(backupPath, contents))
                 return u"원본 백업에 실패했습니다. 설정 파일은 교체하지 않았습니다."_s;
         }
     }

@@ -1,5 +1,5 @@
 #pragma once
-#include "SettingsStore.h"
+#include "Core/Settings/SettingsStore.h"
 #include <QWidget>
 #include <functional>
 

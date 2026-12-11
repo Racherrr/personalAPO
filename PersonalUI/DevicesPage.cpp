@@ -1,13 +1,13 @@
 #include "MainWindow.h"
 #include <QUuid>
-#include "SettingsStore.h"
+#include "Core/Settings/SettingsStore.h"
 #include <QRegularExpression>
 #include "EditorLabels.h"
-#include "ApoConfig.h"
-#include "TrustedVst.h"
+#include "Core/Config/ApoConfig.h"
+#include "Core/Config/TrustedVst.h"
 #include <QStringDecoder>
 #include <QStringEncoder>
-#include "ConfigImport.h"
+#include "Core/Config/ConfigImport.h"
 #include "Theme.h"
 #include "Programs.h"
 #include "EditorWidgets.h"

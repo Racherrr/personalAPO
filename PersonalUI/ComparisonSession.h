@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ConfigImport.h"
-#include "NodeHistory.h"
+#include "Core/Config/ConfigImport.h"
+#include "Core/Editing/NodeHistory.h"
 #include <QColor>
 #include <QList>
 #include <QPointF>
