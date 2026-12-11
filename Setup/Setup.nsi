@@ -61,7 +61,6 @@ SetCompressor /SOLID lzma
   !define MUI_STARTMENUPAGE_REGISTRY_VALUENAME "Start Menu Folder"
   
   !insertmacro MUI_PAGE_STARTMENU Application $StartMenuFolder
-  !insertmacro MUI_PAGE_COMPONENTS
   !insertmacro MUI_PAGE_INSTFILES
   !insertmacro MUI_PAGE_FINISH
 
@@ -79,6 +78,12 @@ SetCompressor /SOLID lzma
 
 ;--------------------------------
 ;Macros
+; Remove the fixed root task created by upstream releases, even if their updater executable is missing.
+!macro RemoveLegacyUpdateTask
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "\EqualizerAPOUpdateChecker" /F'
+  Pop $R0
+!macroend
+
 Var renamePath
 Var renameIndex
 !macro RenameAndDelete path
@@ -103,9 +108,7 @@ LangString UCRTError ${LANG_GERMAN} "Ihrer Windows-Installation fehlen benötigte
 ;--------------------------------
 ;Functions
 Function .onInit
-  !if ${LIBPATH} != "lib32"
-    SetRegView 64
-  !endif
+  SetRegView 64
   ;Get installation folder from registry if available
   ReadRegStr $INSTDIR HKLM ${REGPATH} "InstallPath"
 
@@ -149,12 +152,6 @@ FunctionEnd
 
 ;--------------------------------
 ;Installer Sections
-LangString SecCheckForUpdates ${LANG_ENGLISH} "Check for updates automatically"
-LangString SecCheckForUpdates ${LANG_GERMAN} "Automatisch auf Updates prüfen"
-
-Section $(SecCheckForUpdates) SecCheckForUpdates
-SectionEnd
-
 Section "-Install"
   SetOutPath "$INSTDIR"
 
@@ -162,6 +159,9 @@ Section "-Install"
   !insertmacro MUI_STARTMENU_GETFOLDER Application $OldStartMenuFolder
   RMDir /r "$SMPROGRAMS\$OldStartMenuFolder"
   
+  !insertmacro RemoveLegacyUpdateTask
+  Delete /REBOOTOK "$INSTDIR\UpdateChecker.exe"
+  Delete /REBOOTOK "$INSTDIR\Editor.exe"
   Delete "$INSTDIR\Configurator.exe"
   Delete "$INSTDIR\Qt5Core.dll"
   Delete "$INSTDIR\Qt5Gui.dll"
@@ -191,9 +191,7 @@ Section "-Install"
   File "${BINPATH}\DeviceSelector.exe"
   File "${BINPATH}\Benchmark.exe"
   File "${BINPATH}\VoicemeeterClient.exe"
-  File "${BINPATH}\UpdateChecker.exe"
   
-  File "${BINPATH_EDITOR}\Editor.exe"
   
   File "${LIBPATH}\fftw3f.dll"
   File "${LIBPATH}\sndfile.dll"
@@ -206,9 +204,7 @@ Section "-Install"
   File "${LIBPATH}\Qt6Svg.dll"
   File "${LIBPATH}\Qt6Widgets.dll"
   File "${LIBPATH}\vcruntime140.dll"
-  !if ${LIBPATH} != "lib32"
-	File "${LIBPATH}\vcruntime140_1.dll"
-  !endif
+  File "${LIBPATH}\vcruntime140_1.dll"
   
   CreateDirectory "$INSTDIR\qt"
   CreateDirectory "$INSTDIR\qt\iconengines"
@@ -262,7 +258,6 @@ Section "-Install"
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
   ;Create shortcuts
   CreateDirectory "$SMPROGRAMS\$StartMenuFolder"
-  CreateShortCut "$SMPROGRAMS\$StartMenuFolder\Equalizer APO Configuration Editor.lnk" "$INSTDIR\Editor.exe"
   CreateShortCut "$SMPROGRAMS\$StartMenuFolder\Configuration tutorial (online).lnk" "$INSTDIR\Configuration tutorial (online).url"
   CreateShortCut "$SMPROGRAMS\$StartMenuFolder\Configuration reference (online).lnk" "$INSTDIR\Configuration reference (online).url"
   CreateShortCut "$SMPROGRAMS\$StartMenuFolder\Equalizer APO Device Selector.lnk" "$INSTDIR\DeviceSelector.exe"
@@ -282,11 +277,6 @@ Section "-Install"
 
   ExecWait '"$INSTDIR\DeviceSelector.exe" /i' $0
   
-  ${If} ${SectionIsSelected} ${SecCheckForUpdates}
-    ExecWait '"$INSTDIR\UpdateChecker.exe" -i'
-  ${Else}
-    ExecWait '"$INSTDIR\UpdateChecker.exe" -u'
-  ${EndIf}
 
   ;Hopefully, the renamed files can be deleted without reboot after the Device Selector has restarted the audio service
   ${ForEachIn} deleteAfterRenameArray $R0 $R1
@@ -316,14 +306,12 @@ Section /o un.$(SecRemoveName)
 SectionEnd
 
 Section "-un.Uninstall"
-  !if ${LIBPATH} != "lib32"
-	SetRegView 64
-  !endif
+  SetRegView 64
 
   ;Qt applications only work if working directory is set to application directory
   Push $OUTDIR
   SetOutPath $INSTDIR
-  ExecWait '"$INSTDIR\UpdateChecker.exe" -u'
+  !insertmacro RemoveLegacyUpdateTask
   ExecWait '"$INSTDIR\DeviceSelector.exe" /u'
   Pop $OUTDIR
   SetOutPath $OUTDIR
@@ -341,9 +329,7 @@ Section "-un.Uninstall"
   
   RMDir /r "$INSTDIR\qt"
   
-  !if ${LIBPATH} != "lib32"
-    Delete /REBOOTOK "$INSTDIR\vcruntime140_1.dll"
-  !endif
+  Delete /REBOOTOK "$INSTDIR\vcruntime140_1.dll"
   Delete /REBOOTOK "$INSTDIR\vcruntime140.dll"
   Delete "$INSTDIR\Qt6Widgets.dll"
   Delete "$INSTDIR\Qt6Svg.dll"

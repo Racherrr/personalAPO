@@ -44,10 +44,6 @@
 # /DeviceSelector/translations/
 /DeviceSelector/translations/DeviceSelector_*.qm
 
-# /Editor/
-/Editor/.qtcreator
-/Editor/Editor.pro.user*
-
 # /EqualizerAPO/
 /EqualizerAPO/ARM64
 /EqualizerAPO/Debug
@@ -61,26 +57,6 @@
 /Setup/*.exe
 /Setup/*.zip
 /Setup/Original
-
-# /UpdateChecker/
-/UpdateChecker/*.aps
-/UpdateChecker/*.eto
-/UpdateChecker/*.nuget.props
-/UpdateChecker/*.nuget.targets
-/UpdateChecker/*.user
-/UpdateChecker/ARM64
-/UpdateChecker/ClientBin
-/UpdateChecker/GeneratedArtifacts
-/UpdateChecker/[Bb]in
-/UpdateChecker/[Dd]ebug
-/UpdateChecker/[Rr]elease
-/UpdateChecker/_Pvt_Extensions
-/UpdateChecker/obj
-/UpdateChecker/project.lock.json
-/UpdateChecker/x64
-
-# /UpdateChecker/translations/
-/UpdateChecker/translations/UpdateChecker_*.qm
 
 # /VoicemeeterClient/
 /VoicemeeterClient/ARM64

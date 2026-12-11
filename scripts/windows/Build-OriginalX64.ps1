@@ -96,23 +96,14 @@ try {
             Write-BuildLog $log '빌드 명령 완료: DeviceSelector / Release / x64'
             return
         }
-        $projects = 'EqualizerAPO;DeviceSelector;VoicemeeterClient;UpdateChecker'
+        $projects = 'EqualizerAPO;DeviceSelector;VoicemeeterClient'
         if ($Target -eq 'Installer') { $projects += ';Benchmark' }
         Invoke-BuildTool $config.MSBuild ($arguments + @("/t:$projects",
             "/p:QtMsBuild=$($config.QtMsBuild)", "/p:QtInstall=$($config.Qt)")) $log
 
-        $outputs = @('EqualizerAPO.dll','DeviceSelector.exe','VoicemeeterClient.exe','UpdateChecker.exe')
+        $outputs = @('EqualizerAPO.dll','DeviceSelector.exe','VoicemeeterClient.exe')
         if ($Target -eq 'Installer') { $outputs += 'Benchmark.exe' }
         if (!(Test-Files 'x64\Release' $outputs)) { throw 'x64\Release에 원본 빌드 산출물이 누락되었습니다.' }
-
-        $editorDir = New-Item -ItemType Directory -Force 'build-Editor-Desktop_Qt_6_7_2_MSVC2022_64bit'
-        Push-Location $editorDir.FullName
-        try {
-            Invoke-BuildTool (Join-Path $config.Qt 'bin\qmake.exe') @(
-                (Join-Path $PersonalApoRoot 'Editor\Editor.pro'),'-r','CONFIG+=release','CONFIG+=c++17') $log
-            Invoke-BuildTool $config.Jom @() $log
-            if (!(Test-Files 'release' @('Editor.exe'))) { throw 'Editor.exe 산출물이 없습니다.' }
-        } finally { Pop-Location }
 
         if ($Target -eq 'Installer') {
             Push-Location Setup

@@ -272,8 +272,7 @@ function Get-BuildEnvironment([string]$Target, [string]$QtRoot, [string]$QtMsBui
             }
             $integrationPaths = if ($QtMsBuild) { @($QtMsBuild) } else {
                 @($env:QtMsBuild, "$env:LOCALAPPDATA\QtMsBuild", (Join-Path $DependencyRoot 'qt-msbuild-3.3.1'),
-                    (Join-Path $PersonalApoRoot 'DeviceSelector\QtMsBuild'),
-                    (Join-Path $PersonalApoRoot 'UpdateChecker\QtMsBuild'))
+                    (Join-Path $PersonalApoRoot 'DeviceSelector\QtMsBuild'))
             }
             foreach ($candidate in $integrationPaths) {
                 if (Test-Files $candidate @('Qt.props','qt.targets','qt_defaults.props','qt_tasks.targets')) {

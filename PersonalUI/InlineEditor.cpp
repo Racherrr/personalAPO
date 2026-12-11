@@ -14,12 +14,12 @@
 #include <QLineEdit>
 #include <QPushButton>
 
-#include "Editor/guis/BiQuadFilterGUI.h"
-#include "Editor/guis/DelayFilterGUI.h"
-#include "Editor/guis/GraphicEQFilterGUI.h"
-#include "Editor/guis/PreampFilterGUI.h"
+#include "Components/InlineControls/guis/BiQuadFilterGUI.h"
+#include "Components/InlineControls/guis/DelayFilterGUI.h"
+#include "Components/InlineControls/guis/GraphicEQFilterGUI.h"
+#include "Components/InlineControls/guis/PreampFilterGUI.h"
 #ifdef Q_OS_WIN
-#include "Editor/guis/VSTPluginFilterGUI.h"
+#include "Components/InlineControls/guis/VSTPluginFilterGUI.h"
 #include "helpers/StringHelper.h"
 #include <cwchar>
 #endif

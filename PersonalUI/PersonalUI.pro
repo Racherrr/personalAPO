@@ -14,11 +14,11 @@ RC_ICONS = $$PWD/../assets/icons/personalapo.ico
 include(InlineEditor.pri)
 win32 {
     DEFINES += _WIN32_WINNT=0x0A00 NOMINMAX
-    SOURCES += ../Editor/guis/VSTPluginFilterGUI.cpp ../Editor/guis/VSTPluginFilterGUIDialog.cpp \
+    SOURCES += $$INLINE_CONTROLS_DIR/guis/VSTPluginFilterGUI.cpp $$INLINE_CONTROLS_DIR/guis/VSTPluginFilterGUIDialog.cpp \
         ../helpers/VSTPluginLibrary.cpp ../helpers/VSTPluginInstance.cpp ../helpers/AbstractLibrary.cpp \
         ../helpers/RegistryHelper.cpp ../helpers/StringHelper.cpp ../helpers/LogHelper.cpp
-    HEADERS += ../Editor/guis/VSTPluginFilterGUI.h ../Editor/guis/VSTPluginFilterGUIDialog.h
-    FORMS += ../Editor/guis/VSTPluginFilterGUI.ui ../Editor/guis/VSTPluginFilterGUIDialog.ui
+    HEADERS += $$INLINE_CONTROLS_DIR/guis/VSTPluginFilterGUI.h $$INLINE_CONTROLS_DIR/guis/VSTPluginFilterGUIDialog.h
+    FORMS += $$INLINE_CONTROLS_DIR/guis/VSTPluginFilterGUI.ui $$INLINE_CONTROLS_DIR/guis/VSTPluginFilterGUIDialog.ui
     LIBS += -ldbghelp -lole32 -lshlwapi -lauthz -lcrypt32 -lversion
 }
 
