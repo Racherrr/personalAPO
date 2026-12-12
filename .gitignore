@@ -14,6 +14,22 @@
 /EqualizerAPO.sln.startup.json
 /Release
 /build-*
+
+# Local editor regression captures created from the repository root
+/layout-*-880.png
+/layout-*-1120.png
+/advanced-*.png
+/batch-*.png
+/controls-*.png
+/cycle-*.png
+/error-*.png
+/manage-*.png
+/notice-*.png
+/power-*.png
+/settings-*.png
+/shortcut-*.png
+/tray-*.bmp
+/spectrum.png
 /ipch
 /x64
 

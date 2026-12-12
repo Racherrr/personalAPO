@@ -109,7 +109,7 @@ inline bool recoveryUnblocked(const fs::path& directory)
         GetLastError() == ERROR_FILE_NOT_FOUND;
 }
 
-// An administrator-confirmed receipt is evidence for interactive R1 only. No scheduler consumes it.
+// A receipt alone never grants unattended access.
 struct Receipt
 {
     std::wstring sid;
@@ -166,17 +166,9 @@ inline fs::path receiptPath(const fs::path& directory, const std::wstring& guid,
         !StringFromGUID2(parsed, canonical, 39) || _wcsicmp(canonical, guid.c_str())) return {};
     return directory / ((input ? std::wstring(L"capture-") : std::wstring(L"render-")) + canonical + L".r1");
 }
-inline bool save(const fs::path& path, Receipt value)
+inline bool writeProtectedText(const fs::path& path, const std::wstring& text)
 {
-    if (path.empty()) return false;
-    std::wstring text = L"R1-v1\n" + std::to_wstring(value.mask) + L" " + std::to_wstring(value.attempts) +
-        L" " + std::to_wstring(value.last) + L"\n";
-    for (const auto* field : fields(value))
-    {
-        if (field->size() > 2048 || field->find_first_of(L"\r\n") != std::wstring::npos ||
-            field->find(L'\0') != std::wstring::npos) return false;
-        text += *field + L'\n';
-    }
+    if (path.empty() || text.empty() || text.size() > 32768) return false;
     GUID nonce{};
     wchar_t suffix[39]{};
     if (FAILED(CoCreateGuid(&nonce)) || !StringFromGUID2(nonce, suffix, 39)) return false;
@@ -194,6 +186,19 @@ inline bool save(const fs::path& path, Receipt value)
     if (ok && protectedObject(temp) && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
     DeleteFileW(temp.c_str());
     return false;
+}
+inline bool save(const fs::path& path, Receipt value)
+{
+    if (path.empty()) return false;
+    std::wstring text = L"R1-v1\n" + std::to_wstring(value.mask) + L" " + std::to_wstring(value.attempts) +
+        L" " + std::to_wstring(value.last) + L"\n";
+    for (const auto* field : fields(value))
+    {
+        if (field->size() > 2048 || field->find_first_of(L"\r\n") != std::wstring::npos ||
+            field->find(L'\0') != std::wstring::npos) return false;
+        text += *field + L'\n';
+    }
+    return writeProtectedText(path, text);
 }
 inline bool decodeReceipt(const std::wstring& text, Receipt& value)
 {
@@ -215,7 +220,7 @@ inline bool decodeReceipt(const std::wstring& text, Receipt& value)
     value = std::move(parsed);
     return true;
 }
-inline bool load(const fs::path& path, Receipt& value)
+inline bool readProtectedText(const fs::path& path, std::wstring& text, BY_HANDLE_FILE_INFORMATION* info = nullptr)
 {
     if (path.empty()) return false;
     const auto handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
@@ -225,10 +230,16 @@ inline bool load(const fs::path& path, Receipt& value)
     if (!protectedHandle(handle, false)) return false;
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(handle, &size) || size.QuadPart <= 0 || size.QuadPart > 65536 || size.QuadPart % sizeof(wchar_t)) return false;
-    std::wstring text(static_cast<size_t>(size.QuadPart) / sizeof(wchar_t), L'\0');
+    if (info && !GetFileInformationByHandle(handle, info)) return false;
+    text.assign(static_cast<size_t>(size.QuadPart) / sizeof(wchar_t), L'\0');
     DWORD read{};
     if (!ReadFile(handle, text.data(), static_cast<DWORD>(size.QuadPart), &read, nullptr) || read != size.QuadPart)
         return false;
-    return decodeReceipt(text, value);
+    return true;
+}
+inline bool load(const fs::path& path, Receipt& value)
+{
+    std::wstring text;
+    return readProtectedText(path, text) && decodeReceipt(text, value);
 }
 }

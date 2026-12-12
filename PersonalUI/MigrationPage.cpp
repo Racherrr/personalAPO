@@ -1,13 +1,11 @@
 #include "MainWindow.h"
 #include "MigrationTransaction.h"
 #include "Core/Settings/SettingsStore.h"
-#include "Programs.h"
 
 #include <QFileInfo>
 #include <QApplication>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QStatusBar>
 
 using namespace Qt::StringLiterals;
 
@@ -29,7 +27,6 @@ void Window::reloadMigratedSettings(const QString& preferred)
     rebuildNodes();
     live_.startupReconciled.clear();
     live_.liveErrors.clear();
-    programs_->refresh();
     refreshDevices();
 }
 
@@ -38,7 +35,8 @@ bool Window::restoreMigration()
     if (configurationReserved()) return false;
     const auto result = reconcileMigration(QFileInfo(documentPath_).absolutePath(), winId());
     if (result.outcome != MigrationOutcome::pending) reloadMigratedSettings();
-    statusBar()->showMessage(result.message, result.outcome == MigrationOutcome::pending ? 0 : 8000);
+    if (result.outcome != MigrationOutcome::committed)
+        QMessageBox::warning(this, u"장치 이전"_s, result.message);
     return result.outcome != MigrationOutcome::pending;
 }
 
@@ -53,7 +51,7 @@ void Window::migrateEndpoint(const QString& verifiedTicket)
     if (live_.applyInFlight || !live_.pendingApplies.isEmpty() || live_.closeAfterApply)
     {
         abandon();
-        statusBar()->showMessage(u"음향 적용이 끝난 뒤 수동 복구에서 다시 선택하세요."_s, 8000);
+        QMessageBox::warning(this, u"장치 이전"_s, u"음향 적용이 끝난 뒤 수동 복구에서 다시 선택하세요."_s);
         return;
     }
     const auto directory = QFileInfo(documentPath_).absolutePath();
@@ -70,7 +68,7 @@ void Window::migrateEndpoint(const QString& verifiedTicket)
         if (!verifiedTicket.isEmpty())
         {
             abandon();
-            statusBar()->showMessage(u"보호된 등록 기록을 확인할 수 없습니다. 기존 설정을 유지했습니다."_s, 8000);
+            QMessageBox::warning(this, u"장치 이전"_s, u"보호된 등록 기록을 확인할 수 없습니다. 기존 설정을 유지했습니다."_s);
             return;
         }
         QMessageBox verify(QMessageBox::Question, u"교체 장치 등록 확인"_s,
@@ -89,13 +87,13 @@ void Window::migrateEndpoint(const QString& verifiedTicket)
     if (preflight != manager::MigrationReady)
     {
         abandon();
-        statusBar()->showMessage(u"교체 장치 또는 보호된 등록을 확인할 수 없습니다."_s, 8000);
+        QMessageBox::warning(this, u"장치 이전"_s, u"교체 장치 또는 보호된 등록을 확인할 수 없습니다."_s);
         return;
     }
 
     const auto previous = aliases_.value(ticket.oldKey).toString(u"기존 연결 장치"_s);
     QMessageBox approval(QMessageBox::Question, u"장치 이전 내용 확인"_s,
-        u"%1의 별칭, EQ, 프리셋 및 프로그램 연결을 %2에 옮길까요?\n현재 EQ 전원 상태도 함께 이전합니다. 오디오 서비스는 계속 실행되며 이전 장치의 APO 등록은 유지됩니다."_s
+        u"%1의 별칭, EQ, 프리셋을 %2에 옮길까요?\n현재 EQ 전원 상태도 함께 이전합니다. 오디오 서비스는 계속 실행되며 이전 장치의 APO 등록은 유지됩니다."_s
             .arg(previous, ticket.name), QMessageBox::Yes | QMessageBox::No, this);
     approval.setTextFormat(Qt::PlainText);
     approval.setDefaultButton(QMessageBox::No);
@@ -111,6 +109,7 @@ void Window::migrateEndpoint(const QString& verifiedTicket)
     if (result.outcome == MigrationOutcome::committed) reloadMigratedSettings(ticket.newKey);
     else if (result.outcome == MigrationOutcome::pending) writable_ = false;
     else abandon();
-    statusBar()->showMessage(result.message, result.outcome == MigrationOutcome::pending ? 0 : 8000);
+    if (result.outcome != MigrationOutcome::committed)
+        QMessageBox::warning(this, u"장치 이전"_s, result.message);
 }
 }

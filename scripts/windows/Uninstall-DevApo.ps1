@@ -21,6 +21,10 @@ try {
         throw 'The previous audio protection flag cannot be restored safely.'
     }
     if (Test-Path -LiteralPath $Bin) { Assert-DevTree $Bin }
+    if ((Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\PersonalApoBootRecovery') -or
+        (Test-Path -LiteralPath (Join-Path $Bin 'boot-r1.v1'))) {
+        throw 'Disable Boot Recovery in personalAPO settings before uninstalling the protected binaries.'
+    }
     Assert-NoDevSlots
     $registered = @(Get-DevRegistrationPaths | Where-Object { Test-Path -LiteralPath $_ })
     if ($registered.Count) {

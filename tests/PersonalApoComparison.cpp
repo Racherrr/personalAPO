@@ -2,8 +2,10 @@
 #include "../PersonalUI/InlineEditor.h"
 #include "../PersonalUI/ComparisonControls.h"
 #include "../PersonalUI/ResponsePlot.h"
+#include "../PersonalUI/Theme.h"
 #include <QApplication>
 #include <QDialog>
+#include <QClipboard>
 #include <QKeyEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -21,6 +23,12 @@ using namespace Qt::StringLiterals;
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
+    ui::installStyle();
+    ui::setSystemFont();
+    assert(parameterDisplayText(69.20293540511254, 2) == "69.20");
+    assert(parameterDisplayText(-2.271812080536913, 2) == "-2.27");
+    assert(parameterDisplayText(0.7, 3) == "0.700");
+    assert(parameterDisplayText(-.0001, 2) == "0.00");
     const auto input = u"Preamp: -3.5 dB\n"
         u"Filter 1: ON LSC Fc 105 Hz Gain -2.1 dB Q 0.70\n"
         u"Filter 2: ON PK Fc 63 Hz Gain 1.9 dB Q 1.17\n"
@@ -139,7 +147,7 @@ int main(int argc, char* argv[])
             if (button->accessibleName() == name) { button->click(); return; }
         assert(false);
     };
-    for (const auto& name : {u"프리셋 관리"_s, u"응답 분석"_s, u"비교 설정"_s, u"APO 텍스트 편집"_s}) tool(name);
+    for (const auto& name : {u"프리셋 관리"_s, u"응답 분석"_s, u"스튜디오 설정"_s, u"APO 텍스트 편집"_s}) tool(name);
     app.processEvents();
     auto dialogs = window.findChildren<QDialog*>(QString{}, Qt::FindDirectChildrenOnly);
     assert(dialogs.size() == 4);
@@ -149,7 +157,7 @@ int main(int argc, char* argv[])
     assert(window.findChildren<QDialog*>(QString{}, Qt::FindDirectChildrenOnly).size() == 4);
     auto* table = window.findChild<QTableWidget*>();
     auto* tabs = window.findChild<QTabBar*>();
-    assert(table->rowCount() == 5 && tabs->count() == 3 && tabs->currentIndex() == 1);
+    assert(table->rowCount() == 5 && tabs->count() == 2 && tabs->currentIndex() == 1);
     assert(table->cellWidget(1, 4)->findChild<QDial*>());
     assert(!audioRequests.isEmpty() && audioRequests.last().enabled);
     tabs->setCurrentIndex(0);
@@ -157,6 +165,40 @@ int main(int argc, char* argv[])
     assert(!table->isEnabled() && table->rowCount() == 5);
     for (auto* button : window.findChildren<QPushButton*>())
         if (button->text() == u"최종 적용"_s) assert(!button->isEnabled());
+    tabs->setCurrentIndex(1);
+    const int beforeAdd = audioRequests.size();
+    tool(u"비교 프리셋 추가"_s);
+    assert(tabs->count() == 3 && table->rowCount() == 0 && audioRequests.size() == beforeAdd);
+    auto* resume = window.findChild<QPushButton*>("resumeAudition");
+    assert(resume && resume->isVisible());
+    resume->click();
+    assert(!audioRequests.last().nodes.size());
+    const int beforeRemove = audioRequests.size();
+    for (auto* button : window.findChildren<QPushButton*>())
+        if (button->text() == u"비교 EQ 탭 제거"_s) { button->click(); break; }
+    assert(tabs->count() == 2 && audioRequests.size() == beforeRemove && resume->isVisible());
+    resume->click();
+    assert(table->rowCount() == 5 && !audioRequests.last().nodes.isEmpty());
+    tool(u"비교 프리셋 추가"_s);
+    assert(table->rowCount() == 0);
+    // Use only the offscreen platform's private clipboard.
+    if (app.platformName() != "offscreen") return 2;
+    window.activateWindow();
+    table->setFocus();
+    app.processEvents();
+    const auto pasteText = [&](const QString& text) {
+        app.clipboard()->setText(text);
+        QKeyEvent event(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
+        app.sendEvent(table, &event);
+    };
+    pasteText("Preamp: -4 dB\nFilter: ON LS Fc 90 Hz Gain 2 dB Q 0.70");
+    assert(table->rowCount() == 1 && table->item(0, 4)->text() == "90");
+    QKeyEvent undoPaste(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+    table->setFocus();
+    app.sendEvent(table, &undoPaste);
+    assert(table->rowCount() == 0);
+    pasteText(input);
+    assert(table->rowCount() == 5);
     tabs->setCurrentIndex(1);
     table->item(1, 4)->setText("71.25");
     assert(table->item(1, 4)->text() == "71.25");
@@ -190,9 +232,45 @@ int main(int argc, char* argv[])
     preamp->setText("40.125");
     preamp->setModified(true);
     preamp->editingFinished();
-    assert(slider->value() == 240 && preamp->text() == "40.125");
+    assert(slider->value() == 240 && preamp->text() == parameterDisplayText(40.125, 2));
+    assert(preamp->toolTip() == "40.125");
     assert(comparisonEq(audioRequests.last().nodes).preampGain() == 40.125);
     slider->setValue(-52);
     assert(comparisonEq(audioRequests.last().nodes).preampGain() == -5.2);
+    // Exercise the actual application event filter and dial, not just model text edits.
+    auto* dial = table->cellWidget(1, 5)->findChild<QDial*>();
+    auto* field = table->cellWidget(1, 5)->findChild<QLineEdit*>();
+    assert(dial && field);
+    table->selectRow(3);
+    QFocusEvent focus(QEvent::FocusIn, Qt::MouseFocusReason);
+    app.sendEvent(field, &focus);
+    assert(table->currentRow() == 1 && table->selectionModel()->selectedRows().size() == 1);
+    const auto otherGain = table->item(3, 5)->text();
+    field->setText("2.65");
+    field->setModified(true);
+    field->editingFinished();
+    assert(table->item(1, 5)->text() == "2.65" && table->item(3, 5)->text() == otherGain);
+    const auto beforeDrag = table->item(1, 5)->text().toDouble();
+    const QPointF local(10, 10), global(100, 100);
+    QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(dial, &press);
+    QMouseEvent move(QEvent::MouseMove, local + QPointF(12, 0), global + QPointF(12, 0),
+        Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(dial, &move);
+    const auto duringDrag = table->item(1, 5)->text().toDouble();
+    assert(duringDrag != beforeDrag && field->text() == parameterDisplayText(duringDrag, 2));
+    QMouseEvent release(QEvent::MouseButtonRelease, local + QPointF(12, 0), global + QPointF(12, 0),
+        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(dial, &release);
+    tabs->setCurrentIndex(0);
+    const int beforeOriginalPaste = audioRequests.size();
+    app.clipboard()->setText("Preamp: -4 dB\nFilter: ON LS Fc 90 Hz Gain 2 dB Q 0.70");
+    tabs->setFocus();
+    QKeyEvent originalPaste(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
+    app.sendEvent(&window, &originalPaste);
+    assert(tabs->count() == 4 && table->rowCount() == 1 && resume->isVisible());
+    assert(audioRequests.size() == beforeOriginalPaste);
+    resume->click();
+    assert(comparisonEq(audioRequests.last().nodes).preampGain() == -4.);
     assert(applications == 0);
 }

@@ -37,7 +37,7 @@ void EditorProcess::open(HWND owner, const std::wstring& request)
     {
         DWORD pid{};
         GetWindowThreadProcessId(editor, &pid);
-        if (pid) AllowSetForegroundWindow(pid);
+        if (pid && request != L"--cycle") AllowSetForegroundWindow(pid);
         notifyEditor(owner, editor, request);
         return;
     }
@@ -66,8 +66,12 @@ void EditorProcess::open(HWND owner, const std::wstring& request)
     if (ShellExecuteExW(&launch))
         process_ = launch.hProcess;
     else
-        MessageBoxW(owner, L"PersonalApoUI.exe를 열 수 없습니다. UI 빌드 대상과 Qt 런타임을 확인하십시오.",
-            L"personalAPO Manager", MB_OK | MB_ICONINFORMATION);
+    {
+        const auto error = GetLastError();
+        const auto message = L"편집기를 시작할 수 없습니다. (Windows 오류 " + std::to_wstring(error) +
+            L")\n\n" + path + L"\n\npersonalAPO-app 폴더의 personalAPO.exe를 실행하세요.";
+        MessageBoxW(owner, message.c_str(), L"personalAPO Manager", MB_OK | MB_ICONERROR);
+    }
 }
 
 EditorProcess::~EditorProcess() { reset(); }

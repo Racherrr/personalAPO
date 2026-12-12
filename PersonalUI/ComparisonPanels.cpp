@@ -41,9 +41,11 @@ void ComparisonWindow::openPanel(Panel panel)
     if (!panels_.contains(index))
     {
         auto* dialog = new QDialog(this, Qt::Window);
-        dialog->setWindowTitle(QStringList{u"프리셋 관리"_s, u"APO 텍스트 편집"_s, u"응답 분석"_s, u"비교 설정"_s}[index]);
-        dialog->resize(panel == Panel::settings ? QSize(495, 570) : QSize(630, 420));
+        dialog->setWindowTitle(QStringList{u"프리셋 관리"_s, u"APO 텍스트 편집"_s, u"응답 분석"_s, u"스튜디오 설정"_s}[index]);
+        dialog->resize(panel == Panel::settings ? QSize(510, 580) : QSize(640, 440));
         auto* layout = new QVBoxLayout(dialog);
+        layout->setContentsMargins(14, 12, 14, 12);
+        layout->setSpacing(8);
         panels_.insert(index, dialog);
         switch (panel)
         {
@@ -74,14 +76,14 @@ void ComparisonWindow::createPresetPanel(QVBoxLayout* layout)
     connect(presetList_, &QListWidget::itemDoubleClicked, this, [this] { usePreset(false); });
     auto* browse = new QHBoxLayout;
     button(browse, this, u"현재 탭에 불러오기"_s, [this] { usePreset(false); });
-    button(browse, this, u"새 비교 탭에 불러오기"_s, [this] { usePreset(true); });
+    button(browse, this, u"새 비교 EQ 탭에 불러오기"_s, [this] { usePreset(true); });
     layout->addLayout(browse);
     auto* actions = new QHBoxLayout;
     button(actions, this, u"탭 복제"_s, [this] { duplicatePreset(current().id); });
     button(actions, this, u"탭 이름 변경"_s, [this] { renamePreset(current().id); });
     button(actions, this, u"저장"_s, [this] { savePreset(false); });
     button(actions, this, u"다른 이름으로 저장"_s, [this] { savePreset(true); });
-    button(actions, this, u"비교 탭 제거"_s, [this] { removePreset(current().id); });
+    button(actions, this, u"비교 EQ 탭 제거"_s, [this] { removePreset(current().id); });
     layout->addLayout(actions);
 }
 
@@ -144,7 +146,7 @@ void ComparisonWindow::renamePreset(const QString& id)
     auto* slot = session_.find(id);
     if (!slot) return;
     bool ok{};
-    auto name = clipName(QInputDialog::getText(this, u"비교 탭 이름"_s, u"이름"_s, QLineEdit::Normal, slot->name, &ok).trimmed());
+    auto name = clipName(QInputDialog::getText(this, u"EQ 탭 이름"_s, u"이름"_s, QLineEdit::Normal, slot->name, &ok).trimmed());
     if (ok && !name.isEmpty()) { slot->name = std::move(name); updateTabs(); }
 }
 
@@ -157,11 +159,14 @@ void ComparisonWindow::duplicatePreset(const QString& id)
     updateTabs();
 }
 
-void ComparisonWindow::removePreset(const QString& id)
+void ComparisonWindow::removePreset(QString id)
 {
     auto* slot = session_.find(id);
     if (!slot || session_.entries.size() < 2 || !confirmDiscard(*slot)) return;
+    const bool changesSound = !session_.original && (id == session_.selected ||
+        (id == session_.reference && options_.value("matching").toInt() == 1));
     if (!session_.remove(id)) return;
+    if (changesSound) holdAudition();
     analysis_.remove(id);
     matches_.remove(id);
     updateTabs();
@@ -275,7 +280,7 @@ void ComparisonWindow::createSettingsPanel(QVBoxLayout* layout)
     layout->addLayout(form);
     auto* spectrum = new QComboBox;
     spectrum->addItems({u"꺼짐"_s, u"실시간"_s, u"평균"_s});
-    spectrum->setCurrentIndex(qBound(0, options_.value("spectrumMode").toInt(), 2));
+    spectrum->setCurrentIndex(qBound(0, options_.value("spectrumMode").toInt(1), 2));
     form->addRow(u"출력 스펙트럼"_s, spectrum);
     connect(spectrum, &QComboBox::activated, this, [this](int mode) {
         options_["spectrumMode"] = mode;
@@ -284,7 +289,7 @@ void ComparisonWindow::createSettingsPanel(QVBoxLayout* layout)
     });
     auto* resolution = new QComboBox;
     resolution->addItems({"4096", "8192"});
-    resolution->setCurrentIndex(options_.value("fftSize").toInt() == 8192 ? 1 : 0);
+    resolution->setCurrentIndex(options_.value("fftSize").toInt(8192) == 8192 ? 1 : 0);
     form->addRow(u"FFT 크기"_s, resolution);
     connect(resolution, &QComboBox::activated, this, [this](int row) {
         options_["fftSize"] = row ? 8192 : 4096;
@@ -355,7 +360,7 @@ void ComparisonWindow::createSettingsPanel(QVBoxLayout* layout)
 bool ComparisonWindow::persistOptions()
 {
     if (actions_.saveSettings(options_)) return true;
-    QMessageBox::warning(this, u"비교 설정"_s, u"설정을 이번 세션에만 유지합니다."_s);
+    QMessageBox::warning(this, u"스튜디오 설정"_s, u"설정을 이번 세션에만 유지합니다."_s);
     return false;
 }
 

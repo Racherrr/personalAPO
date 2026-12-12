@@ -11,6 +11,6 @@ inline constexpr unsigned EditorCommand = 0x5041504f;
 inline constexpr unsigned IntentMessage = 0x50414934;
 inline constexpr unsigned MigrationMessage = 0x50414d33;
 enum MigrationReply { MigrationUnavailable, MigrationReady, MigrationNeedsReceipt, MigrationCommitted, MigrationCancelled };
-enum UiRequest { ReadDryRun = 1, DisableDryRun, EnableDryRun, RefreshStatus, OpenEditor, EditorReady, EditorClosed, ReadMode, DisableMode, ApprovalMode };
-enum UiReply { Unavailable = 0, DryRunOff, DryRunOn, Refreshed, ModeOff, ModeApproval };
+enum UiRequest { ReadDryRun = 1, DisableDryRun, EnableDryRun, RefreshStatus, OpenEditor, EditorReady, EditorClosed, ReadMode, DisableMode, ApprovalMode, ReadCycle, EnableCycle, DisableCycle, ReadCycleShortcut, SetCycleShortcut };
+enum UiReply { Unavailable = 0, DryRunOff, DryRunOn, Refreshed, ModeOff, ModeApproval, CycleOff, CycleOn, CycleConflict, ModeBoot };
 }

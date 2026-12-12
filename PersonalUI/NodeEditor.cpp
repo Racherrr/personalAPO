@@ -72,6 +72,7 @@ void Window::change(const QJsonArray& next, bool rebuild, bool continuous)
     nodes_ = next;
     updateDraft("nodes", nodes_);
     if (rebuild) rebuildNodes();
+    else updateNodeActions();
 }
 
 void Window::step(bool forward)
@@ -100,6 +101,18 @@ void Window::moveNode(int from, int insertion)
 void Window::pasteNode()
 {
     const auto* mime = QApplication::clipboard()->mimeData();
+    if (!mime || !writable_ || configurationReserved()) return;
+    if (!mime->hasFormat("application/x-personalapo-node"))
+    {
+        const auto text = mime->text();
+        if (text.trimmed().isEmpty()) return;
+        const auto parsed = importComparisonText(text);
+        if (!parsed.errors.isEmpty()) return reportError(parsed.errors.mid(0, 4).join(u'\n'));
+        auto next = nodes_;
+        for (const auto& node : parsed.nodes) next.append(node);
+        change(next);
+        return;
+    }
     const auto doc = QJsonDocument::fromJson(mime->data("application/x-personalapo-node"));
     if (!doc.isObject() || !doc.object().contains("kind")) return;
     auto next = nodes_;
@@ -107,8 +120,17 @@ void Window::pasteNode()
     change(next);
 }
 
+void Window::updateNodeActions()
+{
+    undo_->setEnabled(history_.canUndo());
+    redo_->setEnabled(history_.canRedo());
+    nodeCount_->setText(QString::number(nodes_.size()));
+    emptyNodes_->setVisible(nodes_.isEmpty());
+}
+
 void Window::rebuildNodes()
 {
+    updateNodeActions();
     auto* panel = static_cast<QVBoxLayout*>(nodePanel_->layout());
     auto* scroll = nodeScroll_->verticalScrollBar();
     const auto position = scroll->value();
@@ -132,7 +154,8 @@ void Window::rebuildNodes()
         auto* card = new QWidget;
         card->setObjectName("node");
         auto* outer = new QVBoxLayout(card);
-        outer->setContentsMargins(8, 6, 8, 6);
+        outer->setContentsMargins(10, 8, 10, 8);
+        outer->setSpacing(8);
         auto* header = new QHBoxLayout;
         auto* handle = new DragHandle(i, nodePanel_);
         header->addWidget(handle);
@@ -180,14 +203,16 @@ void Window::rebuildNodes()
             name->style()->polish(name);
         });
         name->setTextFormat(Qt::PlainText);
+        name->setToolTip(title);
+        name->setMinimumWidth(48);
         header->addWidget(name);
         header->addWidget(new ui::HelpButton(ui::nodeHelp(kind, node.value("pluginFile").toString())));
-        auto* value = new QLabel(ui::nodeSummary(node));
+        header->addStretch();
+        auto* value = new QLabel(ui::nodeSummary(node), card);
         value->setTextFormat(Qt::PlainText);
         value->setProperty("muted", true);
         if (kind != 8) header->addWidget(value);
         else value->hide();
-        header->addStretch();
         auto* fold = new QToolButton;
         const bool expanded = node.value("expanded").toBool();
         fold->setProperty("nodeControl", true);

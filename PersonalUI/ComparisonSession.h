@@ -30,7 +30,7 @@ struct ComparisonSession
     void selectInitial(bool powered, const QJsonArray& storedNodes) { original = !powered || storedNodes.isEmpty(); }
     ComparisonSlot& add(const QString& name, QJsonArray nodes, const QString& savedName = {});
     ComparisonSlot* find(const QString& id);
-    bool remove(const QString& id);
+    bool remove(QString id);
     bool modified() const;
 };
 

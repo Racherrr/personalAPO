@@ -4,6 +4,7 @@
 namespace manager
 {
 struct AudioStatus;
+struct TrayMenu;
 enum class TrayCommand : UINT { none, quit, recovery, open, settings };
 
 class Tray
@@ -17,7 +18,6 @@ public:
     TrayCommand show(HWND window, POINT& point, const AudioStatus& status, bool repairing);
 
 private:
-    struct MenuRows;
-    MenuRows* visibleMenu_{};
+    TrayMenu* visibleMenu_{};
 };
 }

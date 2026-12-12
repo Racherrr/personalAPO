@@ -1,4 +1,5 @@
 #include "Reconstruction.h"
+#include "BootFx.h"
 #include "IdentityProperties.h"
 #include <wrl/client.h>
 #include <cwchar>
@@ -56,7 +57,11 @@ std::wstring ReconstructionPlan::token() const
 bool ReconstructionPlan::matches(HKEY fxKey, HKEY historyKey, unsigned mask) const
 {
     if (fx.empty() || history.empty() || !fxKey || !historyKey || (mask != present && mask != expected) ||
-        !verifySlots(fxKey, mask) || !compatible(fxKey, expected)) return false;
+        !compatible(fxKey, expected)) return false;
+    if (pinnedBoot)
+        return !present && knownMode(expected, false) && boot::layout(fxKey, mask) &&
+            boot::FxTree{}.hash(fxKey, mask) == fx && registryDigest(historyKey) == history;
+    if (!verifySlots(fxKey, mask)) return false;
     std::vector<std::wstring> added;
     if (mask == expected)
         for (unsigned i = 0; i < ARRAYSIZE(FxSlots); ++i)

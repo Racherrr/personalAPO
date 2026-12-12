@@ -49,7 +49,18 @@ void SpectrumMeter::push(const float* channels, int count, bool stereo)
     }
     samples_[cursor_] = count > 0 ? safe(channels[0]) : 0;
     right_[cursor_] = stereo && count == 2 ? safe(channels[1]) : 0;
+    if (samples_[cursor_] != 0 || right_[cursor_] != 0) remainingSignal_ = samples_.size();
+    else if (remainingSignal_) --remainingSignal_;
     if (++cursor_ == samples_.size()) cursor_ = 0;
+}
+
+void SpectrumMeter::clearSignal()
+{
+    // A stalled loopback stream leaves no new samples. Preserve peak hold and averaging.
+    if (!remainingSignal_) return;
+    std::fill(samples_.begin(), samples_.end(), 0.f);
+    std::fill(right_.begin(), right_.end(), 0.f);
+    remainingSignal_ = 0;
 }
 
 OutputMeasurement SpectrumMeter::measure(int rate, int meterChannels, int spectrumMode, double elapsed)
@@ -75,7 +86,12 @@ OutputMeasurement SpectrumMeter::measure(int rate, int meterChannels, int spectr
     }
     peaks_ = {};
     if (!spectrumMode) return result;
-    transform(samples_);
+    if (!remainingSignal_ && spectrumMode == 1)
+    {
+        result.spectrum.assign(fft_.size() / 2 + 1, -120.f);
+        return result;
+    }
+    if (remainingSignal_) transform(samples_);
     result.spectrum.resize(fft_.size() / 2 + 1);
     const auto weight = static_cast<float>(1 - std::exp(-elapsed / .65));
     if (spectrumMode == 2 && average_.empty()) average_.resize(result.spectrum.size());
@@ -83,14 +99,14 @@ OutputMeasurement SpectrumMeter::measure(int rate, int meterChannels, int spectr
         const auto normalization = (i == 0 || i == fft_.size() / 2 ? 1.f : 2.f) / scale_;
         return std::norm(fft_[i]) * normalization * normalization;
     };
-    if (meterChannels == 2)
+    if (remainingSignal_ && meterChannels == 2)
     {
         for (size_t i = 0; i < result.spectrum.size(); ++i) result.spectrum[i] = powerAt(i) * .5f;
         transform(right_);
     }
     for (size_t i = 0; i < result.spectrum.size(); ++i)
     {
-        auto power = meterChannels == 2 ? result.spectrum[i] + powerAt(i) * .5f : powerAt(i);
+        auto power = !remainingSignal_ ? 0.f : meterChannels == 2 ? result.spectrum[i] + powerAt(i) * .5f : powerAt(i);
         if (spectrumMode == 2)
         {
             average_[i] += weight * (power - average_[i]);
@@ -253,7 +269,7 @@ void OutputAnalysis::Worker::run(QString endpoint, int mode, int size)
     const HANDLE events[]{stopEvent, ready};
     while (true)
     {
-        const auto wait = WaitForMultipleObjects(2, events, FALSE, 34);
+        const auto wait = WaitForMultipleObjects(2, events, FALSE, OutputAnalysisIntervalMs);
         if (wait == WAIT_OBJECT_0) break;
         if (wait == WAIT_FAILED || WaitForSingleObject(stopEvent, 0) == WAIT_FAILED)
         { fail(u"오디오 캡처 대기 실패"_s); break; }
@@ -299,12 +315,8 @@ void OutputAnalysis::Worker::run(QString endpoint, int mode, int size)
                 break;
             }
         }
-        if (now - last < std::chrono::milliseconds(33)) continue;
-        if (now - lastPacket > std::chrono::milliseconds(100))
-        {
-            const float silence = 0;
-            for (int i = 0; i < (size == 8192 ? 8192 : 4096); ++i) meter.push(&silence, 1, false);
-        }
+        if (now - last < std::chrono::milliseconds(OutputAnalysisIntervalMs)) continue;
+        if (now - lastPacket > std::chrono::milliseconds(100)) meter.clearSignal();
         publish(meter.measure(format.rate, format.stereo ? 2 : 1, mode,
             std::chrono::duration<double>(now - last).count()));
         last = now;

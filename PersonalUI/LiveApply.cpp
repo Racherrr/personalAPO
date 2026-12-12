@@ -11,7 +11,6 @@
 #include <QPromise>
 #include <QThreadPool>
 #include <QSignalBlocker>
-#include <QStatusBar>
 #include <QToolButton>
 #include <algorithm>
 
@@ -106,6 +105,7 @@ void Window::reconcileSavedEdits()
         if (!candidate.error.isEmpty())
         {
             live_.liveErrors.insert(endpoint.key, candidate.error);
+            reportError(endpoint.name + u" · "_s + candidate.error);
             continue;
         }
         const auto proposed = ui::inspectManagedConfig(candidate.bytes);
@@ -176,24 +176,26 @@ void Window::updateLiveControls()
         const QSignalBlocker block(button);
         button->setChecked(linked && snapshot_.registrationReady && unchanged && powered(device.key));
     }
-    if (!liveStatus_) return;
-    liveStatus_->setVisible((!validPath && !key_.isEmpty()) || (validPath && !unchanged) || live_.liveErrors.contains(key_));
-    if (!validPath && !key_.isEmpty())
+    QString warning;
+    if (!validPath && !key_.isEmpty()) warning = u"설치된 로컬 설정 경로를 확인하세요."_s;
+    else if (validPath && !unchanged) warning = u"설정 파일이 외부에서 변경되었거나 읽을 수 없습니다."_s;
+    if (!warning.isEmpty() && configWarning_ != warning) reportError(warning);
+    configWarning_ = warning;
+}
+
+void Window::reportError(const QString& message)
+{
+    // Coalesce failures from the same refresh without nesting event loops in apply callbacks.
+    if (auto* alert = findChild<QMessageBox*>("editorError"); alert && alert->isVisible())
     {
-        liveStatus_->setText(u"설치된 로컬 설정 경로를 확인하세요."_s);
+        if (!alert->text().contains(message)) alert->setText(alert->text() + "\n\n" + message);
         return;
     }
-    if (validPath && !unchanged)
-    {
-        liveStatus_->setText(u"설정 파일이 외부에서 변경되었거나 읽을 수 없습니다."_s);
-        return;
-    }
-    if (live_.liveErrors.contains(key_))
-    {
-        liveStatus_->setText(live_.liveErrors.value(key_));
-        return;
-    }
-    liveStatus_->clear();
+    auto* alert = new QMessageBox(QMessageBox::Warning, "personalAPO", message, QMessageBox::Ok, this);
+    alert->setObjectName("editorError");
+    alert->setTextFormat(Qt::PlainText);
+    alert->setAttribute(Qt::WA_DeleteOnClose);
+    alert->open();
 }
 
 void Window::applyLive(bool enabled, const QString& id, bool automatic)
@@ -205,10 +207,10 @@ void Window::applyLive(bool enabled, const QString& id, bool automatic)
         return;
     }
     const auto fail = [this, automatic, id](const QString& reason) {
+        const bool notify = !automatic || live_.liveErrors.value(id) != reason;
         if (automatic) live_.liveErrors.insert(id, reason);
         updateLiveControls();
-        if (automatic) statusBar()->showMessage(reason);
-        else QMessageBox::warning(this, "personalAPO", reason);
+        if (notify) reportError(reason);
     };
     const auto path = ui::installedConfigPath();
     auto live = data_.value("liveConfig").toObject();

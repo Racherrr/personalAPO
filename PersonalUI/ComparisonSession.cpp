@@ -37,7 +37,7 @@ ComparisonSlot* ComparisonSession::find(const QString& id)
     return it == entries.end() ? nullptr : &*it;
 }
 
-bool ComparisonSession::remove(const QString& id)
+bool ComparisonSession::remove(QString id)
 {
     if (entries.size() <= 1) return false;
     for (qsizetype i = 0; i < entries.size(); ++i)

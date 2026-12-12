@@ -33,8 +33,12 @@ struct ManagerSnapshot
 };
 
 manager::UiReply requestManager(manager::UiRequest request);
+unsigned readCycleShortcut();
+manager::UiReply setCycleShortcut(unsigned value);
 std::optional<manager::MigrationReply> requestMigration(QChar action, const QString& token, quintptr sender);
 ManagerSnapshot readManager(const QString& path);
+QString playingOutput(const ManagerSnapshot& snapshot);
+bool defaultOutputMatches(const QString& key);
 // Returns the GUID only for the same active, uniquely identified APO endpoint.
 QString availableEndpoint(const ManagerSnapshot& snapshot, const QString& id, bool enabled);
 }

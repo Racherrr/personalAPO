@@ -9,16 +9,24 @@ $ErrorActionPreference = 'Stop'
 
 $nativeTests = @{
     AudioServiceRestart = @()
+    ManagerAppLaunch = @()
     ManagerAutoRecovery = @()
+    ManagerBootRecovery = @()
+    BootFxWindows = @('Manager\Reconstruction.cpp','Manager\AudioStatus.cpp','Manager\IdentityProperties.cpp',
+        'Manager\SlotObservation.cpp','cfgmgr32.lib','setupapi.lib','advapi32.lib','ole32.lib','bcrypt.lib',
+        'shell32.lib','uuid.lib','user32.lib','KtmW32.lib')
+    BootEligibilityWindows = @('Manager\AudioStatus.cpp','Manager\IdentityProperties.cpp','Manager\SlotObservation.cpp',
+        'Manager\TargetSettings.cpp','cfgmgr32.lib','setupapi.lib','advapi32.lib','ole32.lib','bcrypt.lib','shell32.lib','uuid.lib','user32.lib')
     ManagerDeviceIdentity = @()
     ManagerEndpointMigration = @()
     ManagerReconstruction = @()
     ManagerSlotRepair = @()
     ManagerTargetFormat = @()
+    ManagerTray = @('gdi32.lib','user32.lib')
     RegistryWatcherWindows = @('Manager\RegistryWatcher.cpp','advapi32.lib','user32.lib','ole32.lib')
     RecoveryAuthorizationWindows = @('advapi32.lib','ole32.lib','bcrypt.lib','shell32.lib')
 }
-$uiTests = @('PersonalApoAudition','PersonalApoComparison','PersonalApoConfig','PersonalApoDefaults',
+$uiTests = @('PersonalApoAudition','PersonalApoComparison','PersonalApoConfig','PersonalApoDefaults','PersonalApoCycle','PersonalApoLayout',
     'PersonalApoGraphs','PersonalApoInlineEditor','PersonalApoMigration','PersonalApoMigrationTransaction',
     'PersonalApoOutputAnalysis','PersonalApoToggle')
 foreach ($name in $Test) {
@@ -74,6 +82,12 @@ try {
             if ($name -in $uiTests) {
                 $compileArgs += $qtFlags
                 $dependencies = $uiObjects
+                if ($name -in 'PersonalApoLayout','PersonalApoCycle') {
+                    $configSource = Join-Path $PersonalApoRoot 'Core\Config\ApoConfig.cpp'
+                    Invoke-BuildTool $cl ($compileArgs + @('/c','/DinstalledConfigPath=productionConfigPath','/FoApoLayout.obj',$configSource)) $log
+                    $dependencies = @('ApoLayout.obj') + @($uiObjects |
+                        Where-Object { [IO.Path]::GetFileNameWithoutExtension($_) -notin 'ManagerClient','ApoConfig' })
+                }
                 if ($name -eq 'PersonalApoMigrationTransaction') {
                     $configSource = Join-Path $PersonalApoRoot 'Core\Config\ApoConfig.cpp'
                     Invoke-BuildTool $cl ($compileArgs + @('/c','/DinstalledConfigPath=productionConfigPath','/FoApoConfigFixture.obj',$configSource)) $log

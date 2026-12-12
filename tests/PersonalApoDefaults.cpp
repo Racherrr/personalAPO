@@ -2,6 +2,7 @@
 #include "../Core/Config/ConfigImport.h"
 #include "../Core/Config/TrustedVst.h"
 #include "../Core/Presets/PresetStore.h"
+#include "../Core/Presets/CyclePlan.h"
 #include "../Core/Settings/SettingsStore.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -16,6 +17,81 @@ int main(int argc, char** argv)
 #define require(condition) do { if (!(condition)) { std::fprintf(stderr, "Failed: %s (line %d)\n", #condition, __LINE__); std::abort(); } } while (false)
     for (int i = 1; i < argc; ++i) require(ui::isVst2X64File(QString::fromLocal8Bit(argv[i])));
     require(!ui::isVst2X64File(QStringLiteral("missing-test-plugin.dll")));
+    {
+        const QJsonArray a{QJsonObject{{"kind", 1}}}, b{QJsonObject{{"kind", 2}}};
+        const QJsonObject library{{"A", QJsonObject{{"nodes", a}}}, {"B", QJsonObject{{"nodes", b}}}};
+        QJsonObject output{{"preset", "A"}, {"nodes", QJsonArray{QJsonObject{{"kind", 1}, {"expanded", true}}}},
+            {"cycle", QJsonArray{"A", "missing", "A", "B"}}, {"apps", QJsonObject{{"example", "A"}}}};
+        const QJsonObject other{{"preset", "B"}, {"nodes", b}, {"cycle", QJsonArray{"B"}}};
+        const QJsonObject devices{{"O:one", output}, {"O:two", other}, {"I:mic", other}};
+        const QJsonObject active{{"O:one", "A"}, {"O:two", "B"}, {"I:mic", "B"}};
+        QJsonObject document{{"presets", library}, {"devices", devices},
+            {"liveConfig", QJsonObject{{"devices", active}}}};
+        ui::ManagerSnapshot snapshot;
+        snapshot.devices = {{"I:mic", {}, {}, true}, {"O:two", {}, {}, false}, {"O:one", {}, {}, true}};
+        {
+            auto custom = output;
+            custom["cycle"] = QJsonArray{"A", QJsonValue::Null, "missing", QJsonValue::Null, "B"};
+            custom["presetOrder"] = QJsonArray{"B", QJsonValue::Null, "A"};
+            require(ui::presetDisplayOrder(custom, library).first() == "B");
+            auto configured = devices;
+            configured["O:one"] = custom;
+            auto copy = document;
+            copy["devices"] = configured;
+            const auto bypass = ui::planCycle(copy, snapshot);
+            require(!bypass.enabled && bypass.index == 1 && bypass.count == 3);
+            const auto resume = ui::planCycle(bypass.document, snapshot);
+            require(resume.enabled && resume.index == 2 && resume.name == "B");
+            require(ui::planCycle(resume.document, snapshot).name == "A");
+            ui::renameCycleEntry(custom, "A", {});
+            ui::renameCycleEntry(custom, "B", QStringLiteral("EQ 꺼짐"));
+            auto collision = library;
+            collision[QStringLiteral("EQ 꺼짐")] = library["B"];
+            const auto display = ui::presetDisplayOrder(custom, collision);
+            require(display.size() == 4 && display.first() == QStringLiteral("EQ 꺼짐") && display.at(1).isEmpty());
+            const auto steps = ui::cycleSteps(custom, collision);
+            require(steps.size() == 2 && steps.first().isEmpty() && steps.last() == QStringLiteral("EQ 꺼짐"));
+        }
+        const auto first = ui::planCycle(document, snapshot);
+        require(first.error.isEmpty() && first.index == 1 && first.count == 3 && first.enabled && first.name == "B");
+        const auto changed = first.document.value("devices").toObject();
+        require(changed.value("O:two") == other && changed.value("I:mic") == other);
+        require(changed.value("O:one").toObject().value("apps") == output.value("apps"));
+        require(changed.value("O:one").toObject().value("nodes") == b);
+        const auto off = ui::planCycle(first.document, snapshot);
+        require(off.error.isEmpty() && !off.enabled && off.index == 2 && off.count == 3);
+        require(off.document.value("devices") == first.document.value("devices"));
+        auto remaining = active;
+        remaining.remove("O:one");
+        require(off.document.value("liveConfig").toObject().value("devices") == remaining);
+        const auto restart = ui::planCycle(off.document, snapshot);
+        require(restart.enabled && restart.index == 0 && restart.name == "A");
+        require(restart.document.value("liveConfig").toObject().value("devices") == active);
+        snapshot.devices[1].isDefault = true;
+        require(!ui::planCycle(document, snapshot).error.isEmpty());
+        snapshot.devices[2].isDefault = false;
+        const auto single = ui::planCycle(document, snapshot);
+        require(single.count == 2 && !single.enabled && single.index == 1);
+        require(ui::planCycle(single.document, snapshot).name == "B");
+        snapshot.devices[1].isDefault = false;
+        require(!ui::planCycle(document, snapshot).error.isEmpty());
+        snapshot.devices[2].isDefault = true;
+        ui::renameCycleEntry(output, "B", "C");
+        require(output.value("cycle").toArray().last().toString() == "C");
+        ui::renameCycleEntry(output, "A", {});
+        require(ui::cycleSteps(output, library).size() == 1);
+        document["devices"] = QJsonObject{{"O:one", output}};
+        require(!ui::planCycle(document, snapshot).error.isEmpty());
+        output["cycle"] = QJsonArray{"B"};
+        output["nodes"] = QJsonArray{};
+        document["devices"] = QJsonObject{{"O:one", output}};
+        require(!ui::planCycle(document, snapshot).error.isEmpty());
+        document.remove("liveConfig");
+        require(!ui::planCycle(document, snapshot).error.isEmpty());
+        document["devices"] = devices;
+        const auto initial = ui::planCycle(document, snapshot);
+        require(initial.enabled && initial.name == "A" && initial.index == 0);
+    }
     const auto all = ui::builtinPresets();
     const auto guid = QStringLiteral("{00000000-0000-0000-0000-000000000001}");
     const auto findPreset = [&](const char* filename) {

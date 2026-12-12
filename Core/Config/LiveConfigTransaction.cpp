@@ -17,9 +17,13 @@ WriteResult writeConfig(const ConfigWrite& request)
 #endif
     const auto current = readConfig(request.path);
     if (!current.error.isEmpty()) return WriteResult{current.error, {}, {}};
+    // A cold shortcut cannot reconstruct missing metadata for existing device blocks.
+    if (request.first && request.requireDefaultOutput && inspectManagedConfig(current.bytes).managed)
+        return WriteResult{u"편집기를 열어 기존 EQ 설정을 먼저 확인하세요."_s, {}, {}};
     const auto result = prepareConfig(current.bytes, request.expected, request.guid, request.nodes, request.enabled);
     if (!result.error.isEmpty()) return WriteResult{result.error, {}, {}};
-    if (installedConfigPath() != request.path || availableEndpoint(readManager(request.snapshotPath), request.id, request.enabled) != request.guid)
+    if ((request.requireDefaultOutput && !defaultOutputMatches(request.id)) ||
+        installedConfigPath() != request.path || availableEndpoint(readManager(request.snapshotPath), request.id, request.enabled) != request.guid)
         return WriteResult{u"설정 경로 또는 장치 상태가 변경되었습니다."_s, {}, {}};
     const auto error = current.bytes == result.bytes ? QString{} :
         replaceConfig(request.path, request.backup, current.bytes, result.bytes, request.checkpoint,

@@ -1,9 +1,9 @@
 #include "MainWindow.h"
+#include "Core/Presets/CyclePlan.h"
 #include "Core/Settings/SettingsStore.h"
 #include "EditorLabels.h"
 #include "Core/Config/ApoConfig.h"
 #include "Core/Presets/PresetStore.h"
-#include "Programs.h"
 #include "Theme.h"
 #include <QPushButton>
 #include <QComboBox>
@@ -13,7 +13,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QSignalBlocker>
-#include <QStatusBar>
 
 using namespace Qt::StringLiterals;
 
@@ -51,17 +50,14 @@ void Window::rebuildDevicePresets()
     const auto selected = draft().value("preset").toString();
     devicePresets_->clear();
     const auto saved = presets();
-    for (auto it = saved.begin(); it != saved.end(); ++it)
-        devicePresets_->addItem(it.key());
+    const auto entry = draft();
+    auto names = entry.contains("presetOrder") ? presetDisplayOrder(entry, saved) : saved.keys();
+    names.removeAll(QString{});
+    devicePresets_->addItems(names);
     devicePresets_->addItem(u"+ 프리셋 추가"_s, true);
     devicePresets_->setPlaceholderText(u"프리셋 선택"_s);
     devicePresets_->setCurrentIndex(selected.isEmpty() ? -1 : devicePresets_->findText(selected));
-}
-
-void Window::rebuildPresets()
-{
-    rebuildDevicePresets();
-    programs_->refreshPresetChoices();
+    devicePresets_->setToolTip(devicePresets_->currentText() + u"\n목록에서 프리셋을 끌어 순서를 바꿀 수 있습니다."_s);
 }
 
 QString Window::currentPreset() const
@@ -73,7 +69,7 @@ bool Window::storePresets(const QJsonObject& all)
 {
     data_["presets"] = all;
     const bool stored = save();
-    rebuildPresets();
+    rebuildDevicePresets();
     return stored;
 }
 
@@ -94,18 +90,9 @@ QString Window::newPresetName(const QString& initial)
 void Window::switchPreset(const QString& name)
 {
     if (key_.isEmpty() || name == draft().value("preset").toString()) return;
-    auto editable = [](QJsonArray nodes) {
-        for (int i = 0; i < nodes.size(); ++i)
-        {
-            auto node = nodes.at(i).toObject();
-            node.remove("expanded");
-            nodes.replace(i, node);
-        }
-        return nodes;
-    };
     const auto before = draft().value("preset").toString();
     const auto stored = presets().value(before).toObject().value("nodes").toArray();
-    if (!nodes_.isEmpty() && editable(nodes_) != editable(stored))
+    if (!nodes_.isEmpty() && editableNodes(nodes_) != editableNodes(stored))
     {
         const auto choice = QMessageBox::question(this, "personalAPO",
             u"초안을 변경했습니다. 새 프리셋으로 저장한 뒤 전환할까요?"_s,
@@ -134,10 +121,11 @@ void Window::updatePresetReferences(const QString& old, const QString& replaceme
     {
         auto device = it.value().toObject();
         if (device.value("preset").toString() == old) device["preset"] = replacement;
+        renameCycleEntry(device, old, replacement);
         auto apps = device.value("apps").toObject();
         for (auto app = apps.begin(); app != apps.end(); ++app)
             if (app.value().toString() == old) app.value() = replacement;
-        device["apps"] = apps;
+        if (!apps.isEmpty()) device["apps"] = apps;
         it.value() = device;
     }
     data_["devices"] = devices;
@@ -228,6 +216,6 @@ void Window::savePresetFile(bool saveAs)
         devices[key_] = entry;
         data_["devices"] = devices;
     }
-    if (storePresets(all)) statusBar()->showMessage(u"%1 저장됨"_s.arg(name), 2400);
+    storePresets(all);
 }
 }

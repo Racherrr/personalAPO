@@ -21,6 +21,11 @@ if ($config.Checks | Where-Object { !$_.Path -and (!$CompileOnly -or $_.Id -ne '
 $before = [Environment]::GetEnvironmentVariables('Process')
 Push-Location $PersonalApoRoot
 try {
+    $uiLock = $null
+    if ($Target -eq 'UI') {
+        $lockPath = Join-Path $PersonalApoRoot 'build-windows-logs\ui-build.lock'
+        $uiLock = [IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None')
+    }
     Import-VisualStudioEnvironment $config $log
     if ($Target -in 'Manager','RecoveryHelper') {
         $outputName = if ($Target -eq 'Manager') { 'personalAPO.exe' } else { 'PersonalApoRecovery.exe' }
@@ -50,16 +55,9 @@ try {
             }
             $destination = New-Item -ItemType Directory -Force (Join-Path $PersonalApoRoot 'x64\Release')
             $appDirectory = Join-Path $destination.FullName 'personalAPO-app'
-            foreach ($name in 'personalAPO.exe','PersonalApoUI.exe') {
-                $published = Join-Path $appDirectory $name
-                if (!(Test-Path -LiteralPath $published -PathType Leaf)) { continue }
-                try {
-                    $file = [IO.File]::Open($published, 'Open', 'ReadWrite', 'None')
-                    $file.Dispose()
-                } catch [IO.IOException], [UnauthorizedAccessException] {
-                    throw "UI compiled. Close the staged application before deployment or use -CompileOnly. $published"
-                }
-            }
+            & "$PSScriptRoot\Test-LocalRegression.ps1" -QtRoot $config.Qt -SdkVersion $config.Sdk `
+                -Test PersonalApoDefaults,PersonalApoConfig,PersonalApoAudition,PersonalApoCycle,ManagerAppLaunch,ManagerBootRecovery,BootFxWindows,PersonalApoLayout,PersonalApoOutputAnalysis
+            . "$PSScriptRoot\Publish-LocalUI.ps1"
             $stage = New-Item -ItemType Directory -Path (Join-Path $destination.FullName ("personalAPO-stage-" + [guid]::NewGuid().ToString('N')))
             try {
                 $appFile = Join-Path $stage.FullName 'PersonalApoUI.exe'
@@ -67,22 +65,14 @@ try {
                 Copy-Item -LiteralPath $manager -Destination (Join-Path $stage.FullName 'personalAPO.exe')
                 Invoke-BuildTool (Join-Path $qtBin 'windeployqt.exe') @('--release','--no-translations','--no-compiler-runtime',
                     $appFile) $log
-                if (!(Test-Files $stage.FullName @('personalAPO.exe','PersonalApoUI.exe','Qt6Core.dll','platforms\qwindows.dll'))) {
-                    throw 'Application deployment is incomplete.'
+                Assert-LocalAppHashes $stage.FullName @{
+                    'personalAPO.exe' = (Get-FileHash -LiteralPath $manager).Hash
+                    'PersonalApoUI.exe' = (Get-FileHash -LiteralPath 'release\PersonalApoUI.exe').Hash
                 }
-                $previous = "$($stage.FullName)-previous"
-                if (Test-Path -LiteralPath $appDirectory) { Move-Item -LiteralPath $appDirectory -Destination $previous }
-                try { Move-Item -LiteralPath $stage.FullName -Destination $appDirectory }
-                catch {
-                    if (Test-Path -LiteralPath $previous) { Move-Item -LiteralPath $previous -Destination $appDirectory }
-                    throw
-                }
-                if (Test-Path -LiteralPath $previous) {
-                    try { Remove-Item -LiteralPath $previous -Recurse -Force }
-                    catch { Write-Warning "Deployment succeeded. Could not fully remove $previous : $_" }
-                }
-            } finally {
-                if (Test-Path -LiteralPath $stage.FullName) { Remove-Item -LiteralPath $stage.FullName -Recurse -Force }
+                Publish-LocalUI $stage.FullName
+            } catch {
+                Write-Warning "Check deployment log and staging path: $($stage.FullName)"
+                throw
             }
         } finally { Pop-Location }
         Write-BuildLog $log '빌드 명령 완료: UI / Release / x64'
@@ -144,6 +134,7 @@ try {
     Write-BuildLog $log "[실패] $($_.Exception.Message)"
     throw
 } finally {
+    if ($uiLock) { $uiLock.Dispose() }
     Pop-Location
     foreach ($key in [Environment]::GetEnvironmentVariables('Process').Keys) {
         if (!$before.ContainsKey($key)) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }

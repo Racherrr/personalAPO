@@ -1,4 +1,5 @@
 #include "ManagerProcess.h"
+#include "BootState.h"
 #include "IdentityProperties.h"
 #include "MigrationJournal.h"
 #include "RecoveryAuthorization.h"
@@ -46,6 +47,11 @@ std::optional<Endpoint> Manager::migrationDestination(const Target& target, cons
 
 void Manager::openMigration(const Target& target)
 {
+    if (target.direction == Direction::output && boot::covers(target.identity.guid))
+    {
+        repairMessage(L"이 출력 장치를 이전하기 전에 설정에서 부팅 자동 복구를 해제하세요.");
+        return;
+    }
     if (migration_ || migrationPending() || recoveryProcess_ || launching_)
     {
         repairMessage(L"이전 복구 또는 장치 이전 결과부터 확인하세요.");
@@ -101,7 +107,8 @@ UINT Manager::handleMigration(HWND sender, const COPYDATASTRUCT& data)
         return target.logicalId == migration_->logicalId && target.direction == migration_->direction &&
             target.id == migration_->oldId && target.identity.guid == migration_->oldGuid;
     });
-    if (source == targets_.end() || !migrationSource(*source)) return MigrationUnavailable;
+    if (source == targets_.end() || !migrationSource(*source) ||
+        (source->direction == Direction::output && boot::covers(source->identity.guid))) return MigrationUnavailable;
     const auto live = readAudioStatus(notifications_.enumerator(), true);
     if (live.registration != Registration::present || live.config != Presence::found) return MigrationUnavailable;
     const auto next = migrationDestination(*source, live, true);

@@ -11,6 +11,7 @@ struct ConfigWrite
     QByteArray expected, originalHash;
     QJsonArray nodes;
     bool enabled, checkpoint, first;
+    bool requireDefaultOutput{};
 };
 
 struct WriteResult

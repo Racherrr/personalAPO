@@ -9,6 +9,8 @@
 
 namespace ui
 {
+// Studio-only analysis cadence; capture remains independent of the APO audio thread.
+inline constexpr int OutputAnalysisIntervalMs = 16;
 struct OutputMeasurement
 {
     QString error;
@@ -25,6 +27,7 @@ class SpectrumMeter
 public:
     explicit SpectrumMeter(int size);
     void push(const float* channels, int count, bool stereo);
+    void clearSignal();
     OutputMeasurement measure(int rate, int meterChannels, int spectrumMode, double elapsed);
 
 private:
@@ -34,7 +37,7 @@ private:
     std::vector<size_t> reversed_;
     std::array<float, 2> peaks_{}, displayed_{}, hold_{};
     std::array<double, 2> holdSeconds_{};
-    size_t cursor_{};
+    size_t cursor_{}, remainingSignal_{};
     float scale_{};
 };
 

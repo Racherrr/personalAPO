@@ -9,6 +9,7 @@ struct ReconstructionPlan
 {
     unsigned expected{}, present{};
     std::wstring guid, fx, history, summary;
+    bool pinnedBoot{};
     unsigned addition() const { return expected & ~present; }
     std::wstring token() const;
     bool matches(HKEY fxKey, HKEY historyKey, unsigned mask) const;

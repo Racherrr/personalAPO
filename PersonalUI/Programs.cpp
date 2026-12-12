@@ -137,7 +137,10 @@ ui::Programs::Programs(QJsonObject& data, std::function<void()> save)
     : settings_(data), save_(std::move(save))
 {
     auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(12);
     auto* left = new QVBoxLayout;
+    left->setSpacing(8);
     layout->addLayout(left, 1);
     auto* add = new QPushButton(ui::glyph(ui::Glyph::add), u"프로그램 추가"_s);
     left->addWidget(add);

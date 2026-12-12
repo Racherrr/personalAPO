@@ -5,25 +5,41 @@
 #include <algorithm>
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <wrl/client.h>
 #endif
 
 using namespace Qt::StringLiterals;
 
 namespace ui
 {
-manager::UiReply requestManager(manager::UiRequest request)
+static unsigned sendRequest(manager::UiRequest request, unsigned value)
 {
 #if defined(Q_OS_WIN)
     const auto target = FindWindowW(manager::ManagerWindowClass, nullptr);
     static const auto message = RegisterWindowMessageW(manager::UiMessageName);
     DWORD_PTR reply{};
-    if (target && message && SendMessageTimeoutW(target, message, request, 0,
+    if (target && message && SendMessageTimeoutW(target, message, request, value,
         SMTO_ABORTIFHUNG | SMTO_BLOCK, 700, &reply))
-        return static_cast<manager::UiReply>(reply);
+        return static_cast<unsigned>(reply);
 #else
     Q_UNUSED(request);
+    Q_UNUSED(value);
 #endif
     return manager::Unavailable;
+}
+
+manager::UiReply requestManager(manager::UiRequest request)
+{
+    return static_cast<manager::UiReply>(sendRequest(request, 0));
+}
+
+unsigned readCycleShortcut() { return sendRequest(manager::ReadCycleShortcut, 0); }
+
+manager::UiReply setCycleShortcut(unsigned value)
+{
+    return static_cast<manager::UiReply>(sendRequest(manager::SetCycleShortcut, value));
 }
 
 std::optional<manager::MigrationReply> requestMigration(QChar action, const QString& token, quintptr sender)
@@ -90,6 +106,56 @@ ManagerSnapshot readManager(const QString& path)
     }
     state.ready = true;
     return state;
+}
+
+// One read per output on editor open. No loopback stream or periodic polling.
+QString playingOutput(const ManagerSnapshot& snapshot)
+{
+#ifdef Q_OS_WIN
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(enumerator.GetAddressOf())))) return {};
+    QString strongest;
+    float peak = 0;
+    for (const auto& endpoint : snapshot.devices)
+    {
+        if (!endpoint.key.startsWith("O:")) continue;
+        Microsoft::WRL::ComPtr<IMMDevice> device;
+        Microsoft::WRL::ComPtr<IAudioMeterInformation> meter;
+        float level{};
+        if (SUCCEEDED(enumerator->GetDevice(endpoint.key.mid(2).toStdWString().c_str(), device.GetAddressOf())) &&
+            SUCCEEDED(device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_INPROC_SERVER, nullptr,
+                reinterpret_cast<void**>(meter.GetAddressOf()))) && SUCCEEDED(meter->GetPeakValue(&level)) &&
+            level > 0 && (level > peak || (level == peak && endpoint.isDefault)))
+        {
+            strongest = endpoint.key;
+            peak = level;
+        }
+    }
+    return strongest;
+#else
+    Q_UNUSED(snapshot);
+    return {};
+#endif
+}
+
+// Called on the COM-initialized Qt GUI thread for preset cycling only.
+bool defaultOutputMatches(const QString& key)
+{
+#ifdef Q_OS_WIN
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+    Microsoft::WRL::ComPtr<IMMDevice> device;
+    LPWSTR id{};
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(enumerator.GetAddressOf()))) ||
+        FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, device.GetAddressOf())) ||
+        FAILED(device->GetId(&id))) return false;
+    const auto matches = key == "O:" + QString::fromWCharArray(id);
+    CoTaskMemFree(id);
+    return matches;
+#else
+    return false;
+#endif
 }
 
 QString availableEndpoint(const ManagerSnapshot& snapshot, const QString& id, bool enabled)

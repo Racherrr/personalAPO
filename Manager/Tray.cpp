@@ -1,4 +1,5 @@
 #include "Tray.h"
+#include "TrayMenu.h"
 #include "AudioStatus.h"
 #include <shellapi.h>
 #include <shlobj.h>
@@ -126,14 +127,6 @@ std::unordered_map<std::wstring, std::wstring> readAliases()
 }
 }
 
-struct Tray::MenuRows
-{
-    std::array<std::wstring, 7> labels;
-    bool dark{};
-    UINT dpi{96};
-    HFONT iconFont{};
-};
-
 bool Tray::addTrayIcon(HWND window)
 {
     auto icon = trayData(window);
@@ -156,55 +149,14 @@ void Tray::remove(HWND window)
 
 bool Tray::measureMenu(MEASUREITEMSTRUCT& item) const
 {
-    if (!visibleMenu_ || item.CtlType != ODT_MENU || item.itemData >= visibleMenu_->labels.size()) return false;
-    item.itemHeight = MulDiv(34, visibleMenu_->dpi, 96);
-    item.itemWidth = MulDiv(340, visibleMenu_->dpi, 96);
-    return true;
+    return visibleMenu_ && visibleMenu_->measure(item);
 }
 
 bool Tray::paintMenu(const DRAWITEMSTRUCT& item) const
 {
-    if (!visibleMenu_ || item.CtlType != ODT_MENU || item.itemData >= visibleMenu_->labels.size()) return false;
-    const auto& rows = *visibleMenu_;
-    const bool selected = (item.itemState & ODS_SELECTED) != 0;
-    const COLORREF surface = rows.dark ? RGB(49,51,56) : RGB(247,245,239);
-    const COLORREF hover = rows.dark ? RGB(70,77,81) : RGB(229,239,223);
-    const COLORREF ink = rows.dark ? RGB(219,222,225) : RGB(37,37,37);
-    const COLORREF accent = rows.dark ? RGB(166,212,184) : RGB(61,116,55);
-    const auto dc = item.hDC;
-    const auto saved = SaveDC(dc);
-    SetDCBrushColor(dc, selected ? hover : surface);
-    FillRect(dc, &item.rcItem, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-    RECT text = item.rcItem;
-    const int pad = MulDiv(12, rows.dpi, 96);
-    text.left += pad;
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, accent);
-    static constexpr const wchar_t* icons[]{L"\uE8A7", L"\uE767", L"\uE720", L"", L"\uE777", L"\uE713", L"\uE8BB"};
-    const auto originalFont = GetCurrentObject(dc, OBJ_FONT);
-    if (rows.iconFont) SelectObject(dc, rows.iconFont);
-    DrawTextW(dc, icons[item.itemData], -1, &text, DT_SINGLELINE | DT_VCENTER);
-    SelectObject(dc, originalFont);
-    text.left += pad * 2;
-    text.right -= pad;
-    const auto& label = rows.labels[item.itemData];
-    const auto suffix = label.rfind(L" · EQ ");
-    auto length = static_cast<int>(label.size());
-    if ((item.itemData == 1 || item.itemData == 2) && suffix != std::wstring::npos)
-    {
-        const auto state = label.substr(suffix + 3);
-        SIZE extent{};
-        GetTextExtentPoint32W(dc, state.c_str(), static_cast<int>(state.size()), &extent);
-        SetTextColor(dc, state == L"EQ 켜짐" ? accent : ink);
-        DrawTextW(dc, state.c_str(), -1, &text, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
-        text.right -= extent.cx + pad;
-        length = static_cast<int>(suffix);
-    }
-    SetTextColor(dc, ink);
-    DrawTextW(dc, label.c_str(), length, &text,
-        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_HIDEPREFIX);
-    RestoreDC(dc, saved);
-    return true;
+    if (!visibleMenu_ || item.CtlType != ODT_MENU) return false;
+    visibleMenu_->roundPopup(reinterpret_cast<HMENU>(item.hwndItem));
+    return visibleMenu_->paint(item);
 }
 
 TrayCommand Tray::show(HWND window, POINT& point, const AudioStatus& status, bool repairing)
@@ -212,18 +164,19 @@ TrayCommand Tray::show(HWND window, POINT& point, const AudioStatus& status, boo
     if (visibleMenu_) return TrayCommand::none;
     const HMENU menu = CreatePopupMenu();
     if (!menu) return TrayCommand::none;
-    AppendMenuW(menu, MF_STRING, static_cast<UINT>(TrayCommand::open), L"메인 설정창 열기");
+    AppendMenuW(menu, MF_STRING, static_cast<UINT>(TrayCommand::open), L"편집기 열기");
     const auto eq = configuredEq(status);
     const auto aliases = readAliases();
-    const auto appendDefault = [&](const wchar_t* label, const wchar_t* prefix, const manager::EndpointList& endpoints) {
-        std::wstring caption = label;
-        if (!endpoints.defaultId) caption += L" · 조회 실패";
-        else if (endpoints.defaultId->empty()) caption += L" · 미연결";
+    TrayMenu popup;
+    const auto appendDefault = [&](size_t index, const wchar_t* label, const wchar_t* prefix, const manager::EndpointList& endpoints) {
+        auto& row = popup.rows[index];
+        if (!endpoints.defaultId) row.label = L"조회 실패";
+        else if (endpoints.defaultId->empty()) row.label = L"미연결";
         else
         {
             const auto device = std::find_if(endpoints.active.begin(), endpoints.active.end(),
                 [&](const auto& entry) { return entry.id == *endpoints.defaultId; });
-            if (device == endpoints.active.end()) caption += L" · 장치 확인 대기";
+            if (device == endpoints.active.end()) row.label = L"장치 확인 대기";
             else
             {
                 std::wstring name = device->name.empty() ? L"이름 미확인" : device->name;
@@ -235,66 +188,85 @@ TrayCommand Tray::show(HWND window, POINT& point, const AudioStatus& status, boo
                     if (name.back() >= 0xD800 && name.back() <= 0xDBFF) name.pop_back();
                     name += L"…";
                 }
-                caption += L" · ";
                 for (const auto ch : name)
-                {
-                    if (ch == L'&') caption += L'&';
-                    caption += ch == L'\t' || ch == L'\n' || ch == L'\r' ? L' ' : ch;
-                }
+                    row.label += ch == L'\t' || ch == L'\n' || ch == L'\r' ? L' ' : ch;
                 std::string guid;
                 for (auto ch : device->guid)
                     guid += static_cast<char>(ch >= L'A' && ch <= L'F' ? ch + (L'a' - L'A') : ch);
-                caption += !eq || guid.empty() ? L" · EQ 미확인" :
-                    eq->count(guid) ? L" · EQ 켜짐" : L" · EQ 꺼짐";
+                row.eq = !eq || guid.empty() ? TrayMenu::Eq::unknown :
+                    eq->count(guid) ? TrayMenu::Eq::on : TrayMenu::Eq::off;
             }
         }
+        std::wstring caption = std::wstring(label) + L" · ";
+        for (const auto ch : row.label)
+        {
+            if (ch == L'&') caption += L'&';
+            caption += ch;
+        }
+        if (row.eq != TrayMenu::Eq::none)
+            caption += row.eq == TrayMenu::Eq::on ? L" · EQ 켜짐" :
+                row.eq == TrayMenu::Eq::off ? L" · EQ 꺼짐" : L" · EQ 미확인";
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, caption.c_str());
     };
-    appendDefault(L"출력", L"O:", status.outputs);
-    appendDefault(L"입력", L"I:", status.inputs);
+    appendDefault(1, L"기본 출력", L"O:", status.outputs);
+    appendDefault(2, L"기본 입력", L"I:", status.inputs);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (repairing ? MF_GRAYED : 0), static_cast<UINT>(TrayCommand::recovery), L"수동 복구");
     AppendMenuW(menu, MF_STRING, static_cast<UINT>(TrayCommand::settings), L"설정");
     AppendMenuW(menu, MF_STRING, static_cast<UINT>(TrayCommand::quit), L"종료");
     if (point.x == -1 && point.y == -1) GetCursorPos(&point);
-    MenuRows rows;
     UINT dpiX{}, dpiY{};
     if (SUCCEEDED(GetDpiForMonitor(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dpiX, &dpiY)))
-        rows.dpi = dpiX;
+        popup.dpi = dpiX;
     PWSTR local{};
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)))
     {
         std::ifstream pref(std::filesystem::path(local) / L"personalAPO" / L"tray-theme", std::ios::binary);
-        rows.dark = pref.get() == 'D';
+        popup.dark = pref.get() == 'D';
         CoTaskMemFree(local);
     }
+    HBRUSH menuBrush{};
     HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
     if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
         !(contrast.dwFlags & HCF_HIGHCONTRASTON))
     {
-        rows.iconFont = CreateFontW(-MulDiv(16, rows.dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH, L"Segoe MDL2 Assets");
-        for (UINT i = 0; i < rows.labels.size(); ++i)
+        menuBrush = CreateSolidBrush(popup.surface());
+        if (menuBrush)
         {
-            if (i == 3) continue;
-            wchar_t label[256]{};
-            GetMenuStringW(menu, i, label, ARRAYSIZE(label), MF_BYPOSITION);
-            rows.labels[i] = label;
+            MENUINFO appearance{sizeof(MENUINFO)};
+            appearance.fMask = MIM_BACKGROUND;
+            appearance.hbrBack = menuBrush;
+            SetMenuInfo(menu, &appearance);
+        }
+        popup.createFonts();
+        for (UINT i = 0; i < popup.rows.size(); ++i)
+        {
+            if (i != 1 && i != 2)
+            {
+                wchar_t label[64]{};
+                GetMenuStringW(menu, i, label, ARRAYSIZE(label), MF_BYPOSITION);
+                popup.rows[i].label = label;
+            }
             MENUITEMINFOW info{sizeof(MENUITEMINFOW)};
             info.fMask = MIIM_FTYPE | MIIM_DATA;
             info.fType = MFT_OWNERDRAW;
             info.dwItemData = i;
+            if (i == 3)
+            {
+                // Owner-draw the divider too; the native separator has a different palette.
+                info.fMask |= MIIM_STATE;
+                info.fState = MFS_DISABLED;
+            }
             SetMenuItemInfoW(menu, i, TRUE, &info);
         }
     }
-    visibleMenu_ = &rows;
+    visibleMenu_ = &popup;
     SetForegroundWindow(window);
     const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
         point.x, point.y, 0, window, nullptr);
     visibleMenu_ = nullptr;
     DestroyMenu(menu);
-    if (rows.iconFont) DeleteObject(rows.iconFont);
+    if (menuBrush) DeleteObject(menuBrush);
     if (!IsWindow(window)) return TrayCommand::none;
     PostMessageW(window, WM_NULL, 0, 0);
     return static_cast<TrayCommand>(command);

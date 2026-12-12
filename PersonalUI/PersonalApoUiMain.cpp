@@ -55,7 +55,7 @@ int main(int argc, char** argv)
         }
     }
 #endif
-    Window window(directory, directory + "/Manager/status-" + QString::number(session) + ".txt");
+    Window window(directory, directory + "/Manager/status-" + QString::number(session) + ".txt", request == "--cycle");
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!server.listen(instance)) return 1;

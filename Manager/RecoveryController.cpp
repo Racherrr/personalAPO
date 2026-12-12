@@ -1,5 +1,6 @@
 #include "ManagerProcess.h"
 #include "RecoveryAuthorization.h"
+#include "BootState.h"
 #include "IdentityProperties.h"
 #include "SlotRepair.h"
 #include "Reconstruction.h"
@@ -181,6 +182,9 @@ void Manager::offerApproval()
     if (migration_ || migrationPending() || !scheduled_ || !autoEnabled_ || closing_ || recoveryProcess_ || launching_) { scheduled_.reset(); return; }
     const Target target = *scheduled_;
     scheduled_.reset();
+    const bool allowed = startupOffer_.allows(target.id, GetTickCount64()) && !boot::configured();
+    startupOffer_.close();
+    if (!allowed) return;
     auto it = std::find(targets_.begin(), targets_.end(), target);
     if (it == targets_.end() || !it->canOfferApproval()) return;
     auto next = targets_;
@@ -330,11 +334,7 @@ void Manager::finishRepair()
         if (it != next.end() && it->transaction == L"offered")
         {
             it->transaction.clear();
-            if (settings_.save(next, autoEnabled_))
-            {
-                targets_ = std::move(next);
-                SetTimer(window_, RetryTimer, 31000, nullptr);
-            }
+            if (settings_.save(next, autoEnabled_)) targets_ = std::move(next);
         }
     }
     const wchar_t* message = L"복구 결과를 확인할 수 없습니다.";
@@ -370,7 +370,7 @@ void Manager::finishRepair()
 }
 
 std::wstring Manager::autoStatus(const manager::Target& target, manager::Decision decision,
-    std::uint64_t, bool emptySlots)
+    std::uint64_t now, bool emptySlots)
 {
     using namespace manager;
     if (!autoEnabled_ || target.intent != RegistrationIntent::registered)
@@ -384,7 +384,10 @@ std::wstring Manager::autoStatus(const manager::Target& target, manager::Decisio
         }
         return {};
     }
+    if (startupOffer_.collecting && decision.state == DryRunState::recheck && decision.faults == SlotMissing)
+        startupOffer_.initial.insert(target.id);
     if (decision.state != DryRunState::candidate) return {};
+    if (!startupOffer_.allows(target.id, now)) return L"다음 부팅까지 보류 · 수동 복구 가능";
     if (decision.faults != SlotMissing) return L"보류 · 설정 파일 문제";
     if (!knownMode(target.observedSlots, target.direction == Direction::input))
         return slotMode(target.observedSlots, target.direction == Direction::input) == SlotMode::captureSfxManual ?
@@ -406,9 +409,6 @@ std::wstring Manager::autoStatus(const manager::Target& target, manager::Decisio
         return L"수동 확인 필요 · 보호된 Helper 또는 관리자 등록 기록 불일치";
     if (!authorization::available(record))
     {
-        const auto seconds = authorization::utcSeconds();
-        if (record.attempts < 2 && seconds >= record.last && seconds - record.last < 30)
-            SetTimer(window_, RetryTimer, static_cast<UINT>((30 - (seconds - record.last)) * 1000), nullptr);
         return L"복구 보류 · 보호된 재시도 간격 또는 횟수 제한";
     }
     if (!scheduled_ && !launching_ && !recoveryProcess_)
@@ -443,7 +443,9 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
     }), assessments_.end());
 
     autoRecovery_.retain(targets_);
-    status_ += autoEnabled_ ? L"\n\n자동 복구: 승인 후 복구" : L"\n\n자동 복구: 사용 안 함";
+    const bool bootOnly = boot::configured();
+    status_ += bootOnly ? L"\n\n자동 복구: 부팅 시 1회 · 이후 수동 복구만 가능" :
+        autoEnabled_ ? L"\n\n자동 복구: 부팅 시 승인 후 복구" : L"\n\n자동 복구: 사용 안 함";
     if (autoRecovery_.stopped()) status_ += L"\n자동 복구 검증 중단 · 원상복구 실패";
     status_ += L"\nAPO 등록 의도 및 복구 판단";
     if (!settings_.loaded()) status_ += L"\n  적용 대상 설정을 읽을 수 없어 판단 및 편집 중지";
@@ -546,7 +548,7 @@ void Manager::updateRecovery(manager::AudioStatus& snapshot)
             }
             else if (ambiguous) status_ += L" · 수동 확인 필요: 교체 후보 또는 기존 매핑 충돌";
         }
-        const auto automation = !migrationInProgress && !assessment->migration && assessment->reconstruction == ReconstructionCase::none ?
+        const auto automation = !bootOnly && !migrationInProgress && !assessment->migration && assessment->reconstruction == ReconstructionCase::none ?
             autoStatus(target, decision, now, active && device->emptyFxSlots) : std::wstring{};
         if (!automation.empty())
         {

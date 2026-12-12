@@ -37,7 +37,12 @@ public:
         static const QHash<QByteArray, QString> labels{
             {"Import", QStringLiteral("불러오기")}, {"Export", QStringLiteral("저장")},
             {"Invert response", QStringLiteral("응답 반전")}, {"Normalize response", QStringLiteral("정규화")},
-            {"Reset response", QStringLiteral("초기화")}
+            {"Reset response", QStringLiteral("초기화")},
+            {"Preamplification:", QStringLiteral("프리앰프")}, {"Gain:", QStringLiteral("게인")},
+            {"Delay:", QStringLiteral("지연")}, {"Time", QStringLiteral("시간")}, {"Samples", QStringLiteral("샘플")},
+            {"Center frequency", QStringLiteral("중심 주파수")}, {"Corner frequency", QStringLiteral("차단 주파수")},
+            {"Slope", QStringLiteral("기울기")}, {"Bandwidth", QStringLiteral("대역폭")},
+            {"Q factor", QStringLiteral("Q 값")}, {"Fixed Q", QStringLiteral("고정 Q")}, {"Fixed S", QStringLiteral("고정 S")}
         };
         const QByteArray name(context);
         if (name == "QPlatformTheme" || name == "QDialogButtonBox" || name == "QMessageBox")

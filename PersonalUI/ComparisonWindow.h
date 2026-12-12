@@ -20,6 +20,7 @@ class QTabBar;
 class QTableWidget;
 class QSlider;
 class QPushButton;
+class QToolButton;
 class QVBoxLayout;
 class ResponsePlot;
 
@@ -47,7 +48,9 @@ public:
 
 protected:
     void closeEvent(QCloseEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
 #ifdef Q_OS_WIN
+    void changeEvent(QEvent*) override;
     bool nativeEvent(const QByteArray&, void*, qintptr*) override;
 #endif
 
@@ -83,12 +86,20 @@ private:
     void savePreset(bool saveAs);
     void renamePreset(const QString& id);
     void duplicatePreset(const QString& id);
-    void removePreset(const QString& id);
+    void removePreset(QString id);
+    void holdAudition();
+    QPushButton* resume_{};
+    bool held_{};
     void setPreamp(double gain, bool gesture);
     void configureAnalysis();
     void pollAnalysis();
     void selectFilter(int row);
     void editParameter(int row, int column, double value, bool gesture);
+    void updateStudioControls();
+#ifdef Q_OS_WIN
+    void toggleMaximize();
+    void updateMaximizeButton();
+#endif
     bool confirmDiscard(const ComparisonSlot& slot);
     bool persistOptions();
     void apply();
@@ -108,7 +119,10 @@ private:
     QLineEdit *preamp_{}, *search_{};
     QSlider* preampSlider_{};
     QWidget* caption_{};
+    QToolButton* maximize_{};
     QPushButton *commit_{}, *addFilterButton_{};
+    QToolButton *undoButton_{}, *redoButton_{}, *duplicateButton_{}, *removeFilterButton_{}, *detailFilterButton_{};
+    QLabel* rateBadge_{};
     QLabel* captureStatus_{};
     QLabel* auditionStatus_{};
     std::optional<AuditionEdit> requested_;

@@ -2,7 +2,9 @@
 #include "AudioStatus.h"
 #include "UiSnapshot.h"
 #include "UiMessage.h"
+#include "CycleShortcut.h"
 #include "AutoRecovery.h"
+#include "BootPolicy.h"
 #include "TargetSettings.h"
 #include "DeviceNotifications.h"
 #include "EditorProcess.h"
@@ -34,7 +36,7 @@ public:
     int run(HINSTANCE instance, HANDLE ready, bool showEditor);
 
 private:
-    bool start(HINSTANCE instance);
+    bool start(HINSTANCE instance, bool background);
     static constexpr UINT FirstRecoveryCommand = 10000;
     static constexpr UINT FirstTargetCommand = 100;
     static constexpr UINT_PTR RecoveryTimer = 2;
@@ -95,7 +97,6 @@ private:
     UINT taskbarCreated_{};
     manager::DeviceNotifications notifications_;
     std::map<std::wstring, DeviceIdentity> identities_;
-    static constexpr UINT_PTR RetryTimer = 4;
     RegistryWatcher registry_;
     bool refreshQueued_{}, registryDirty_{}, registryComplete_{true};
     manager::Tray tray_;
@@ -107,11 +108,17 @@ private:
     std::deque<std::wstring> log_;
     manager::TargetSettings settings_;
     bool autoEnabled_{};
+    boot::StartupOffer startupOffer_;
     manager::AutoRecovery autoRecovery_;
     std::vector<manager::Target> targets_;
     std::vector<TargetAssessment> assessments_;
     manager::AudioStatus latest_;
     bool closing_{};
+    CycleBinding cycle_;
+    F12Press f12_;
+    void dispatchCycle();
+    UiReply changeCycle(CycleShortcut next, bool persist = true);
+    unsigned pendingCycles_{};
     manager::EditorProcess editor_;
     manager::UiSnapshot uiSnapshot_;
 };

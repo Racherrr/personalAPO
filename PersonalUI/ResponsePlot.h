@@ -3,9 +3,10 @@
 #include <QJsonArray>
 #include <QWidget>
 #include <QPainterPath>
-#include <QPicture>
+#include <QPixmap>
 #include <QColor>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <functional>
 
 class ResponsePlot : public QWidget
@@ -57,7 +58,7 @@ private:
     ui::ResponseCalculator calculator_;
     std::vector<QPointF> selectedResponse_;
     QRectF plottedArea_;
-    QPicture comparisonLayer_;
+    QPixmap comparisonLayer_;
     QRectF comparisonArea_;
     double comparisonLayerRange_{};
     int plottedColumns_{};
@@ -72,7 +73,13 @@ private:
     QRectF dragAxes_;
     double range_{6}, pendingRange_{6}, comparisonGain_{}, comparisonPreamp_{};
     int spectrumRate_{}, responseRate_{48000};
+    // Smoothed display samples on a logarithmic frequency grid, not raw FFT bins.
     std::vector<float> spectrum_;
+    struct DisplayBand { double low, high; };
+    std::vector<DisplayBand> spectrumBands_;
+    std::vector<double> spectrumPower_, spectrumIntegral_;
+    size_t spectrumBinCount_{};
+    QElapsedTimer spectrumClock_;
     bool responseEnabled_{true};
     bool comparison_{}, difference_{}, clipping_{}, comparisonDirty_{};
     int selected_{-1};

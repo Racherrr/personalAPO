@@ -9,9 +9,18 @@
 
 namespace ui
 {
+// Only the non-interactive header surface is draggable.
+inline bool captionDragArea(QWidget* caption, const QPoint& at)
+{
+    if (!caption || !caption->rect().contains(at)) return false;
+    for (auto* child = caption->childAt(at); child && child != caption; child = child->parentWidget())
+        if (qobject_cast<QTabBar*>(child) || qobject_cast<QAbstractButton*>(child)) return false;
+    return true;
+}
+
 // Shared Windows non-client handling. The window retains its native resize styles.
 inline bool integratedCaptionEvent(QWidget& window, QWidget* caption, QWidget* maximize,
-    const MSG& event, qintptr* result)
+    const MSG& event, qintptr* result, bool clientDrag = false)
 {
     if (!caption) return false;
     if (event.message == WM_NCCALCSIZE && event.wParam)
@@ -58,10 +67,7 @@ inline bool integratedCaptionEvent(QWidget& window, QWidget* caption, QWidget* m
         return true;
     }
     const auto at = caption->mapFrom(&window, local);
-    if (!caption->rect().contains(at)) return true;
-    for (auto* child = caption->childAt(at); child && child != caption; child = child->parentWidget())
-        if (qobject_cast<QTabBar*>(child) || qobject_cast<QAbstractButton*>(child)) return true;
-    *result = HTCAPTION;
+    if (captionDragArea(caption, at) && !clientDrag) *result = HTCAPTION;
     return true;
 }
 }

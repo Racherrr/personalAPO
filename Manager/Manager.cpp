@@ -1,5 +1,7 @@
 #include "ManagerProcess.h"
+#include "AppLaunch.h"
 #include "RecoveryAuthorization.h"
+#include "BootState.h"
 #include <objbase.h>
 #include <shellapi.h>
 #include <cwchar>
@@ -11,10 +13,26 @@ namespace
 {
 constexpr auto WindowClass = manager::ManagerWindowClass;
 constexpr wchar_t MutexName[] = L"Local\\personalAPO.Manager.26D005DD-813D-4DEB-A7D8-11B8723E595E";
+constexpr wchar_t CycleKey[] = L"Software\\personalAPO";
 constexpr UINT_PTR AudioTimer = 1;
 constexpr UINT_PTR ShutdownTimer = 3;
 constexpr UINT MergeIntervalMs = 250;
 constexpr size_t LogLimit = 32;
+
+// F12 is reserved for debuggers. Observe it only while explicitly enabled,
+// without reserving it, suppressing input or installing a keyboard hook.
+bool watchF12(HWND window)
+{
+    RAWINPUTDEVICE keyboard{1, 6, static_cast<DWORD>(window ? RIDEV_INPUTSINK : RIDEV_REMOVE), window};
+    return RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard)) != FALSE;
+}
+
+unsigned f12Modifiers()
+{
+    const auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+    return (held(VK_SHIFT) ? MOD_SHIFT : 0) | (held(VK_CONTROL) ? MOD_CONTROL : 0) |
+        (held(VK_MENU) ? MOD_ALT : 0) | (held(VK_LWIN) || held(VK_RWIN) ? MOD_WIN : 0);
+}
 
 void migrateStartup()
 {
@@ -41,7 +59,7 @@ void migrateStartup()
 }
 }
 
-bool Manager::start(HINSTANCE instance)
+bool Manager::start(HINSTANCE instance, bool background)
 {
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     WNDCLASSW windowClass{};
@@ -61,15 +79,41 @@ bool Manager::start(HINSTANCE instance)
     }
     if (!settings_.load(targets_)) log(L"적용 대상 설정을 읽을 수 없어 편집을 중지했습니다.");
     autoEnabled_ = settings_.autoEnabled();
+    DWORD value{}, size = sizeof(value);
+    const auto result = RegGetValueW(HKEY_CURRENT_USER, CycleKey, L"CycleShortcut", RRF_RT_REG_DWORD,
+        nullptr, &value, &size);
+    if (result == ERROR_SUCCESS && CycleShortcut{value}.valid())
+        cycle_.shortcut = CycleShortcut{value};
+    else if (result == ERROR_FILE_NOT_FOUND)
+    {
+        size = sizeof(value);
+        if (RegGetValueW(HKEY_CURRENT_USER, CycleKey, L"CycleF13", RRF_RT_REG_DWORD,
+            nullptr, &value, &size) == ERROR_SUCCESS && value == 1)
+            cycle_.shortcut.value |= CycleShortcut::Enabled;
+    }
+    if (changeCycle(cycle_.shortcut, false) == CycleConflict)
+        log(L"프리셋 순환 단축키를 등록하지 못했습니다.");
     if (auto error = notifications_.start(window_); !error.empty()) log(std::move(error));
+    if (background && autoEnabled_ && GetTickCount64() < boot::WindowMs && !boot::configured())
+    {
+        HKEY marker{};
+        DWORD disposition{};
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\personalAPO\\BootApprovalChecked", 0, nullptr,
+            REG_OPTION_VOLATILE, KEY_QUERY_VALUE, nullptr, &marker, &disposition) == ERROR_SUCCESS)
+        {
+            RegCloseKey(marker);
+            if (disposition == REG_CREATED_NEW_KEY) startupOffer_.begin(GetTickCount64());
+        }
+    }
     refreshStatus(L"초기 상태 확인");
+    startupOffer_.collecting = false;
 
     return true;
 }
 
 int Manager::run(HINSTANCE instance, HANDLE ready, bool showEditor)
 {
-    if (!start(instance)) return 1;
+    if (!start(instance, !showEditor)) return 1;
     migrateStartup();
     SetEvent(ready);
     if (showEditor) openUi({});
@@ -104,6 +148,44 @@ LRESULT CALLBACK Manager::windowProc(HWND window, UINT message, WPARAM wParam, L
     return manager->handleMessage(message, wParam, lParam);
 }
 
+UiReply Manager::changeCycle(CycleShortcut next, bool persist)
+{
+    const auto previous = cycle_.shortcut.value;
+    const bool watching = cycle_.activeId && cycle_.shortcut.usesF12();
+    const auto reply = cycle_.change(next,
+        [this, watching](int id, CycleShortcut binding) {
+            if (binding.usesF12()) return watching || watchF12(window_);
+            return RegisterHotKey(window_, id, binding.modifiers() | MOD_NOREPEAT, binding.key()) != FALSE;
+        },
+        [this, next, watching](int id) {
+            // Release either the replaced binding or a candidate whose persistence failed.
+            if (watching && next.usesF12()) return; // Both bindings share the same subscription.
+            const bool raw = id == cycle_.activeId ? watching : next.usesF12();
+            if (raw) watchF12(nullptr);
+            else UnregisterHotKey(window_, id);
+        },
+        [persist](DWORD value) {
+            return !persist || RegSetKeyValueW(HKEY_CURRENT_USER, CycleKey, L"CycleShortcut",
+                REG_DWORD, &value, sizeof(value)) == ERROR_SUCCESS;
+        });
+    if (cycle_.shortcut.value != previous) pendingCycles_ = 0;
+    if (watching != (cycle_.activeId && cycle_.shortcut.usesF12())) f12_.down = false;
+    return reply;
+}
+
+void Manager::dispatchCycle()
+{
+    if (!editor_.editorWindow() && editor_.status() == WAIT_TIMEOUT)
+    {
+        if (pendingCycles_ < 16) ++pendingCycles_;
+    }
+    else
+    {
+        pendingCycles_ = 0;
+        openUi(L"--cycle");
+    }
+}
+
 LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (taskbarCreated_ && message == taskbarCreated_)
@@ -112,8 +194,22 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     }
     static const UINT uiMessage = RegisterWindowMessageW(manager::UiMessageName);
-    if (uiMessage && message == uiMessage && lParam == 0)
+    if (uiMessage && message == uiMessage)
     {
+        if (wParam == SetCycleShortcut)
+        {
+            if (closing_ || lParam <= 0 || lParam > 0x1ffff) return Unavailable;
+            return changeCycle(CycleShortcut{static_cast<unsigned>(lParam)});
+        }
+        if (lParam != 0) return Unavailable;
+        if (wParam == ReadCycleShortcut) return closing_ ? 0u : cycle_.shortcut.value;
+        if (wParam == ReadCycle || wParam == EnableCycle || wParam == DisableCycle)
+        {
+            if (closing_) return Unavailable;
+            if (wParam == ReadCycle) return cycle_.status();
+            const unsigned flag = wParam == EnableCycle ? CycleShortcut::Enabled : 0u;
+            return changeCycle(CycleShortcut{(cycle_.shortcut.value & ~CycleShortcut::Enabled) | flag});
+        }
         if (wParam == manager::OpenEditor)
         {
             if (!closing_) openUi({});
@@ -123,6 +219,11 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         {
             if (closing_)
                 if (const auto editor = editor_.editorWindow()) editor_.notifyEditor(window_, editor, L"--quit");
+            if (!closing_ && pendingCycles_)
+            {
+                const auto count = std::exchange(pendingCycles_, 0u);
+                for (unsigned i = 0; i < count; ++i) openUi(L"--cycle");
+            }
             return 1;
         }
         if (wParam == manager::EditorClosed && closing_)
@@ -135,10 +236,14 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
             refreshStatus(L"UI 상태 새로 고침");
             return manager::Refreshed;
         }
+        if (wParam == manager::ReadMode && boot::configured()) return manager::ModeBoot;
         if (!settings_.loaded()) return manager::Unavailable;
         if (wParam == manager::ApprovalMode || wParam == manager::DisableMode)
         {
             const bool enabled = wParam == manager::ApprovalMode;
+            if (enabled && boot::configured()) return manager::Unavailable;
+            startupOffer_.close();
+            scheduled_.reset();
             const auto directory = authorization::bin();
             if (enabled && (directory.empty() || !authorization::protectedObject(directory / L"PersonalApoRecovery.exe")))
                 return manager::Unavailable;
@@ -156,6 +261,24 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     }
     switch (message)
     {
+    case WM_INPUT:
+        if (!closing_ && cycle_.activeId && cycle_.shortcut.usesF12())
+        {
+            RAWINPUT input{};
+            UINT size = sizeof(input);
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &input, &size,
+                    sizeof(RAWINPUTHEADER)) != UINT(-1) && input.header.dwType == RIM_TYPEKEYBOARD &&
+                input.data.keyboard.VKey == VK_F12 &&
+                f12_.trigger((input.data.keyboard.Flags & RI_KEY_BREAK) != 0, f12Modifiers(), cycle_.shortcut))
+                dispatchCycle();
+        }
+        return DefWindowProcW(window_, message, wParam, lParam);
+    case WM_HOTKEY:
+        if (!closing_ && cycle_.activeId && !cycle_.shortcut.usesF12() && wParam == static_cast<WPARAM>(cycle_.activeId) &&
+            HIWORD(lParam) == cycle_.shortcut.key() &&
+            (static_cast<unsigned>(LOWORD(lParam)) & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN)) == cycle_.shortcut.modifiers())
+            dispatchCycle();
+        return 0;
     case ApprovalMessage:
         offerApproval();
         return 0;
@@ -206,11 +329,6 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
             migration_.reset();
             refreshStatus({});
         }
-        else if (wParam == RetryTimer)
-        {
-            KillTimer(window_, RetryTimer);
-            refreshStatus({});
-        }
         else if (wParam == RecoveryTimer)
         {
             KillTimer(window_, RecoveryTimer);
@@ -245,10 +363,11 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         closeApplication();
         return 0;
     case WM_DESTROY:
+        if (cycle_.activeId && cycle_.shortcut.usesF12()) watchF12(nullptr);
+        else if (cycle_.activeId) UnregisterHotKey(window_, cycle_.activeId);
         closeRecoveryHandles();
         KillTimer(window_, AudioTimer);
         KillTimer(window_, RecoveryTimer);
-        KillTimer(window_, RetryTimer);
         registry_.stop();
         notifications_.stop();
         editor_.reset();
@@ -404,6 +523,20 @@ using namespace manager;
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int)
 {
     const bool showEditor = std::wstring(arguments) != L"--background";
+    wchar_t module[32768]{};
+    const auto length = GetModuleFileNameW(nullptr, module, ARRAYSIZE(module));
+    if (!length || length >= ARRAYSIZE(module)) return 1;
+    if (const auto forwarded = launchPackage(module, !showEditor))
+    {
+        if (*forwarded == ERROR_SUCCESS) return 0;
+        if (showEditor)
+        {
+            const auto message = L"personalAPO-app 폴더에서 앱을 시작하지 못했습니다.\n"
+                L"배포 파일과 접근 권한을 확인하세요. (Windows 오류 " + std::to_wstring(*forwarded) + L")";
+            MessageBoxW(nullptr, message.c_str(), AppName, MB_OK | MB_ICONERROR);
+        }
+        return 1;
+    }
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, manager::ReadyEvent);
     if (!ready) return 1;
     HANDLE mutex = CreateMutexW(nullptr, FALSE, MutexName);

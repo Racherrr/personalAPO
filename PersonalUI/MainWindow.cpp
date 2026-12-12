@@ -8,7 +8,6 @@
 #include "Core/Settings/SettingsStore.h"
 #include "EditorLabels.h"
 #include "Theme.h"
-#include "Programs.h"
 #include "Core/Config/ConfigImport.h"
 #include "MigrationTransaction.h"
 #include <QApplication>
@@ -26,10 +25,9 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QWindow>
 #include <QScreen>
-#include <QStackedWidget>
-#include <QStatusBar>
-#include <QTabBar>
+#include <QDialog>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QComboBox>
@@ -44,9 +42,21 @@ using namespace Qt::StringLiterals;
 
 namespace ui
 {
-Window::Window(const QString& directory, const QString& snapshot)
+Window::Window(const QString& directory, const QString& snapshot, bool background)
     : documentPath_(directory + "/ui-drafts.json"), snapshotPath_(snapshot)
 {
+    cycleTimer_.setSingleShot(true);
+    connect(&cycleTimer_, &QTimer::timeout, this, [this] {
+        hideCycleNotice();
+        if (!workspace_ && !initializing_) QApplication::quit();
+    });
+    if (!background) initializeEditor();
+}
+
+void Window::initializeEditor()
+{
+    initializing_ = true;
+    const auto directory = QFileInfo(documentPath_).absolutePath();
     auto initial = readJson(documentPath_);
     writable_ = !ui::hasMigrationJournal(directory) &&
         (!QFile::exists(documentPath_) || (initial.isObject() && initial.object().value("version").toInt() == 1));
@@ -57,11 +67,11 @@ Window::Window(const QString& directory, const QString& snapshot)
     {
 #ifdef Q_OS_WIN
         manager::DevLifecycleLock operation;
-        if (!operation) auditionRecoveryError = u"다른 작업이 진행 중이라 이전 EQ 비교를 복원하지 못했습니다."_s;
+        if (!operation) auditionRecoveryError = u"다른 작업이 진행 중이라 이전 EQ 스튜디오를 복원하지 못했습니다."_s;
         else
 #endif
         if (writable_) auditionRecoveryError = AuditionJournal::recover(auditionRecord, installedConfigPath(), backupDirectory(), data_);
-        else auditionRecoveryError = u"초안 또는 장치 이전 기록을 확인할 수 없어 이전 EQ 비교 복원을 중단했습니다."_s;
+        else auditionRecoveryError = u"초안 또는 장치 이전 기록을 확인할 수 없어 이전 EQ 스튜디오 복원을 중단했습니다."_s;
         configurationRecoveryBlocked_ = AuditionJournal::exists(auditionRecord);
         writable_ &= !configurationRecoveryBlocked_;
     }
@@ -94,27 +104,35 @@ Window::Window(const QString& directory, const QString& snapshot)
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(0);
     auto* header = new QWidget;
-    header->setFixedHeight(40);
+    header->setFixedHeight(44);
     header->setObjectName("surface");
     auto* nav = new QHBoxLayout(header);
-    nav->setContentsMargins(14, 0, 0, 0);
-    nav->setSpacing(12);
-    nav->addWidget(heading("personalAPO"));
-    pages_ = new QStackedWidget;
-    auto* tabs = new QTabBar;
-    tabs->setAccessibleName(u"페이지 이동"_s);
-    tabs->setDrawBase(false);
-    tabs->setFocusPolicy(Qt::StrongFocus);
-    tabs->setExpanding(false);
-    for (const auto& title : {u"장치 설정"_s, u"프로그램 설정"_s, u"환경 설정"_s}) tabs->addTab(title);
-    nav->addWidget(tabs);
+    nav->setContentsMargins(16, 0, 0, 0);
+    auto* mark = new QLabel;
+    mark->setPixmap(QIcon(":/theme/app.png").pixmap(QSize(26, 26), devicePixelRatioF()));
+    nav->addWidget(mark);
+    nav->setSpacing(9);
+    auto* brand = new QLabel("personalAPO");
+    brand->setObjectName("brand");
+    nav->addWidget(brand);
     nav->addStretch();
+    settingsButton_ = new QToolButton;
+    settingsButton_->setObjectName("preferences");
+    settingsButton_->setIcon(glyph(Glyph::settings));
+    settingsButton_->setIconSize(glyphSize(Glyph::settings, settingsButton_->font()));
+    settingsButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    settingsButton_->setText(u"설정"_s);
+    settingsButton_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
+    settingsButton_->setToolTip(u"환경 설정 (Ctrl+,)"_s);
+    settingsButton_->setFocusPolicy(Qt::StrongFocus);
+    connect(settingsButton_, &QToolButton::clicked, this, &Window::openSettings);
+    nav->addWidget(settingsButton_);
 #ifdef Q_OS_WIN
     caption_ = header;
     const auto captionButton = [this](ui::Glyph icon, const QString& label, auto action) {
         auto* button = new QToolButton;
         button->setProperty("captionButton", true);
-        button->setFixedSize(44, 40);
+        button->setFixedSize(46, 44);
         button->setIcon(ui::glyph(icon));
         button->setIconSize(QSize(16, 16));
         button->setFocusPolicy(Qt::StrongFocus);
@@ -138,15 +156,8 @@ Window::Window(const QString& directory, const QString& snapshot)
     nav->addWidget(controls);
 #endif
     body->addWidget(header);
-    body->addWidget(pages_, 1);
-    connect(tabs, &QTabBar::currentChanged, pages_, &QStackedWidget::setCurrentIndex);
-    connect(pages_, &QStackedWidget::currentChanged, tabs, &QTabBar::setCurrentIndex);
-
     createDevicesPage();
-    programs_ = new ui::Programs(data_, [this] { save(); });
-    pages_->addWidget(programs_);
-    programs_->refresh();
-    createSettingsPage();
+    body->addWidget(workspace_, 1);
     qApp->installEventFilter(this);
     live_.backupIdle.setSingleShot(true);
     live_.backupIdle.setInterval(1000);
@@ -164,9 +175,7 @@ Window::Window(const QString& directory, const QString& snapshot)
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     updateMaximizeButton();
 #endif
-    statusBar()->setSizeGripEnabled(false);
     dark_ = data_.value("theme").toString() == "Dark";
-    theme_->setCurrentIndex(dark_ ? 1 : 0);
     applyEditorTheme();
     watcher_.addPath(QFileInfo(snapshotPath_).absolutePath());
     if (QFile::exists(snapshotPath_)) watcher_.addPath(snapshotPath_);
@@ -188,9 +197,10 @@ Window::Window(const QString& directory, const QString& snapshot)
             });
     });
     refreshDevices();
-    rebuildPresets();
-    if (!auditionRecoveryError.isEmpty()) QMessageBox::warning(this, u"EQ 비교 복원"_s, auditionRecoveryError);
+    rebuildDevicePresets();
+    if (!auditionRecoveryError.isEmpty()) QMessageBox::warning(this, u"EQ 스튜디오 복원"_s, auditionRecoveryError);
     else if (!writable_ && !ui::hasMigrationJournal(directory)) QMessageBox::warning(this, "personalAPO", u"초안 저장 파일을 읽을 수 없어 덮어쓰기를 차단했습니다."_s);
+    initializing_ = false;
 }
 
 void Window::onManagerChanged()
@@ -201,7 +211,9 @@ void Window::onManagerChanged()
 
 void Window::closeForExit()
 {
+    if (!workspace_) { QApplication::quit(); return; }
     live_.closeAfterApply = true;
+    if (settingsDialog_ && QApplication::activeModalWidget() == settingsDialog_) settingsDialog_->reject();
     if (!QApplication::activeModalWidget()) close();
 }
 
@@ -236,7 +248,7 @@ void Window::changeEvent(QEvent* event)
 bool Window::nativeEvent(const QByteArray& eventType, void* message, qintptr* result)
 {
     const auto* event = static_cast<const MSG*>(message);
-    if (integratedCaptionEvent(*this, caption_, maximize_, *event, result)) return true;
+    if (integratedCaptionEvent(*this, caption_, maximize_, *event, result, true)) return true;
     if (caption_ && event->message == WM_NCLBUTTONDOWN && event->wParam == HTMAXBUTTON)
     {
         // Leave non-client hover to Windows for Snap Layouts.
@@ -280,11 +292,16 @@ bool Window::managerRequestedExit() const { return managerRequestedExit_; }
 
 void Window::activate(const QString& request)
 {
-    if (QApplication::activeModalWidget()) return;
-    if (request == "--settings") pages_->setCurrentIndex(2);
-    else if (request.startsWith("O:") || request.startsWith("I:"))
+    if (initializing_) return;
+    if (request == "--cycle") { cyclePreset(); return; }
+    if (auto* modal = QApplication::activeModalWidget())
     {
-        pages_->setCurrentIndex(0);
+        if (modal == settingsDialog_) { modal->raise(); modal->activateWindow(); }
+        return;
+    }
+    if (!workspace_) initializeEditor();
+    if (request.startsWith("O:") || request.startsWith("I:"))
+    {
         preferred_ = request;
         refreshDevices();
     }
@@ -294,13 +311,45 @@ void Window::activate(const QString& request)
     activateWindow();
     if (ui::hasMigrationJournal(QFileInfo(documentPath_).absolutePath()) && !restoreMigration()) return;
     if (request == "--migration") migrateEndpoint();
+    else if (request == "--settings") openSettings();
 }
 
 bool Window::eventFilter(QObject* watched, QEvent* event)
 {
     const auto* widget = qobject_cast<QWidget*>(watched);
     if (!widget || widget->window() != this) return QMainWindow::eventFilter(watched, event);
-    if (event->type() == QEvent::KeyPress && pages_ && pages_->currentIndex() == 0 &&
+#ifdef Q_OS_WIN
+    // Use the Qt client-side press to start a native system move. This does not
+    // depend on a preceding non-client mouse sequence from the owned studio.
+    if (caption_ && (widget == caption_ || caption_->isAncestorOf(widget)) &&
+        (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick))
+    {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        const auto at = caption_->mapFromGlobal(mouse->globalPosition().toPoint());
+        if (captionDragArea(caption_, at))
+        {
+            if (mouse->button() == Qt::LeftButton)
+            {
+                if (event->type() == QEvent::MouseButtonDblClick) toggleMaximize();
+                else if (windowHandle() && !windowHandle()->startSystemMove())
+                {
+                    ReleaseCapture();
+                    SendMessageW(reinterpret_cast<HWND>(winId()), WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
+                }
+                return true;
+            }
+            if (mouse->button() == Qt::RightButton && event->type() == QEvent::MouseButtonPress)
+            {
+                POINT screenPoint{};
+                GetCursorPos(&screenPoint);
+                SendMessageW(reinterpret_cast<HWND>(winId()), WM_SYSCOMMAND, SC_MOUSEMENU,
+                    MAKELPARAM(screenPoint.x, screenPoint.y));
+                return true;
+            }
+        }
+    }
+#endif
+    if (event->type() == QEvent::KeyPress && !comparisonOwnsConfig_ && workspace_ &&
         !key_.isEmpty() && !QApplication::activeModalWidget())
     {
         const auto* key = static_cast<QKeyEvent*>(event);
@@ -319,7 +368,7 @@ bool Window::eventFilter(QObject* watched, QEvent* event)
             if (control && key->key() == Qt::Key_V)
             {
                 const auto* clipboard = QApplication::clipboard()->mimeData();
-                if (clipboard && clipboard->hasFormat("application/x-personalapo-node"))
+                if (clipboard && (clipboard->hasFormat("application/x-personalapo-node") || clipboard->hasText()))
                 {
                     pasteNode();
                     return true;
@@ -334,6 +383,7 @@ bool Window::eventFilter(QObject* watched, QEvent* event)
 
 void Window::closeEvent(QCloseEvent* event)
 {
+    if (!workspace_) { event->accept(); return; }
     if (!live_.closeAfterApply && data_.value("confirmClose").toBool() &&
         QMessageBox::question(this, "personalAPO", u"편집 창을 닫을까요? Manager는 계속 실행됩니다."_s) != QMessageBox::Yes)
         event->ignore();

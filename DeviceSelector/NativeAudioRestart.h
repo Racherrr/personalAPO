@@ -14,7 +14,7 @@ using ServiceHandle = std::unique_ptr<std::remove_pointer_t<SC_HANDLE>, decltype
 class ServiceControl
 {
 public:
-    ServiceControl() : manager_(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT), CloseServiceHandle)
+    explicit ServiceControl(bool (*allowStop)() = nullptr) : allowStop_(allowStop), manager_(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT), CloseServiceHandle)
     {
         if (!manager_) fail(L"SCM", L"OpenSCManager", GetLastError());
     }
@@ -51,7 +51,9 @@ public:
     {
         checkDeadline(name);
         SERVICE_STATUS status{};
-        if (!ControlService(handle(name), SERVICE_CONTROL_STOP, &status))
+        const auto service = handle(name);
+        if (allowStop_ && !allowStop_()) throw std::wstring(L"Boot recovery window closed.");
+        if (!ControlService(service, SERVICE_CONTROL_STOP, &status))
             fail(name, L"ControlService(STOP)", GetLastError());
     }
 
@@ -119,17 +121,18 @@ private:
         }
     }
 
+    bool (*allowStop_)();
     ServiceHandle manager_;
     std::map<std::wstring, ServiceHandle> handles_;
     ULONGLONG deadline_{};
 };
 }
 
-inline RestartResult restartRegisteredAudio()
+inline RestartResult restartRegisteredAudio(bool (*allowStop)() = nullptr)
 {
     try
     {
-        detail::ServiceControl control;
+        detail::ServiceControl control(allowStop);
         return restartAudio(control);
     }
     catch (const std::wstring& error) { return {error, {}}; }

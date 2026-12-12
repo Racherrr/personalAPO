@@ -22,6 +22,14 @@ inline QString parameterText(double value)
     return QLocale::c().toString(value, 'g', QLocale::FloatingPointShortest);
 }
 
+// Display formatting is deliberately separate from the lossless APO serialization.
+inline QString parameterDisplayText(double value, int decimals)
+{
+    const auto text = QLocale::c().toString(value, 'f', decimals);
+    // Avoid a negative zero label while retaining the underlying exact value.
+    return text.startsWith(u'-') && text.toDouble() == 0. ? text.mid(1) : text;
+}
+
 class ParameterDial final : public QDial
 {
 public:
@@ -29,7 +37,7 @@ public:
     {
         setProperty("comparisonWheel", true);
         setRange(0, 1000);
-        setFixedSize(32, 32);
+        setFixedSize(34, 34);
     }
     std::function<void(int, bool)> delta;
     std::function<void()> reset, finished, selected;
@@ -96,13 +104,15 @@ public:
     ComparisonParameter()
     {
         auto* layout = new QHBoxLayout(this);
-        layout->setContentsMargins(1, 0, 1, 0);
-        layout->setSpacing(3);
+        layout->setContentsMargins(2, 0, 2, 0);
+        layout->setSpacing(5);
         layout->addWidget(&dial_);
         layout->addWidget(&value_, 1);
-        value_.setMinimumWidth(33);
-        value_.setMaximumWidth(72);
-        value_.setStyleSheet(QStringLiteral("QLineEdit { padding: 2px 4px; }"));
+        value_.installEventFilter(this);
+        value_.setMinimumWidth(44);
+        value_.setMaximumWidth(100);
+        value_.setAlignment(Qt::AlignCenter);
+        value_.setStyleSheet(QStringLiteral("QLineEdit { padding: 3px 6px; border-radius: 6px; min-height: 20px; }"));
         dial_.delta = [this](int steps, bool gesture) {
             const auto increment = static_cast<double>(steps) / 1000.;
             const auto candidate = logarithmic_ ? exact_ * std::pow(maximum_ / minimum_, increment) :
@@ -116,11 +126,12 @@ public:
             const auto next = value_.text().trimmed().toDouble(&ok);
             value_.setModified(false);
             if (ok && std::isfinite(next) && changed) changed(next, false);
-            else value_.setText(parameterText(exact_));
+            else value_.setText(parameterDisplayText(exact_, decimals_));
         });
     }
-    void configure(const QString& label, double value, double minimum, double maximum, bool logarithmic, double reset)
+    void configure(const QString& label, double value, double minimum, double maximum, bool logarithmic, double reset, int decimals)
     {
+        decimals_ = decimals;
         exact_ = value;
         minimum_ = minimum;
         maximum_ = maximum;
@@ -133,14 +144,23 @@ public:
         const double position = logarithmic ? std::log(bounded / minimum) / std::log(maximum / minimum) :
             (bounded - minimum) / (maximum - minimum);
         dial_.setValue(qRound(1000 * position));
-        if (!value_.hasFocus() || !value_.isModified()) value_.setText(parameterText(value));
+        value_.setToolTip(parameterText(value));
+        if (!value_.hasFocus() || !value_.isModified()) value_.setText(parameterDisplayText(value, decimals_));
     }
     std::function<void(double, bool)> changed;
     ParameterDial dial_;
+    std::function<void()> selected;
 private:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == &value_ && (event->type() == QEvent::FocusIn ||
+            event->type() == QEvent::MouseButtonPress) && selected) selected();
+        return QWidget::eventFilter(watched, event);
+    }
     QLineEdit value_;
     double exact_{}, minimum_{}, maximum_{}, default_{};
     bool logarithmic_{};
+    int decimals_{3};
 };
 
 class OutputMeterWidget final : public QWidget
@@ -161,16 +181,22 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter paint(this);
+        paint.setRenderHint(QPainter::Antialiasing);
         const int count = reading_.active ? reading_.meterChannels : 1;
-        const int w = std::max(1, (width() - 5) / std::max(1, count));
+        const int w = std::max(4, (width() - 6) / std::max(1, count));
         for (int i = 0; i < count; ++i)
         {
-            const QRect track(2 + i * (w + 1), 0, w - 1, std::max(1, height() - 22));
-            paint.fillRect(track, palette().brush(QPalette::Mid));
+            const QRect track(2 + i * (w + 2), 0, w - 1, std::max(1, height() - 22));
+            paint.setPen(Qt::NoPen);
+            paint.setBrush(palette().color(QPalette::Mid));
+            paint.drawRoundedRect(track, 3, 3);
             const double db = reading_.active ? 20 * std::log10(std::max(1e-5f, reading_.peaks[i])) : -100;
             const int fill = qRound(std::clamp((db + 60) / 60, 0., 1.) * track.height());
-            paint.fillRect(QRect(track.left(), track.bottom() - fill, track.width(), fill),
-                db >= -1 ? QColor("#ce522b") : palette().color(QPalette::Accent));
+            if (fill > 0)
+            {
+                paint.setBrush(db >= -1 ? QColor("#e05252") : palette().color(QPalette::Accent));
+                paint.drawRoundedRect(QRect(track.left(), track.bottom() - fill, track.width(), fill), 2, 2);
+            }
             paint.setPen(palette().color(QPalette::Text));
             if (reading_.active && reading_.peakHold[i] > .001f)
             {
@@ -181,7 +207,11 @@ protected:
             if (count == 2)
                 paint.drawText(QRect(track.left(), track.bottom() + 3, w, 17), Qt::AlignCenter, i ? "R" : "L");
         }
-        if (!reading_.active) paint.drawText(rect().adjusted(0, 0, 0, -2), Qt::AlignBottom | Qt::AlignHCenter, QStringLiteral("—"));
+        if (!reading_.active)
+        {
+            paint.setPen(palette().color(QPalette::Disabled, QPalette::Text));
+            paint.drawText(rect().adjusted(0, 0, 0, -2), Qt::AlignBottom | Qt::AlignHCenter, QStringLiteral("—"));
+        }
     }
 private:
     OutputMeasurement reading_;

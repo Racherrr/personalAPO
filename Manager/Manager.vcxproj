@@ -60,13 +60,16 @@
     <ClInclude Include="DeviceNotifications.h" />
     <ClInclude Include="EditorProcess.h" />
     <ClInclude Include="Tray.h" />
+    <ClInclude Include="TrayMenu.h" />
     <ClInclude Include="ManagerProcess.h" />
+    <ClInclude Include="AppLaunch.h" />
     <ClCompile Include="UiSnapshot.cpp" />
     <ClCompile Include="Recovery.cpp" />
     <ClCompile Include="TargetSettings.cpp" />
     <ClInclude Include="AudioStatus.h" />
     <ClInclude Include="UiSnapshot.h" />
     <ClInclude Include="UiMessage.h" />
+    <ClInclude Include="CycleShortcut.h" />
     <ClInclude Include="AutoRecovery.h" />
     <ClInclude Include="DeviceState.h" />
     <ClInclude Include="Recovery.h" />

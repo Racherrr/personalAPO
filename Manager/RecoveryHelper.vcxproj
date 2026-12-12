@@ -36,7 +36,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
-      <AdditionalDependencies>Bcrypt.lib;Cfgmgr32.lib;Setupapi.lib;Advapi32.lib;KtmW32.lib;Ole32.lib;Shell32.lib;User32.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Wtsapi32.lib;Bcrypt.lib;Cfgmgr32.lib;Setupapi.lib;Advapi32.lib;KtmW32.lib;Ole32.lib;Shell32.lib;User32.lib;Uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -45,6 +45,13 @@
     <ClCompile Include="IdentityProperties.cpp" />
     <ClCompile Include="AudioStatus.cpp" />
     <ClCompile Include="RecoveryHelper.cpp" />
+    <ClCompile Include="BootRecovery.cpp" />
+    <ClInclude Include="RegistryRepair.h" />
+    <ClInclude Include="BootRecovery.h" />
+    <ClInclude Include="BootPolicy.h" />
+    <ClInclude Include="BootFx.h" />
+    <ClInclude Include="BootEnrollment.h" />
+    <ClInclude Include="BootBenchmark.h" />
     <ClCompile Include="TargetSettings.cpp" />
     <ClInclude Include="AudioStatus.h" />
     <ClInclude Include="DeviceState.h" />

@@ -7,6 +7,12 @@
 #include "Core/Settings/SettingsStore.h"
 #include <QMessageBox>
 #include <QFileInfo>
+#include <QApplication>
+#include <QToolButton>
+#include <QTimer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -24,7 +30,7 @@ void Window::openComparison()
     if (key_.isEmpty()) return;
     if (!writable_ || configurationReserved() || live_.applyInFlight || !live_.pendingApplies.isEmpty())
     {
-        QMessageBox::information(this, u"EQ 비교"_s, u"이전 설정 적용이나 복원 결과를 먼저 확인하세요."_s);
+        QMessageBox::information(this, u"EQ 스튜디오"_s, u"이전 설정 적용이나 복원 결과를 먼저 확인하세요."_s);
         return;
     }
     finishComment();
@@ -44,7 +50,7 @@ void Window::openComparison()
     QString unavailable = reason;
     if (unavailable.isEmpty() && !baseline.isEmpty() &&
         (baseline.value("path").toString() != path || expected.isEmpty()))
-        unavailable = u"비교를 시작할 설정 경로와 저장 해시를 확인할 수 없습니다."_s;
+        unavailable = u"EQ 스튜디오를 시작할 설정 경로와 저장 해시를 확인할 수 없습니다."_s;
     std::shared_ptr<AuditionController> controller;
     if (unavailable.isEmpty())
     {
@@ -58,7 +64,9 @@ void Window::openComparison()
         {
             comparisonEndpoint_ = device;
             comparisonGuid_ = guid;
-            centralWidget()->setEnabled(false);
+            // Lock editing, not the integrated title bar or native window controls.
+            workspace_->setEnabled(false);
+            settingsButton_->setEnabled(false);
         }
     }
 
@@ -80,7 +88,7 @@ void Window::openComparison()
         all[name] = output.preset;
         if (storePresets(all)) return QString{};
         data_["presets"] = previous;
-        rebuildPresets();
+        rebuildDevicePresets();
         return u"프리셋 목록을 저장하지 못했습니다. 저장된 TXT를 확인하세요."_s;
     };
     actions.saveSettings = [this](const QJsonObject& preferences) {
@@ -100,7 +108,8 @@ void Window::openComparison()
         comparisonEndpoint_.clear();
         comparisonGuid_.clear();
         configurationRecoveryBlocked_ = !result.isEmpty() || AuditionJournal::exists(record);
-        centralWidget()->setEnabled(true);
+        workspace_->setEnabled(true);
+        settingsButton_->setEnabled(true);
         updateLiveControls();
         return result;
     };
@@ -109,7 +118,7 @@ void Window::openComparison()
         if (!controller || !unavailable.isEmpty()) return unavailable;
         if (!writable_ || !comparisonOwnsConfig_ || key_ != device || draft() != expectedDraft ||
             data_.value("liveConfig").toObject() != pinnedLive || readJson(documentPath_).object() != data_)
-            return u"일반 편집기 또는 적용 상태가 바뀌었습니다. 비교 창을 다시 열어 주세요."_s;
+            return u"일반 편집기 또는 적용 상태가 바뀌었습니다. EQ 스튜디오를 다시 열어 주세요."_s;
 
         const auto commit = controller->stageCommit(nodes);
         if (!commit.write.error.isEmpty()) return commit.write.error;
@@ -130,7 +139,7 @@ void Window::openComparison()
             const auto restored = controller->close(readJson(documentPath_).object());
             configurationRecoveryBlocked_ = !restored.isEmpty() || AuditionJournal::exists(record);
             updateLiveControls();
-            return restored.isEmpty() ? error + u" 이전 설정을 복원했습니다. 비교 창을 다시 열어 주세요."_s : error + ' ' + restored;
+            return restored.isEmpty() ? error + u" 이전 설정을 복원했습니다. EQ 스튜디오를 다시 열어 주세요."_s : error + ' ' + restored;
         }
         const auto cleanup = controller->confirmCommit();
         if (!cleanup.isEmpty())
@@ -155,6 +164,23 @@ void Window::openComparison()
         controller->finished = [view](const QString& error) { if (view) view->auditionFinished(error); };
     }
     else comparison_->auditionFinished(unavailable);
+    connect(comparison_, &QObject::destroyed, this, [this] {
+        // Wait until the owned window and its modal confirmation are gone.
+        QTimer::singleShot(0, this, [this] {
+            if (!comparison_ && isVisible() && !isMinimized() && !managerRequestedExit_ &&
+                !live_.closeAfterApply && !QApplication::activeModalWidget())
+            {
+                // Do not leave a stale native mouse capture or a disabled owner after a modal close.
+#ifdef Q_OS_WIN
+                const auto owner = reinterpret_cast<HWND>(winId());
+                if (isEnabled() && !IsWindowEnabled(owner)) EnableWindow(owner, TRUE);
+                if (GetCapture() == owner) ReleaseCapture();
+#endif
+                raise();
+                activateWindow();
+            }
+        });
+    });
     comparison_->setDark(dark_);
     comparison_->showAtInitialGeometry();
 }

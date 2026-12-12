@@ -1,6 +1,8 @@
 #include "../PersonalUI/InlineEditor.h"
 #include "../PersonalUI/ResponsePlot.h"
 #include <QApplication>
+#include <QElapsedTimer>
+#include <cstdio>
 #include <QBoxLayout>
 #include <QGraphicsView>
 #include <QJsonArray>
@@ -111,6 +113,57 @@ int main(int argc, char** argv)
     const auto overlay = comparison.grab().toImage();
     require(overlay.pixelColor(220, 90) == base.pixelColor(220, 90));
     require(overlay.pixelColor(220, 140) == base.pixelColor(220, 140));
+
+    // A spectrum is an independent visual layer, and clearing it restores the graph.
+    std::vector<float> bins(4097, -120.f);
+    for (size_t i = 40; i < 400; ++i) bins[i] = -24.f;
+    comparison.setSpectrum(48000, bins);
+    const auto spectrum = comparison.grab().toImage();
+    require(spectrum != overlay);
+    comparison.setSpectrum(48000, std::vector<float>(4097, -120.f));
+    require(comparison.grab().toImage() != overlay); // gradual release
+    comparison.setSpectrum(0, {});
+    require(comparison.grab().toImage() == overlay);
+
+    // A new sample rate or FFT size must reset the display smoothing and frequency grid.
+    comparison.setSpectrum(32000, std::vector<float>(1025, -40.f));
+    require(comparison.grab().toImage() != spectrum);
+    comparison.setSpectrum(48000, bins);
+    require(comparison.grab().toImage() == spectrum);
+    if (qEnvironmentVariableIsSet("PERSONALAPO_BENCH_UI"))
+    {
+        require(spectrum.save("spectrum.png"));
+        ResponsePlot frame({}, nullptr);
+        frame.resize(1000, 420);
+        auto a = upper, b = lower;
+        a.points.clear();
+        b.points.clear();
+        for (int i = 0; i <= 1800; ++i)
+        {
+            const double x = 20 * std::pow(1000., i / 1800.);
+            a.points.emplace_back(x, 6 * std::sin(i * .018));
+            b.points.emplace_back(x, 3 * std::cos(i * .01));
+        }
+        for (bool regions : {false, true})
+        {
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 30; ++i)
+            {
+                a.points[450].ry() += .001;
+                frame.setComparison({a, b}, 0, 0, regions, regions);
+                require(!frame.grab().isNull());
+            }
+            std::printf("Two curves regions=%d 30 frames %lld us\n", int(regions), timer.nsecsElapsed() / 1000);
+        }
+        for (int batch = 0; batch < 5; ++batch)
+        {
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 2000; ++i) comparison.setSpectrum(48000, bins);
+            std::printf("setSpectrum 2000 frames %lld us\n", timer.nsecsElapsed() / 1000);
+        }
+    }
 
     ui::ResponseCalculator response;
     const QJsonObject active{{"type", BiQuad::PEAKING}, {"hz", 1000}, {"gain", 7}, {"q", 12}};

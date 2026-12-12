@@ -20,6 +20,8 @@
 #include <QDial>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QMessageBox>
+#include <QDialog>
 #include <cmath>
 
 #ifdef Q_OS_WIN
@@ -64,24 +66,67 @@ public:
         const qreal fraction = sliderPositionFromValue(dial->minimum, dial->maximum,
             dial->sliderPosition, 1000, false) / 1000.0;
         const auto& palette = dial->palette;
-        const auto accent = palette.color(dial->state.testFlag(State_Enabled) ? QPalette::Accent : QPalette::Mid);
+        const bool enabled = dial->state.testFlag(State_Enabled);
+        const bool hovered = dial->state.testFlag(State_MouseOver) ||
+            (widget && widget->property("keyboardFocus").toBool());
+        const auto accent = palette.color(enabled ? QPalette::Accent : QPalette::Mid);
         const QRectF track(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius);
         const auto angle = (225.0 - 270.0 * fraction) * 0.017453292519943295;
         const QPointF tick(std::cos(angle), -std::sin(angle));
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(dial->state.testFlag(State_MouseOver) ||
-            (widget && widget->property("keyboardFocus").toBool()) ? palette.highlight() : palette.alternateBase());
-        painter->drawEllipse(center, qMax(0.0, radius - 4), qMax(0.0, radius - 4));
-        painter->setPen(QPen(palette.mid(), 2.5, Qt::SolidLine, Qt::RoundCap));
+        // Outer arc track
+        auto trackColor = palette.color(QPalette::Mid);
+        trackColor.setAlpha(enabled ? 140 : 70);
+        painter->setPen(QPen(trackColor, 2.5, Qt::SolidLine, Qt::RoundCap));
         painter->drawArc(track, 225 * 16, -270 * 16);
-        painter->setPen(QPen(accent, 2.5, Qt::SolidLine, Qt::RoundCap));
-        painter->drawArc(track, 225 * 16, qRound(-270 * 16 * fraction));
-        painter->drawLine(center + tick * (radius * 0.42), center + tick * (radius - 5));
+        // Active value arc
+        if (fraction > 0.002)
+        {
+            painter->setPen(QPen(accent, 2.75, Qt::SolidLine, Qt::RoundCap));
+            painter->drawArc(track, 225 * 16, qRound(-270 * 16 * fraction));
+        }
+        // Inner knob cap
+        const qreal capRadius = qMax(0.0, radius - 4.2);
+        painter->setPen(QPen(hovered ? accent : palette.color(QPalette::Mid), 1.0));
+        painter->setBrush(hovered ? palette.color(QPalette::Highlight) : palette.color(QPalette::Button));
+        painter->drawEllipse(center, capRadius, capRadius);
+        // Indicator line
+        painter->setPen(QPen(enabled ? (hovered ? accent : palette.color(QPalette::Text)) : palette.color(QPalette::Disabled, QPalette::Text),
+            1.9, Qt::SolidLine, Qt::RoundCap));
+        painter->drawLine(center + tick * (capRadius * 0.35), center + tick * (capRadius - 1.5));
         painter->restore();
     }
 };
+
+// Apply the app palette even when Windows uses the opposite theme.
+bool updateCaption(QWidget& window, const QPalette& colors)
+{
+#ifdef Q_OS_WIN
+    if (QGuiApplication::platformName() != "windows") return true;
+    HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
+    const bool highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const auto hwnd = reinterpret_cast<HWND>(window.winId());
+    const DWM_WINDOW_CORNER_PREFERENCE corner = highContrast ? DWMWCP_DEFAULT : DWMWCP_ROUND;
+    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+    const BOOL immersive = !highContrast && colors.color(QPalette::Window).lightness() < 128;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &immersive, sizeof(immersive));
+    // Windows 11 supports explicit frame colors. Older systems keep their native fallback.
+    const auto color = [&](QPalette::ColorRole role) -> COLORREF {
+        const auto c = colors.color(role);
+        return highContrast ? DWMWA_COLOR_DEFAULT : RGB(c.red(), c.green(), c.blue());
+    };
+    const COLORREF caption = color(QPalette::AlternateBase), text = color(QPalette::WindowText);
+    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+    DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text, sizeof(text));
+    return !highContrast;
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(colors);
+    return true;
+#endif
+}
 
 class KeyboardFocus final : public QObject
 {
@@ -89,7 +134,8 @@ public:
     using QObject::QObject;
     bool eventFilter(QObject* watched, QEvent* event) override
     {
-        if (auto* dial = qobject_cast<QDial*>(watched))
+        // Studio dials own drag, wheel and gesture history. Do not consume their mouse events.
+        if (auto* dial = qobject_cast<QDial*>(watched); dial && !dial->property("comparisonWheel").toBool())
         {
             const auto type = event->type();
             if (type == QEvent::UngrabMouse && dial == dragged_)
@@ -123,6 +169,42 @@ public:
                     dial->setSliderDown(false);
                 }
                 return true;
+            }
+        }
+        if (event->type() == QEvent::Show)
+        {
+            auto* dialog = qobject_cast<QDialog*>(watched);
+            if (dialog && dialog->isWindow() && !updateCaption(*dialog, QApplication::palette())) return false;
+            if (auto* box = qobject_cast<QMessageBox*>(watched))
+            {
+                const auto colors = box->palette();
+                const auto kind = box->icon();
+                if (kind != QMessageBox::NoIcon && !box->property("personalApoMessageIcon").toBool())
+                {
+                    box->setProperty("personalApoMessageIcon", true);
+                    const auto dpr = box->devicePixelRatioF();
+                    QPixmap icon(qRound(36 * dpr), qRound(36 * dpr));
+                    icon.setDevicePixelRatio(dpr);
+                    icon.fill(Qt::transparent);
+                    QPainter painter(&icon);
+                    painter.setRenderHint(QPainter::Antialiasing);
+                    const auto accent = kind == QMessageBox::Critical ? QColor("#e05252") :
+                        kind == QMessageBox::Warning ? QColor("#d99a36") : colors.color(QPalette::Accent);
+                    auto surface = accent;
+                    surface.setAlpha(35);
+                    painter.setBrush(surface);
+                    painter.setPen(QPen(accent, 1.5));
+                    painter.drawRoundedRect(QRectF(2, 2, 32, 32), 10, 10);
+                    auto font = painter.font();
+                    font.setPixelSize(21);
+                    font.setBold(true);
+                    painter.setFont(font);
+                    painter.drawText(QRectF(2, 2, 32, 32), Qt::AlignCenter,
+                        kind == QMessageBox::Question ? QStringLiteral("?") :
+                        kind == QMessageBox::Information ? QStringLiteral("i") : QStringLiteral("!"));
+                    painter.end();
+                    box->setIconPixmap(icon);
+                }
             }
         }
         if (event->type() == QEvent::Wheel)
@@ -195,14 +277,16 @@ public:
     {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        painter->translate(rect.center());
+        painter->translate(QRectF(rect).center());
         const qreal scale = qMin(rect.width(), rect.height()) / 24.0;
         painter->scale(scale, scale);
         painter->translate(-12, -12);
         const QColor color = QApplication::palette().color(
             mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active,
             mode == QIcon::Selected ? QPalette::HighlightedText : QPalette::Text);
-        painter->setPen(QPen(color, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        const auto ink = symbol_ == ui::Glyph::studio && mode != QIcon::Disabled ?
+            QApplication::palette().color(QPalette::Window) : color;
+        painter->setPen(QPen(ink, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter->setBrush(Qt::NoBrush);
         QPainterPath path;
         using ui::Glyph;
@@ -298,12 +382,58 @@ public:
             }
             break;
         case Glyph::devices:
-            painter->drawRoundedRect(QRectF(3, 4, 18, 13), 2, 2);
+            painter->drawRoundedRect(QRectF(3, 3, 18, 14), 2, 2);
             painter->drawLine(8, 21, 16, 21);
-            painter->drawLine(12, 17, 12, 21);
+            painter->drawLine(12, 17, 12, 20);
             break;
         case Glyph::more:
-            for (int x : {6, 12, 18}) painter->drawPoint(QPoint(x, 12));
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(color);
+            for (int x : {6, 12, 18}) painter->drawEllipse(QPointF(x, 12), 1.7, 1.7);
+            break;
+        case Glyph::undo:
+            path.moveTo(9, 7); path.lineTo(5, 11); path.lineTo(9, 15);
+            path.moveTo(5, 11); path.lineTo(15, 11);
+            path.cubicTo(19, 11, 20, 18, 14, 18);
+            path.lineTo(10, 18);
+            break;
+        case Glyph::redo:
+            path.moveTo(15, 7); path.lineTo(19, 11); path.lineTo(15, 15);
+            path.moveTo(19, 11); path.lineTo(9, 11);
+            path.cubicTo(5, 11, 4, 18, 10, 18);
+            path.lineTo(14, 18);
+            break;
+        case Glyph::duplicate:
+            painter->drawRoundedRect(QRectF(8, 8, 11, 11), 2, 2);
+            path.moveTo(5, 15); path.lineTo(5, 5); path.lineTo(15, 5);
+            break;
+        case Glyph::studio:
+            for (int x : {6, 12, 18})
+            {
+                const int y = x == 12 ? 9 : (x == 6 ? 15 : 13);
+                painter->drawLine(x, 4, x, y - 2);
+                painter->drawEllipse(QPointF(x, y), 2, 2);
+                painter->drawLine(x, y + 2, x, 20);
+            }
+            break;
+        case Glyph::keyboard:
+            painter->setPen(QPen(ink, 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter->drawRoundedRect(QRectF(1.8, 5.4, 20.4, 13.2), 2.5, 2.5);
+            painter->setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::RoundCap));
+            for (int x : {6, 10, 14, 18})
+                for (qreal y : {9., 12.}) painter->drawPoint(QPointF(x, y));
+            painter->drawLine(QPointF(8, 15.1), QPointF(16, 15.1));
+            break;
+        case Glyph::cycle:
+            path.moveTo(3, 11); path.lineTo(3, 9); path.quadTo(3, 6, 6, 6); path.lineTo(20, 6);
+            path.moveTo(17, 3); path.lineTo(20, 6); path.lineTo(17, 9);
+            path.moveTo(21, 13); path.lineTo(21, 15); path.quadTo(21, 18, 18, 18); path.lineTo(4, 18);
+            path.moveTo(7, 15); path.lineTo(4, 18); path.lineTo(7, 21);
+            break;
+        case Glyph::analysis:
+            path.moveTo(3, 16); path.cubicTo(7, 16, 8, 7, 12, 7);
+            path.cubicTo(16, 7, 17, 14, 21, 12);
+            painter->drawLine(3, 19, 21, 19);
             break;
         }
         painter->drawPath(path);
@@ -330,15 +460,28 @@ struct Colors
     const char* menuHover;
 };
 
-constexpr Colors Light{"#F7F5EF", "#EEECE6", "#FFFFFF", "#DAD8D2", "#252525", "#686B72",
-    "#E5EFDF", "#4C8C45", "#3D7437", "#777A80", "#C83D43", "#39763A", "#EAE8E2"};
-constexpr Colors Dark{"#313338", "#2B2D31", "#383A40", "#42444A", "#DBDEE1", "#A9AEB7",
-    "#464D51", "#A6D4B8", "#8FC1A2", "#969BA5", "#C83D43", "#37664E", "#42444A"};
+constexpr Colors Light{"#F6F5EF", "#EFEEE7", "#FFFEFB", "#D9DCD4", "#192924", "#50635C",
+    "#D7EDE4", "#096451", "#074C40", "#7B8580", "#AF303A", "#0E7059", "#E2E6DF"};
+constexpr Colors Dark{"#171B20", "#13171B", "#22282E", "#363F47", "#F0F4F5", "#ABB7C1",
+    "#1D443F", "#78E1C2", "#9BEED5", "#78838D", "#FF9496", "#13765E", "#303942"};
 }
 
 QIcon ui::glyph(Glyph symbol)
 {
     return QIcon(new LineIcon(symbol));
+}
+
+QSize ui::glyphSize(Glyph symbol, const QFont& font)
+{
+    // Match visible strokes to Hangul ink, ignoring the icon canvas padding.
+    const auto image = glyph(symbol).pixmap(QSize(64, 64), 1.).toImage();
+    QRect bounds;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (qAlpha(image.pixel(x, y)) >= 96) bounds |= QRect(x, y, 1, 1);
+    const int ink = QFontMetrics(font).tightBoundingRect(QStringLiteral("설정")).height();
+    const int side = qBound(12, qRound(64. * ink / qMax(1, bounds.height())), 24);
+    return QSize(side, side);
 }
 
 void ui::KeyboardCheckBox::focusInEvent(QFocusEvent* event)
@@ -406,7 +549,7 @@ void ui::ToggleSwitch::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing);
     const auto track = QStyle::visualRect(layoutDirection(), rect(), QRect(2, (height() - 18) / 2, 34, 18));
     const auto disabled = palette().color(QPalette::Disabled, QPalette::WindowText);
-    const auto off = palette().color(QPalette::Mid).darker(135);
+    const auto off = palette().color(QPalette::Disabled, QPalette::Text);
     const auto on = palette().color(QPalette::Accent);
     const auto mix = [&](int a, int b) { return qRound(a + (b - a) * position_); };
     const QColor fill(mix(off.red(), on.red()), mix(off.green(), on.green()), mix(off.blue(), on.blue()));
@@ -415,7 +558,7 @@ void ui::ToggleSwitch::paintEvent(QPaintEvent*)
     painter.setBrush(isEnabled() ? fill : disabled);
     painter.drawRoundedRect(track, 9, 9);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor("#ffffff"));
+    painter.setBrush(isChecked() && on.lightness() > 150 ? palette().color(QPalette::Window) : QColor("#ffffff"));
     const auto travel = layoutDirection() == Qt::RightToLeft ? 1 - position_ : position_;
     painter.drawEllipse(QRectF(track.left() + 2 + 16 * travel, track.top() + 2, 14, 14));
 
@@ -442,7 +585,7 @@ void ui::setSystemFont()
     qApp->installEventFilter(new KeyboardFocus(qApp));
 }
 
-void ui::applyTheme(QWidget& window, bool dark)
+QPalette ui::editorPalette(bool dark)
 {
     const auto& c = dark ? Dark : Light;
     QPalette palette;
@@ -456,27 +599,80 @@ void ui::applyTheme(QWidget& window, bool dark)
         palette.setColor(QPalette::Disabled, role, QColor(c.disabled));
     }
     palette.setColor(QPalette::Mid, QColor(c.border));
+    palette.setColor(QPalette::PlaceholderText, QColor(c.muted));
     palette.setColor(QPalette::Highlight, QColor(c.selection));
     palette.setColor(QPalette::Accent, QColor(c.accent));
-    QApplication::setPalette(palette);
+    return palette;
+}
+
+void ui::applyTheme(QWidget& window, bool dark)
+{
+    const auto& c = dark ? Dark : Light;
+    QApplication::setPalette(editorPalette(dark));
     qApp->setStyleSheet(QStringLiteral(R"(
 QMainWindow, QStackedWidget, QDialog, QMessageBox { background: %1; color: %5; }
-QToolTip { background: %3; color: %5; border: 1px solid %4; padding: 5px; }
-#surface, #sidebar { background: %2; }
-#surface { border: none; }
+QMessageBox QLabel { color: %5; padding: 3px 5px; }
+QMessageBox QPushButton { min-width: 82px; padding: 6px 12px; }
+QMessageBox QPushButton:default { border-color: %8; background: %7; }
+QToolTip { background: %3; color: %5; border: 1px solid %4; border-radius: 6px; padding: 5px 8px; }
+#surface, #sidebar, #deviceRail, #deviceList { background: %2; }
+#deviceRail { border-right: 1px solid %4; }
+#deviceHeader { background: %3; border-bottom: 1px solid %4; }
+#presetStrip { background: transparent; }
+#nodeScroll, #nodeContainer { background: %1; border: none; }
+QLabel#brand { font-size: 12pt; font-weight: 700; }
+QLabel#sectionTitle { font-weight: 600; font-size: 10pt; }
+QLabel#nodeCount { background: %2; color: %6; font-size: 9pt; font-weight: 600; padding: 2px 6px; border-radius: 6px; }
+QWidget#node QWidget#filterCard { background: %1; border: 1px solid %4; border-radius: 8px; }
+QLabel#deviceName { font-size: 14pt; font-weight: 700; }
+QLabel#deviceType { background: %7; color: %8; font-size: 9pt; font-weight: 600; padding: 4px 9px; border-radius: 6px; }
+QLabel#defaultDevice { color: %8; font-weight: 600; font-size: 8.5pt; }
+QLabel#emptyNodes { color: %6; border: 1px dashed %4; padding: 30px 8px; border-radius: 10px; }
+QPushButton#openStudio { padding: 5px 15px; background: %8; color: %1; border: none; font-weight: 600; }
+QPushButton#openStudio:hover, QPushButton#openStudio[keyboardFocus=true] { background: %9; }
+QPushButton#openStudio:disabled { background: %4; color: %10; }
+QPushButton#manageDevices { min-height: 24px; }
+QToolButton#preferences { padding: 5px 10px; font-weight: 600; }
+QComboBox#presetPicker { background: %1; font-weight: 600; border-radius: 7px; }
+QComboBox#presetPicker:hover, QComboBox#presetPicker[keyboardFocus=true] { border-color: %8; }
+QToolButton#cycleAction { border: 1px solid %4; padding: 0 9px; border-radius: 7px; min-height: 30px; }
+QPushButton#shortcutInput { background: %1; min-height: 24px; font-weight: 600; }
+QPushButton#shortcutInput:hover, QPushButton#shortcutInput:checked, QPushButton#shortcutInput[keyboardFocus=true] { background: %7; border-color: %8; }
+QPushButton#shortcutInput:checked { color: %8; }
+QToolButton#addNode { border: 1px solid %4; padding: 4px 10px; border-radius: 7px; min-height: 22px; }
+QToolButton#addNode { background: %3; font-weight: 600; }
+QToolButton#addNode::menu-indicator, QToolButton#presetAction::menu-indicator { image:none; }
+QToolButton#addNode:hover, QToolButton#addNode[keyboardFocus=true], QToolButton#cycleAction:hover { background: %7; border-color: %8; }
+#surface { border-bottom: 1px solid %4; }
+#studioHeader { background: %2; border-bottom: 1px solid %4; }
+#studioBottomBar { background: %2; border-top: 1px solid %4; }
+#studioPlotCard, #studioInspector, #studioMeterRail { background: %3; border: 1px solid %4; border-radius: 10px; }
 #commentNode { background: %2; border-radius: 8px; }
 #commentText { background: transparent; border: none; }
 QToolButton[captionButton=true] { border-radius: 0; padding: 0; }
-QToolButton#captionClose:hover, QToolButton#captionClose:pressed { background: %11; }
-QPushButton#vstSettings { background: %7; color: %8; }
-QPushButton#vstSettings:hover { border-color: %9; }
+QToolButton[captionButton=true]:hover { background: %13; }
+QToolButton#captionClose:hover, QToolButton#captionClose:pressed { background: %11; color: #FFFFFF; }
+QPushButton#vstSettings, QPushButton#primaryAction { background: %7; color: %8; border-color: %8; font-weight: 600; }
+QPushButton#vstSettings:hover, QPushButton#primaryAction:hover { border-color: %9; background: %7; }
+QPushButton#primaryAction:disabled, QPushButton#vstSettings:disabled { background: %2; color: %10; border-color: %4; font-weight: 400; }
 QLabel#vstPath { color: %6; }
-#sidebar { border-right: 1px solid %4; }
-#nodeContainer { background: transparent; border: none; }
+QLabel[pill=true] { background: %2; border: 1px solid %4; border-radius: 9px; padding: 2px 9px; color: %6; font-size: 8.5pt; }
+QLabel[statusBadge=true] { background: %7; color: %8; border-radius: 8px; padding: 2px 8px; font-weight: 600; font-size: 8.5pt; }
+#sidebar { border: none; }
 QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: %13; color: %5; }
 #node { background: %3; border: 1px solid %4; border-radius: 10px; }
-#filterCard { background: %2; border-radius: 8px; }
-QLabel[nodeTitle=true] { font-weight: 600; }
+#filterCard { background: %3; border: 1px solid %4; border-radius: 10px; }
+QGroupBox { background: %3; border: 1px solid %4; border-radius: 10px; margin-top: 18px; padding: 12px 10px 10px 10px; font-weight: 600; }
+QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 6px; color: %5; }
+QSplitter::handle { background: transparent; }
+QSplitter::handle:vertical { height: 6px; }
+QSplitter::handle:horizontal { width: 6px; }
+QSplitter::handle:hover { background: %7; border-radius: 3px; }
+QTableWidget { background: %3; alternate-background-color: %2; border: 1px solid %4; border-radius: 10px; gridline-color: transparent; outline: none; }
+QTableWidget::item { padding: 2px 6px; border: none; }
+QTableWidget::item:selected { background: %7; color: %5; }
+QHeaderView::section { background: %2; color: %6; border: none; border-bottom: 1px solid %4; padding: 5px 8px; font-weight: 600; font-size: 8.5pt; }
+QLabel[nodeTitle=true] { font-size: 10pt; font-weight: 600; }
 QLabel[nodeTitle=true][inactive=true] { color: %6; }
 QLabel[heading=true] { font-size: 11pt; font-weight: 600; }
 QLabel[muted=true] { color: %6; }
@@ -484,6 +680,7 @@ QPushButton, QComboBox, QLineEdit, QAbstractSpinBox {
     padding: 4px 10px; min-height: 21px; border: 1px solid %4; border-radius: 9px; background: %3; color: %5;
 }
 QComboBox::drop-down { width: 25px; border: none; }
+QComboBox::down-arrow { image: url(:/theme/arrow-down.png); width: 9px; height: 5px; }
 QComboBox[parameterLabel=true], QLabel[parameterLabel=true] {
     background: transparent; border: none; min-height: 20px; padding: 0; color: %5;
 }
@@ -499,8 +696,8 @@ QAbstractSpinBox::up-arrow { image: url(:/theme/arrow-up.png); width: 8px; heigh
 QAbstractSpinBox::down-arrow { image: url(:/theme/arrow-down.png); width: 8px; height: 5px; }
 QToolButton { border: 1px solid transparent; border-radius: 9px; padding: 3px 6px; }
 QToolButton#presetAction { min-width: 30px; min-height: 30px; padding: 0; border: 1px solid %4; border-radius: 7px; }
-QToolButton#presetSave { min-height: 30px; min-width: 31px; padding: 0 16px 0 0; border: 1px solid %4; border-radius: 7px; }
-QToolButton#presetSave::menu-button { width: 15px; border-left: 1px solid %4; }
+QToolButton#presetSave { min-height: 30px; min-width: 44px; padding: 0 24px 0 7px; border: 1px solid %4; border-radius: 7px; }
+QToolButton#presetSave::menu-button { width: 19px; border-left: 1px solid %4; }
 QToolButton#presetSave::menu-arrow { image: url(:/theme/arrow-down.png); width: 7px; height: 4px; }
 QToolButton[nodeControl=true] { padding: 2px; min-width: 22px; min-height: 22px; }
 QToolButton#nodeHelp:hover, QToolButton#nodeHelp:pressed { background: transparent; }
@@ -514,14 +711,17 @@ QListWidget, QTreeWidget, QPlainTextEdit, QScrollArea { border: 1px solid transp
 QAbstractItemView { outline: none; }
 QAbstractItemView[keyboardFocus=true]::item:focus { background: %13; }
 QPlainTextEdit[keyboardFocus=true] { background: %7; }
-QListWidget#devices { background: %2; outline: none; }
+QListWidget#devices { background: %2; border:none; outline: none; }
 QListWidget::item { padding: 6px 9px; border-radius: 11px; }
-QListWidget#devices::item { padding: 0; border-radius: 7px; }
+QListWidget#devices::item { padding: 0; border-radius: 8px; border: 1px solid transparent; }
+QListWidget#devices::item:hover { background: %13; }
+QListWidget#devices::item:selected { background: %7; border: 1px solid %7; }
+QListWidget#devices[keyboardFocus=true]::item:selected { border-color: %8; }
 QToolButton#devicePower {
-    background: %13; border: 1px solid %4; border-radius: 7px; padding: 0;
+    background: %3; border: 1px solid %4; border-radius: 14px; padding: 0;
 }
 QToolButton#devicePower:checked { background: %12; border: 1px solid %12; }
-QToolButton#devicePower[keyboardFocus=true] { border: 1px solid %8; }
+QToolButton#devicePower:hover, QToolButton#devicePower[keyboardFocus=true] { border: 1px solid %8; }
 QListWidget::item:selected, QTreeWidget::item:selected { background: %7; color: %5; }
 QMenu::item:selected, QComboBox QAbstractItemView::item:selected { background: %13; color: %5; }
 QListWidget::item:hover { background: %7; }
@@ -546,16 +746,9 @@ QScrollBar:horizontal { height: 9px; background: transparent; margin: 2px; }
 QScrollBar::handle { background: %6; border-radius: 3px; min-height: 24px; min-width: 24px; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QStatusBar { border-top: 1px solid %4; color: %6; }
 )").arg(c.main, c.sidebar, c.surface, c.border, c.text, c.muted, c.selection, c.accent, c.accentHover, c.disabled, c.danger, c.power, c.menuHover));
-#ifdef Q_OS_WIN
-    HIGHCONTRASTW contrast{};
-    contrast.cbSize = sizeof(contrast);
-    const bool highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
-        (contrast.dwFlags & HCF_HIGHCONTRASTON);
-    const BOOL immersive = dark && !highContrast;
-    // Older Windows builds may reject this attribute. The native caption is the fallback.
-    DwmSetWindowAttribute(reinterpret_cast<HWND>(window.winId()), DWMWA_USE_IMMERSIVE_DARK_MODE,
-        &immersive, sizeof(immersive));
-#endif
+    const auto colors = QApplication::palette();
+    updateCaption(window, colors);
+    for (auto* widget : QApplication::topLevelWidgets())
+        if (widget->isVisible() && qobject_cast<QDialog*>(widget)) updateCaption(*widget, colors);
 }
