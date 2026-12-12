@@ -1,0 +1,11 @@
+﻿personalAPO  1.0.0 RC1  ·  Windows x64
+
+먼저 편집기에서 작업을 저장하고 시스템 트레이의 personalAPO 메뉴에서 종료해 주세요.
+
+이미 personalAPO 엔진을 사용 중이면 기존 엔진, 장치 등록과 프리셋을 유지합니다. 이 경우 앱을 제거해도 기존 엔진은 남습니다.
+
+새 PC에는 오디오 엔진과 복구 도구를 설치하고 Windows 오디오 보호 설정(DisableProtectedAudioDG)을 변경합니다. 엔진을 제거할 때 이전 값을 복원합니다. 기존 Equalizer APO와는 함께 설치할 수 없습니다.
+
+설치 후 Windows 검색에서 personalAPO를 실행하세요. 처음 사용하는 경우 장치 관리에서 사용할 장치를 등록하세요. 부팅 자동 복구는 별도로 켤 때만 활성화됩니다.
+
+제거하려면 Windows 설정 → 앱 → 설치된 앱 → personalAPO → 제거를 선택하세요. 설정과 프리셋은 보존합니다.
