@@ -1,4 +1,5 @@
 #include "Tray.h"
+#include "GameShortcut.h"
 #include "TrayMenu.h"
 #include "AudioStatus.h"
 #include <shellapi.h>
@@ -213,6 +214,8 @@ TrayCommand Tray::show(HWND window, POINT& point, const AudioStatus& status, boo
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (repairing ? MF_GRAYED : 0), static_cast<UINT>(TrayCommand::recovery), L"수동 복구");
     AppendMenuW(menu, MF_STRING, static_cast<UINT>(TrayCommand::settings), L"설정");
+    AppendMenuW(menu, MF_STRING, static_cast<UINT>(TrayCommand::gameKeys),
+        gameKeys::preference() == 1 ? L"게임 단축키 끄기" : L"게임 단축키 켜기");
     AppendMenuW(menu, MF_STRING, static_cast<UINT>(TrayCommand::quit), L"종료");
     if (point.x == -1 && point.y == -1) GetCursorPos(&point);
     UINT dpiX{}, dpiY{};

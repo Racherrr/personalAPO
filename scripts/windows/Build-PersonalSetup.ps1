@@ -33,6 +33,8 @@ try {
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $dest)
         Copy-Item -LiteralPath "$release\personalAPO-app\$file" -Destination $dest
     }
+    Copy-Item -LiteralPath "$release\PersonalApoShortcut.exe" -Destination $app
+    Copy-Item -LiteralPath "$PSScriptRoot\GameShortcut.ps1" -Destination $app
     foreach ($dll in $Runtime -match '^(msvcp|vcruntime)') {
         Copy-Item -LiteralPath "$engine\$dll" -Destination $app
     }
@@ -50,7 +52,7 @@ try {
     }
     & $Compiler @params $source
     if ($LASTEXITCODE) { throw 'Setup compilation failed.' }
-    Get-FileHash -LiteralPath "$out\personalAPO-Setup-1.0.0-rc1-x64.exe"
+    Get-FileHash -LiteralPath "$out\personalAPO-Setup-1.0.0-rc2-x64.exe"
 } finally {
     if ($stage -eq (Join-Path $repo "build-personal-setup\stage-$token") -and
         (Get-Item -LiteralPath $stage).FullName -eq $stage -and

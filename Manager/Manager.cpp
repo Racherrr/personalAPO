@@ -1,4 +1,5 @@
 #include "ManagerProcess.h"
+#include "GameShortcut.h"
 #include "AppLaunch.h"
 #include "RecoveryAuthorization.h"
 #include "BootState.h"
@@ -19,15 +20,15 @@ constexpr UINT_PTR ShutdownTimer = 3;
 constexpr UINT MergeIntervalMs = 250;
 constexpr size_t LogLimit = 32;
 
-// F12 is reserved for debuggers. Observe it only while explicitly enabled,
-// without reserving it, suppressing input or installing a keyboard hook.
-bool watchF12(HWND window)
+// F12 is reserved for debuggers. F13 can lose WM_HOTKEY in games.
+// Subscribe only while either shortcut is enabled. Never suppress keyboard input.
+bool watchCycleKeys(HWND window)
 {
     RAWINPUTDEVICE keyboard{1, 6, static_cast<DWORD>(window ? RIDEV_INPUTSINK : RIDEV_REMOVE), window};
     return RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard)) != FALSE;
 }
 
-unsigned f12Modifiers()
+unsigned cycleModifiers()
 {
     const auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
     return (held(VK_SHIFT) ? MOD_SHIFT : 0) | (held(VK_CONTROL) ? MOD_CONTROL : 0) |
@@ -116,6 +117,8 @@ int Manager::run(HINSTANCE instance, HANDLE ready, bool showEditor)
     if (!start(instance, !showEditor)) return 1;
     migrateStartup();
     SetEvent(ready);
+    gameKeys::start();
+    if (gameKeys::preference() == 2) PostMessageW(window_, WM_APP + 713, 0, 0);
     if (showEditor) openUi({});
     MSG message{};
     BOOL result{};
@@ -151,25 +154,26 @@ LRESULT CALLBACK Manager::windowProc(HWND window, UINT message, WPARAM wParam, L
 UiReply Manager::changeCycle(CycleShortcut next, bool persist)
 {
     const auto previous = cycle_.shortcut.value;
-    const bool watching = cycle_.activeId && cycle_.shortcut.usesF12();
     const auto reply = cycle_.change(next,
-        [this, watching](int id, CycleShortcut binding) {
-            if (binding.usesF12()) return watching || watchF12(window_);
+        [this](int id, CycleShortcut binding) {
+            if (binding.usesF12()) return watchingKeys_ || (watchingKeys_ = watchCycleKeys(window_));
             return RegisterHotKey(window_, id, binding.modifiers() | MOD_NOREPEAT, binding.key()) != FALSE;
         },
-        [this, next, watching](int id) {
-            // Release either the replaced binding or a candidate whose persistence failed.
-            if (watching && next.usesF12()) return; // Both bindings share the same subscription.
-            const bool raw = id == cycle_.activeId ? watching : next.usesF12();
-            if (raw) watchF12(nullptr);
-            else UnregisterHotKey(window_, id);
+        [this, next](int id) {
+            const auto binding = id == cycle_.activeId ? cycle_.shortcut : next;
+            if (!binding.usesF12()) UnregisterHotKey(window_, id);
         },
         [persist](DWORD value) {
             return !persist || RegSetKeyValueW(HKEY_CURRENT_USER, CycleKey, L"CycleShortcut",
                 REG_DWORD, &value, sizeof(value)) == ERROR_SUCCESS;
         });
     if (cycle_.shortcut.value != previous) pendingCycles_ = 0;
-    if (watching != (cycle_.activeId && cycle_.shortcut.usesF12())) f12_.down = false;
+    // Reconcile after persistence or rollback. Keep the regular F13 route for
+    // software-generated keys and when raw input is unavailable.
+    const bool needRaw = cycle_.activeId && cycle_.shortcut.usesRaw();
+    if (needRaw != watchingKeys_ && watchCycleKeys(needRaw ? window_ : nullptr))
+        watchingKeys_ = needRaw;
+    if (previous != cycle_.shortcut.value || !needRaw) press_ = {};
     return reply;
 }
 
@@ -191,6 +195,15 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     if (taskbarCreated_ && message == taskbarCreated_)
     {
         if (!tray_.addTrayIcon(window_)) log(L"Explorer 재시작 후 트레이 아이콘 추가 실패");
+        return 0;
+    }
+    static const UINT bridge = RegisterWindowMessageW(manager::ElevatedCycleMessage);
+    if (bridge && message == bridge)
+    {
+        if (!closing_ && cycle_.activeId && wParam == cycle_.shortcut.value &&
+            static_cast<DWORD>(GetTickCount() - static_cast<DWORD>(lParam)) < 1000 &&
+            press_.accept(CyclePress::Source::Elevated, static_cast<DWORD>(lParam)))
+            dispatchCycle();
         return 0;
     }
     static const UINT uiMessage = RegisterWindowMessageW(manager::UiMessageName);
@@ -261,22 +274,27 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     }
     switch (message)
     {
+    case WM_APP + 713:
+        if (!closing_ && gameKeys::preference() == 2) gameKeys::configure(window_,true);
+        return 0;
     case WM_INPUT:
-        if (!closing_ && cycle_.activeId && cycle_.shortcut.usesF12())
+        if (!closing_ && cycle_.activeId && watchingKeys_ && cycle_.shortcut.usesRaw())
         {
             RAWINPUT input{};
             UINT size = sizeof(input);
             if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &input, &size,
                     sizeof(RAWINPUTHEADER)) != UINT(-1) && input.header.dwType == RIM_TYPEKEYBOARD &&
-                input.data.keyboard.VKey == VK_F12 &&
-                f12_.trigger((input.data.keyboard.Flags & RI_KEY_BREAK) != 0, f12Modifiers(), cycle_.shortcut))
+                input.data.keyboard.VKey == cycle_.shortcut.key() &&
+                press_.trigger((input.data.keyboard.Flags & RI_KEY_BREAK) != 0, cycleModifiers(), cycle_.shortcut) &&
+                press_.accept(CyclePress::Source::Raw, GetMessageTime()))
                 dispatchCycle();
         }
         return DefWindowProcW(window_, message, wParam, lParam);
     case WM_HOTKEY:
         if (!closing_ && cycle_.activeId && !cycle_.shortcut.usesF12() && wParam == static_cast<WPARAM>(cycle_.activeId) &&
             HIWORD(lParam) == cycle_.shortcut.key() &&
-            (static_cast<unsigned>(LOWORD(lParam)) & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN)) == cycle_.shortcut.modifiers())
+            (static_cast<unsigned>(LOWORD(lParam)) & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN)) == cycle_.shortcut.modifiers() &&
+            press_.accept(CyclePress::Source::Hotkey, GetMessageTime()))
             dispatchCycle();
         return 0;
     case ApprovalMessage:
@@ -363,8 +381,8 @@ LRESULT Manager::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         closeApplication();
         return 0;
     case WM_DESTROY:
-        if (cycle_.activeId && cycle_.shortcut.usesF12()) watchF12(nullptr);
-        else if (cycle_.activeId) UnregisterHotKey(window_, cycle_.activeId);
+        if (watchingKeys_) watchCycleKeys(nullptr);
+        if (cycle_.activeId && !cycle_.shortcut.usesF12()) UnregisterHotKey(window_, cycle_.activeId);
         closeRecoveryHandles();
         KillTimer(window_, AudioTimer);
         KillTimer(window_, RecoveryTimer);
@@ -394,6 +412,7 @@ void Manager::showMenu(POINT point)
     case manager::TrayCommand::open: openUi({}); break;
     case manager::TrayCommand::settings: openUi(L"--settings"); break;
     case manager::TrayCommand::recovery: showRecoveryMenu(point); break;
+    case manager::TrayCommand::gameKeys: gameKeys::configure(window_,false); break;
     case manager::TrayCommand::quit: PostMessageW(window_, WM_CLOSE, 0, 0); break;
     case manager::TrayCommand::none: break;
     }

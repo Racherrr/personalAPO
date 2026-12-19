@@ -14,7 +14,7 @@ struct TrayMenu
         std::wstring label;
         Eq eq{};
     };
-    std::array<Row, 7> rows{};
+    std::array<Row, 8> rows{};
     bool dark{};
     UINT dpi{96};
     bool rounded{};
@@ -80,7 +80,8 @@ struct TrayMenu
     bool measure(MEASUREITEMSTRUCT& item) const
     {
         if (item.CtlType != ODT_MENU || item.itemData >= rows.size()) return false;
-        static constexpr int heights[]{44, 54, 54, 11, 37, 37, 39};
+        static constexpr int heights[]{44, 54, 54, 11, 37, 37, 37, 39};
+        static_assert(ARRAYSIZE(heights) == std::tuple_size_v<decltype(rows)>);
         item.itemHeight = px(heights[item.itemData]);
         item.itemWidth = px(328);
         return true;
@@ -131,7 +132,8 @@ struct TrayMenu
             InflateRect(&hover, -px(6), -px(2));
             fill(hover, tint, 12);
         }
-        static constexpr const wchar_t* icons[]{L"\uE8A7", L"\uE767", L"\uE720", L"", L"\uE777", L"\uE713", L"\uE8BB"};
+        static constexpr const wchar_t* icons[]{L"\uE8A7", L"\uE767", L"\uE720", L"", L"\uE777", L"\uE713", L"\uE765", L"\uE8BB"};
+        static_assert(ARRAYSIZE(icons) == std::tuple_size_v<decltype(rows)>);
         text({r.left + px(13), r.top, r.left + px(37), r.bottom}, icons[i], icon,
             i == 0 || selected || row.eq == Eq::on ? accent : muted, DT_CENTER);
         RECT label{r.left + px(46), r.top, r.right - px(16), r.bottom};

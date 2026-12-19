@@ -100,7 +100,7 @@ static bool checkBindings()
     constexpr CycleShortcut f12{CycleShortcut::Enabled | VK_F12};
     constexpr CycleShortcut shifted{f12.value | (MOD_SHIFT << 8)};
     static_assert(f12.valid() && shifted.valid());
-    F12Press press;
+    CyclePress press;
     if (!press.trigger(false, 0, f12) || press.trigger(false, 0, f12) ||
         press.trigger(true, 0, f12) || press.trigger(false, MOD_CONTROL, shifted) ||
         press.trigger(false, MOD_SHIFT, shifted) || press.trigger(true, MOD_SHIFT, shifted) ||

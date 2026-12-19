@@ -2,9 +2,9 @@
 
 Windows에서 스피커와 헤드폰의 소리를 내 취향에 맞게 조절하는 이퀄라이저(EQ)입니다. 음악을 들을 때는 저음을 살리고, 게임을 할 때는 대사가 잘 들리도록 설정해 보세요. 마음에 드는 설정을 **프리셋**으로 저장하면 단축키 하나로 바꿀 수 있습니다.
 
-[**Windows x64 설치 파일 다운로드 (약 27.5MB)**](https://github.com/Racherrr/personalAPO/releases/download/v1.0.0-rc1/personalAPO-Setup-1.0.0-rc1-x64.exe) · [버전 1.0.0 RC1 안내](https://github.com/Racherrr/personalAPO/releases/tag/v1.0.0-rc1)
+[**Windows x64 설치 파일 다운로드 (약 27.5MB)**](https://github.com/Racherrr/personalAPO/releases/download/v1.0.0-rc2/personalAPO-Setup-1.0.0-rc2-x64.exe) · [버전 1.0.0 RC2 안내](https://github.com/Racherrr/personalAPO/releases/tag/v1.0.0-rc2)
 
-설치할 때는 **EXE 파일 하나**만 받으면 됩니다. 다운로드 페이지가 열리지 않으면 이 저장소에 접근할 수 있는 GitHub 계정으로 로그인해 주세요.
+설치할 때는 **EXE 파일 하나**만 받으면 됩니다. 릴리스 페이지에서는 **Assets** 아래의 `.exe` 파일을 선택하세요.
 
 > [!IMPORTANT]
 > **설치 전 확인해 주세요.** 현재 버전은 디지털 서명이 없는 시험판입니다. 새 PC에서 장치를 등록하고 제거 후 원래 상태로 복원하는 과정은 아직 검증 중입니다. 기존 Equalizer APO와 함께 설치할 수 없으니 사용 중이라면 먼저 설정을 백업해 주세요.
@@ -13,7 +13,7 @@ Windows에서 스피커와 헤드폰의 소리를 내 취향에 맞게 조절하
 
 ### 1. 설치하고 열기
 
-1. 다운로드한 `personalAPO-Setup-1.0.0-rc1-x64.exe`를 실행하세요. 관리자 권한 요청과 설치 안내를 확인한 뒤 진행하세요.
+1. 기존 사용자는 작업을 저장하고 트레이에서 personalAPO를 종료하세요. 다운로드한 `personalAPO-Setup-1.0.0-rc2-x64.exe`를 실행하세요. 관리자 권한 요청과 설치 안내를 확인한 뒤 진행하세요.
 2. 설치가 끝나면 Windows 키를 누르고 **personalAPO**를 검색해 실행하세요. 기존에 자동 실행을 사용했다면 이때 새 설치 경로로 갱신됩니다.
 
 ### 2. 소리를 조절할 장치 선택하기
@@ -40,6 +40,16 @@ Windows에서 스피커와 헤드폰의 소리를 내 취향에 맞게 조절하
 4. **확인**을 누른 뒤 단축키 창에서 **저장**하세요.
 
 단축키는 공통으로 사용하고, 프리셋 목록과 순서는 스피커와 헤드폰마다 따로 정할 수 있습니다. 전환은 Windows 기본 출력 장치에 적용되며 마이크 설정은 바뀌지 않습니다.
+
+### 게임에서만 단축키가 안 될 때
+
+로스트아크처럼 관리자 권한으로 실행되는 게임에서 프리셋이 바뀌지 않으면 **게임 단축키**를 켜세요.
+
+1. 처음 실행할 때 안내 창에서 **예**를 선택하세요. 이미 창을 닫았다면 시계 옆 personalAPO 아이콘을 우클릭하고 **게임 단축키 켜기**를 누르세요.
+2. Windows 관리자 요청을 확인하세요. 현재 로그인한 계정에 관리자 권한이 필요합니다.
+3. 게임으로 돌아가 평소 쓰는 프리셋 단축키를 누르세요. 새 키를 지정할 필요는 없습니다.
+
+이 기능은 선택 사항입니다. 켜면 현재 계정에 예약 작업이 등록되어 단축키 모듈만 관리자 권한으로 실행됩니다. 편집기와 트레이는 일반 권한을 유지합니다. 트레이에서 personalAPO를 종료하면 모듈도 종료되고, 다음 실행 때 자동으로 다시 시작합니다. **게임 단축키 끄기**를 선택하면 자동 실행 등록이 해제됩니다.
 
 ## 자주 묻는 질문
 
@@ -70,10 +80,10 @@ personalAPO **완전 종료**한 뒤 **Windows 설정 → 앱 → 설치된 앱 
 다운로드 폴더에서 PowerShell로 다음 명령을 실행해 SHA-256을 비교할 수 있습니다.
 
 ```powershell
-Get-FileHash .\personalAPO-Setup-1.0.0-rc1-x64.exe -Algorithm SHA256
+Get-FileHash .\personalAPO-Setup-1.0.0-rc2-x64.exe -Algorithm SHA256
 ```
 
-`D3A8258E34A2C78D12A672A78C1B65834EFBC55180F0E500AC20D9D231772DDB`
+`57DCCE9DD2C67CB37302A9978AFC83658846FF838A3AAF68FE3F0A123DBCC6D0`
 
 </details>
 

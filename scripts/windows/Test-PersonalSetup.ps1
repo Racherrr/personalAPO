@@ -18,6 +18,9 @@ Write-Output 'PASS rejected damaged engine before installation'
 foreach ($pass in 'install','reinstall') {
     if ((Invoke-Wizard $setup $pass) -ne 0) { throw "Failed $pass in $TestDirectory" }
     if (Select-String -LiteralPath "$TestDirectory\$pass.log" -Pattern 'Exception message:|Runtime error') { throw 'Installer exception.' }
+    foreach ($component in 'PersonalApoShortcut.exe','GameShortcut.ps1') {
+        if (!(Test-Path -LiteralPath "$app\$component" -PathType Leaf)) { throw "Missing $component" }
+    }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
     if ($shortcut.TargetPath -ne "$app\personalAPO.exe" -or $shortcut.Arguments -or $shortcut.WorkingDirectory -ne $app) {
         throw 'Incorrect shortcut.'

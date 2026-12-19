@@ -27,17 +27,52 @@ struct CycleShortcut
             vk == VK_BACK || vk == VK_RETURN;
     }
 
+    bool usesRaw() const { return enabled() && (key() == VK_F12 || key() == VK_F13); }
     bool usesF12() const { return enabled() && key() == VK_F12; }
 };
 
-struct F12Press
+inline constexpr wchar_t ElevatedCycleMessage[] = L"personalAPO.Shortcut.Cycle.1";
+
+struct ShortcutEdge
 {
     bool down{};
+    bool matches(CycleShortcut binding, unsigned key, bool released, unsigned mods)
+    {
+        if (!binding.valid() || !binding.enabled() || key != binding.key()) return false;
+        const bool fire = !down && !released && mods == binding.modifiers();
+        down = !released;
+        return fire;
+    }
+};
+
+struct CyclePress
+{
+    bool down{};
+    enum class Source { Raw = 1, Hotkey = 2, Elevated = 4 };
+    unsigned seen{};
+    DWORD last{};
+
+    // Pair only opposite notifications for the same F13 press. WM_HOTKEY can
+    // jump ahead of WM_INPUT. Use queue times, including across tick rollover.
+    bool accept(Source source, DWORD time)
+    {
+        const auto bit = static_cast<unsigned>(source);
+        if (seen && !(seen & bit) &&
+            (time - last <= 40u || last - time <= 40u))
+        {
+            seen |= bit;
+            return false;
+        }
+        last = time;
+        seen = bit;
+        return true;
+    }
+
     bool trigger(bool released, unsigned modifiers, CycleShortcut binding)
     {
         const bool first = !down && !released;
         down = !released;
-        return first && binding.usesF12() && binding.modifiers() == modifiers;
+        return first && binding.usesRaw() && binding.modifiers() == modifiers;
     }
 };
 

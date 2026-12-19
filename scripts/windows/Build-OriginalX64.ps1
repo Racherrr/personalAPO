@@ -27,6 +27,12 @@ try {
         $uiLock = [IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None')
     }
     Import-VisualStudioEnvironment $config $log
+    if ($Target -in 'Manager','UI') {
+        $null = New-Item -ItemType Directory -Force 'x64\Release','x64\obj\Shortcut'
+        Invoke-BuildTool (Get-Command cl.exe -CommandType Application).Source @('/nologo','/EHsc','/std:c++17','/utf-8','/MT','/O2',
+            '/Fox64\obj\Shortcut\ShortcutHelper.obj','/Fex64\Release\PersonalApoShortcut.exe','Manager\ShortcutHelper.cpp',
+            'advapi32.lib','user32.lib','/link','/SUBSYSTEM:WINDOWS','/DYNAMICBASE','/NXCOMPAT') $log
+    }
     if ($Target -in 'Manager','RecoveryHelper') {
         $outputName = if ($Target -eq 'Manager') { 'personalAPO.exe' } else { 'PersonalApoRecovery.exe' }
         Invoke-BuildTool $config.MSBuild @("Manager\$Target.vcxproj",'/m','/nr:false','/p:Configuration=Release',

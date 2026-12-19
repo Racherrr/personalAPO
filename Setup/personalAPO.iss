@@ -1,5 +1,5 @@
 ﻿#define Product "personalAPO"
-#define Version "1.0.0-rc1"
+#define Version "1.0.0-rc2"
 #define Manager "personalAPO.exe"
 #define LockName "Local\personalAPO.Manager.26D005DD-813D-4DEB-A7D8-11B8723E595E"
 
@@ -8,7 +8,7 @@ AppName={#Product}
 AppVersion={#Version}
 AppVerName={#Product} {#Version}
 AppPublisher=Racherrr
-VersionInfoVersion=1.0.0.1
+VersionInfoVersion=1.0.0.2
 SetupIconFile=..\assets\icons\personalapo.ico
 UninstallDisplayIcon={app}\{#Manager}
 OutputDir=..\build-personal-setup
@@ -154,6 +154,7 @@ end;
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   Command, Tag: String;
+  Code: Integer;
 begin
   if Step <> usUninstall then exit;
 #ifndef SmokeRoot
@@ -164,6 +165,12 @@ begin
   end
   else if RegKeyExists(HKLM64, EngineKey) and not UninstallSilent then
     MsgBox('설치 전부터 사용하던 오디오 엔진과 장치 설정은 유지합니다. 설치된 편집기와 시작 메뉴 바로가기만 제거합니다.', mbInformation, MB_OK);
+  if not ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' +
+    ExpandConstant('{app}\GameShortcut.ps1') + '" -Mode Uninstall',
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code, nil) or (Code <> 0) then
+    RaiseException('게임 단축키 예약 작업을 제거하지 못했습니다. 트레이에서 게임 단축키를 끈 후 다시 시도하세요.');
+  RegDeleteValue(HKCU, 'Software\personalAPO', 'GameShortcut');
   if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'personalAPO', Command) and
     (CompareText(Command, ExpandConstant('"{app}\{#Manager}" --background')) = 0) then
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'personalAPO');

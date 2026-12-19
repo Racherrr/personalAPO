@@ -115,7 +115,8 @@ private:
     manager::AudioStatus latest_;
     bool closing_{};
     CycleBinding cycle_;
-    F12Press f12_;
+    CyclePress press_;
+    bool watchingKeys_{};
     void dispatchCycle();
     UiReply changeCycle(CycleShortcut next, bool persist = true);
     unsigned pendingCycles_{};

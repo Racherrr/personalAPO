@@ -14,7 +14,8 @@ static bool render(UINT dpi, bool dark)
     menu.rows[2] = {dpi == 96 ? L"마이크(Criter CRT)" : L"마이크 & USB Audio 아주 긴 장치 별칭 테스트", manager::TrayMenu::Eq::off};
     menu.rows[4].label = L"수동 복구";
     menu.rows[5].label = L"설정";
-    menu.rows[6].label = L"종료";
+    menu.rows[6].label = L"게임 단축키 켜기";
+    menu.rows[7].label = L"종료";
 
     MEASUREITEMSTRUCT size{ODT_MENU};
     size.itemData = menu.rows.size();

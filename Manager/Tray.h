@@ -5,7 +5,7 @@ namespace manager
 {
 struct AudioStatus;
 struct TrayMenu;
-enum class TrayCommand : UINT { none, quit, recovery, open, settings };
+enum class TrayCommand : UINT { none, quit, recovery, open, settings, gameKeys };
 
 class Tray
 {

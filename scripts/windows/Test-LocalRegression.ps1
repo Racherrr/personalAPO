@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $nativeTests = @{
     AudioServiceRestart = @()
     ManagerAppLaunch = @()
+    ManagerCycleInput = @()
     ManagerAutoRecovery = @()
     ManagerBootRecovery = @()
     BootFxWindows = @('Manager\Reconstruction.cpp','Manager\AudioStatus.cpp','Manager\IdentityProperties.cpp',

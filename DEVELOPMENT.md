@@ -98,9 +98,21 @@ Windows x64에서 Inno Setup 6.7.3과 기존 빌드 환경을 사용한다. 아�
 .\scripts\windows\Build-PersonalSetup.ps1 -SmokeTest -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 ~~~
 
-기본 컴파일러 위치는 build-windows-deps\inno-6.7.3\ISCC.exe다. 이 위치에 준비하면 -Compiler를 생략한다. 기본 빌드는 Original, RecoveryHelper, UI 순서로 빌드하고 UI 회귀 테스트와 로컬 배포를 포함한다. 기존 검증된 릴리스로 패키지만 다시 생성하려면 -UseExistingBuild를 추가한다. 결과는 build-personal-setup\personalAPO-Setup-1.0.0-rc1-x64.exe다. 기존 Build-OriginalX64.ps1의 Installer 대상은 원본 NSIS 전용이다.
+기본 컴파일러 위치는 build-windows-deps\inno-6.7.3\ISCC.exe다. 이 위치에 준비하면 -Compiler를 생략한다. 기본 빌드는 Original, RecoveryHelper, UI 순서로 빌드하고 UI 회귀 테스트와 로컬 배포를 포함한다. 기존 검증된 릴리스로 패키지만 다시 생성하려면 -UseExistingBuild를 추가한다. 결과는 build-personal-setup\personalAPO-Setup-1.0.0-rc2-x64.exe다. 기존 Build-OriginalX64.ps1의 Installer 대상은 원본 NSIS 전용이다.
 
 - 설치 전 편집 작업을 저장하고 트레이에서 종료한다. 설치 후 Windows 검색에서 personalAPO를 실행하면 편집기가 열린다. 시작 프로그램 사용자는 설치본을 한 번 실행하면 Manager가 기존 로그인 실행 경로를 갱신한다.
 - 앱은 Program Files\personalAPO에 설치한다. 엔진은 장치 도구에서 검증하는 Program Files\personalAPO-Dev에 둔다. 기존 personalAPO 엔진은 검증하고 그대로 사용한다. 원본 Equalizer APO와 병행 설치하지 않는다. 새 설치에서는 엔진 등록과 DisableProtectedAudioDG 변경에 관리자 승인이 필요하다. 장치 등록과 부팅 복구는 앱에서 별도로 선택한다.
 - Windows 설정의 설치된 앱에서 제거한다. 기존 엔진과 프리셋은 유지한다. 설치 프로그램이 추가한 엔진은 소유권을 검증하고 부팅 복구와 장치 해제를 확인한 뒤 제거한다. 개별 승인 작업은 이미 반영됐을 수 있으므로 중단 후 상태를 재확인한다. 추가 플러그인, 연결 해제된 장치, 복구 잠금, 파일 잠금은 해소한 뒤 재시도한다.
 - -SmokeTest는 HKLM, 오디오 장치와 실제 시작 메뉴를 변경하지 않는 별도 설치본으로 패키지 손상, 설치와 재설치, 바로가기, 제거 취소와 제거 결과를 검사한다. 새 Windows VM에서 UAC, 등록과 재부팅, 검색 실행, 장치 복원, 제거 후 재설치를 별도로 확인한다. 공개 배포 전에 서명, 소스와 외부 구성 요소의 라이선스 및 고지를 검토한다.
+
+## 게임 단축키 검증
+
+RC2의 Manager 및 UI 빌드는 PersonalApoShortcut.exe를 함께 컴파일한다. 설치 패키지에는 이 파일과 GameShortcut.ps1을 포함한다. 로컬 빌드 폴더에서 실행할 때는 관리자 권한 기능이 활성화되지 않는다.
+
+1. 일반 권한으로 설치한 앱을 열고 첫 실행 안내에서 게임 단축키를 선택한다. 같은 Windows 관리자 계정으로 승인한다.
+2. 작업 스케줄러에서 현재 계정의 personalAPO.Shortcut 작업이 보호된 설치 경로의 PersonalApoShortcut.exe만 실행하는지 확인한다.
+3. 일반 창과 관리자 권한 게임에서 각각 지정한 단축키로 프리셋이 한 단계씩 전환되는지 확인한다. 길게 누르기, 조합키 변경과 잘못된 조합도 시험한다.
+4. 트레이 종료 시 모듈이 함께 끝나고 Manager를 다시 실행하면 추가 승인 없이 시작되는지 확인한다.
+5. 트레이에서 게임 단축키를 끈 뒤 예약 작업이 제거되고 일반 단축키는 작동하는지 확인한다. 설치 제거 시험은 별도 Windows 환경에서 실시한다.
+
+회귀 테스트는 .\scripts\windows\Test-LocalRegression.ps1 -Test ManagerCycleInput,ManagerTray,ManagerAppLaunch,ManagerBootRecovery,ManagerAutoRecovery 로 실행한다.
